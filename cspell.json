@@ -73,7 +73,8 @@
     "percpu",
     "cpuset",
     "cpus",
-    "aquasec"
+    "aquasec",
+    "pipefail"
   ],
   "ignorePaths": [
     "node_modules/**",
