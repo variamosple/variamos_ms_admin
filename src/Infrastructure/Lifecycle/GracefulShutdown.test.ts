@@ -44,9 +44,11 @@ const partsOf = (server: http.Server, graceMs = 2000) => {
   return { parts, order };
 };
 
-const pause = (ms: number) =>
+// Resolves once the server has the request in hand: a fixed pause raced
+// with a slow runner, and the shutdown then closed a still idle connection.
+const requestArrived = (server: http.Server) =>
   new Promise<void>((resolve) => {
-    setTimeout(resolve, ms);
+    server.once("request", () => resolve());
   });
 
 const get = async (url: string) => {
@@ -58,9 +60,10 @@ describe("graceful shutdown (ADM-N21)", () => {
   it("lets a request under way finish, then closes the database", async () => {
     const { server, url } = await startServer();
     const { parts, order } = partsOf(server);
+    const arrived = requestArrived(server);
     const slow = get(`${url}/slow`);
     // The request reaches the server before the shutdown starts
-    await pause(30);
+    await arrived;
 
     const done = shutDown(parts, "SIGTERM");
     const answer = await slow;
@@ -84,8 +87,9 @@ describe("graceful shutdown (ADM-N21)", () => {
   it("cuts a request still open after the grace time", async () => {
     const { server, url } = await startServer();
     const { parts } = partsOf(server, 100);
+    const arrived = requestArrived(server);
     const never = fetch(`${url}/never`).catch((error: unknown) => error);
-    await pause(30);
+    await arrived;
     const startedAt = Date.now();
 
     await shutDown(parts, "SIGTERM");
