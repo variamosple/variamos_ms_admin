@@ -89,7 +89,7 @@ jobs:
     # version of production; without it, their 105 tests were skipped
     services:
       postgres:
-        image: postgres:14.8
+        image: postgres:14.25-bookworm
         env:
           POSTGRES_PASSWORD: ci
         ports:
