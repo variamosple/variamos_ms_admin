@@ -53,9 +53,12 @@ describe.skipIf(!url)("GitHub bug sync on PostgreSQL (2026-11-25)", () => {
       title: string;
       github_assignee: string | null;
       description: string;
+      original_title: string | null;
+      original_description: string | null;
     }>(
       `SELECT git_issue_number, xmin::text AS xmin, updated_at, title,
-              github_assignee, description
+              github_assignee, description, original_title,
+              original_description
          FROM "${SCHEMA}".bugs ORDER BY git_issue_number`,
       { type: QueryTypes.SELECT },
     );
@@ -162,6 +165,9 @@ describe.skipIf(!url)("GitHub bug sync on PostgreSQL (2026-11-25)", () => {
     expect(after[0]?.github_assignee).toBeNull();
     expect(after[0]?.xmin).not.toBe(before[0]?.xmin);
     expect(after[1]?.title).toBe("Issue 2, renamed");
+    // The first text of the issue stays the original (EV-19)
+    expect(after[1]?.original_title).toBe("Issue 2");
+    expect(after[1]?.original_description).toBe(before[1]?.description);
     expect(after[1]?.xmin).not.toBe(before[1]?.xmin);
     expect(after[2]).toEqual(before[2]);
 

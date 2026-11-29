@@ -21,6 +21,9 @@ export interface BugAttributes {
   id?: string;
   title: string;
   description: string;
+  // As the reporter wrote them (EV-19): never changed after the creation
+  originalTitle?: string | null;
+  originalDescription?: string | null;
   priority: BugPriorityValue;
   category?: string;
   component?: BugComponentValue;
@@ -42,6 +45,8 @@ export class BugModel extends Model<BugAttributes> implements BugAttributes {
   public id?: string;
   public title!: string;
   public description!: string;
+  public originalTitle?: string | null;
+  public originalDescription?: string | null;
   public priority!: BugPriorityValue;
   public category?: string;
   public component?: BugComponentValue;
@@ -76,6 +81,17 @@ BugModel.init(
     description: {
       type: TEXT,
       allowNull: false,
+    },
+    // Migration 0034
+    originalTitle: {
+      type: TEXT,
+      field: "original_title",
+      allowNull: true,
+    },
+    originalDescription: {
+      type: TEXT,
+      field: "original_description",
+      allowNull: true,
     },
     priority: {
       type: ENUM(...BUG_PRIORITIES),

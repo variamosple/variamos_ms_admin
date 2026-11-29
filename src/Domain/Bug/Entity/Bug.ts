@@ -20,6 +20,9 @@ export class Bug {
   public id!: string;
   public title!: string;
   public description!: string;
+  // The title and text first reported, kept when an administrator rewords them
+  public originalTitle?: string;
+  public originalDescription?: string;
   public priority!: BugPriorityValue;
   public category?: string;
   public component?: BugComponentValue;
@@ -56,6 +59,8 @@ class BugBuilder {
   public id?: string;
   public title!: string;
   public description!: string;
+  public originalTitle?: string;
+  public originalDescription?: string;
   public priority!: BugPriorityValue;
   public category?: string;
   // Any text until build() refuses one that is not a component
@@ -86,6 +91,14 @@ class BugBuilder {
   }
   public setDescription(description: string) {
     this.description = description;
+    return this;
+  }
+  public setOriginalTitle(originalTitle?: string) {
+    this.originalTitle = originalTitle;
+    return this;
+  }
+  public setOriginalDescription(originalDescription?: string) {
+    this.originalDescription = originalDescription;
     return this;
   }
   public setPriority(priority: BugPriorityValue) {

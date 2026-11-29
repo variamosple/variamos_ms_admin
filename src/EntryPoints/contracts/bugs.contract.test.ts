@@ -63,6 +63,9 @@ const bugSchema = z.looseObject({
   id: z.optional(z.string()),
   title: z.string(),
   description: z.string(),
+  // EV-19: as the reporter wrote them, for the lot of the screen
+  originalTitle: z.optional(z.string()),
+  originalDescription: z.optional(z.string()),
   priority: z.enum(["low", "medium", "high", "critical"]),
   category: z.optional(z.string()),
   component: z.optional(z.string()),
@@ -115,6 +118,8 @@ const fullBug = () =>
     .setId("bug-1")
     .setTitle("The editor freezes")
     .setDescription("After the third model")
+    .setOriginalTitle("editor broken!!")
+    .setOriginalDescription("it freezes")
     .setPriority("high")
     .setCategory("Editor")
     .setComponent("admin")
@@ -197,6 +202,31 @@ describe("Bug routes keep the shape VariaMosAdmin reads", () => {
     expect(res.status).toBe(200);
     expectContract(envelope(bugsSchema), res.body);
   });
+
+  // EV-19: the report as first written, beside the reworded one
+  it.each([
+    ["GET /bugs", "/bugs", "queryBugs"],
+    ["GET /bugs/local", "/bugs/local", "queryLocalBugs"],
+  ] as const)(
+    "%s gives the original title and text",
+    async (_, path, method) => {
+      queries[method].mockResolvedValue(
+        new ResponseModel<Bug[]>("tx").withResponse([fullBug(), localBug()]),
+      );
+
+      const res = await request(app).get(path);
+
+      const [reworded, withoutOriginal] = res.body.data;
+      expect(reworded).toMatchObject({
+        title: "The editor freezes",
+        description: "After the third model",
+        originalTitle: "editor broken!!",
+        originalDescription: "it freezes",
+      });
+      expect(withoutOriginal).not.toHaveProperty("originalTitle");
+      expect(withoutOriginal).not.toHaveProperty("originalDescription");
+    },
+  );
 
   it("GET /bugs/assignable-users", async () => {
     assignments.queryAssignableUsers.mockResolvedValue(

@@ -114,6 +114,9 @@ export class BugRepositoryImpl implements IBugRepository {
           id: bug.id,
           title: bug.title,
           description: bug.description,
+          // An issue opened on GitHub: its first text is the original
+          originalTitle: bug.title,
+          originalDescription: bug.description,
           priority: bug.priority,
           status: bug.status,
           githubRepo: bug.githubRepo,
@@ -289,6 +292,9 @@ export class BugRepositoryImpl implements IBugRepository {
           {
             title,
             description,
+            // Kept as reported: approval may reword title and description
+            originalTitle: title,
+            originalDescription: description,
             priority,
             category,
             component,
