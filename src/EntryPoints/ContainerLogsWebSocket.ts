@@ -7,12 +7,23 @@ import logger from "#src/common/logger.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import type { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
+import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import { fieldOf } from "#src/Domain/Core/Value/fieldOf.js";
 
 /** Same permission as GET /v1/micro-services/:id/logs. */
 export const CONTAINER_LOGS_PERMISSION = "micro-services::query";
 const MAX_SERVICE_ID_LENGTH = 128;
 const POLICY_VIOLATION = 1008;
+/**
+ * The paths of the logs socket, once nginx has removed /variamos_ms_admin:
+ * "/" in production (REACT_APP_ADMIN_WS_URL ends with /variamos_ms_admin/),
+ * "/ws" in the development kit. Any other path is refused (EV-143).
+ */
+const LOGS_SOCKET_PATHS: readonly string[] = ["/", "/ws"];
+/** Open logs sockets at a time; a handful of administrators use them. */
+const MAX_LOGS_SOCKETS = 20;
+/** The only message expected is {"microserviceId": "..."}. */
+export const MAX_LOGS_MESSAGE_BYTES = 4096;
 
 interface ContainerLogsAccess {
   errorCode?: unknown;
@@ -28,19 +39,50 @@ export interface ContainerLogsDependencies {
     request: RequestModel<string>,
   ) => Promise<ResponseModel<NodeJS.ReadableStream>>;
   now?: () => number;
+  /** Open sockets allowed at a time (MAX_LOGS_SOCKETS by default). */
+  maxSockets?: number;
 }
 
+interface UpgradeRequest {
+  url?: string;
+  origin?: string;
+  cookie?: string;
+}
+
+interface UpgradeRefusal {
+  status: number;
+  message: string;
+}
+
+const sessionTokenOf = (cookie: string | undefined): string =>
+  parseCookie(cookie ?? "").authToken ?? "";
+
 /**
- * A browser always sends Origin; a client without one (script, command line
- * tool) is not exposed to cross-site WebSocket hijacking and still needs the
- * permission.
+ * Why an upgrade request is refused, or null when it may open a socket
+ * (EV-143, AUTH-19 and INF-02). The session itself is checked once the socket
+ * is open, as before: this only turns away what can never be a logs view.
+ * A browser always sends Origin: a request without one is not the admin page.
  */
-export function acceptsSocketOrigin(
-  origin: string | undefined,
+export function upgradeRefusal(
+  request: UpgradeRequest,
   isAllowedOrigin: (origin: string) => boolean,
-): boolean {
-  if (!origin) return true;
-  return isAllowedOrigin(origin);
+  openSockets: number,
+  maxSockets: number = MAX_LOGS_SOCKETS,
+): UpgradeRefusal | null {
+  const path = (request.url ?? "").split("?")[0] ?? "";
+  if (!LOGS_SOCKET_PATHS.includes(path)) {
+    return { status: 404, message: "Not Found" };
+  }
+  if (!request.origin || !isAllowedOrigin(request.origin)) {
+    return { status: 403, message: "Forbidden" };
+  }
+  if (sessionTokenOf(request.cookie) === "") {
+    return { status: 401, message: "Unauthorized" };
+  }
+  if (openSockets >= maxSockets) {
+    return { status: 503, message: "Service Unavailable" };
+  }
+  return null;
 }
 
 function serviceIdOf(message: RawData): string | null {
@@ -76,14 +118,27 @@ const logsFailure = (
         `No Logs found for microservice with id: ${microserviceId}`,
       );
 
-// Sends each chunk of the log stream, then its end, while the socket is open
-const forward = (logStream: NodeJS.ReadableStream, ws: WebSocket) => {
+// Sends each chunk of the log stream, then its end, while the socket is open.
+// A failed stream (Docker connection lost) is logged and reported to the
+// client: an "error" event without a listener would stop the process.
+const forward = (
+  logStream: NodeJS.ReadableStream,
+  ws: WebSocket,
+  onFailure: () => void,
+) => {
   logStream.on("data", (chunk: Buffer) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(chunk.toString("utf8"));
   });
   logStream.on("end", () => {
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ message: "Log stream ended" }));
+    }
+  });
+  logStream.on("error", (error: unknown) => {
+    logger.warn(`[LOGS] Log stream failed: ${describeError(error)}`);
+    onFailure();
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ error: "The log stream stopped." }));
     }
   });
 };
@@ -93,10 +148,23 @@ export function attachContainerLogsWebSocket(
   deps: ContainerLogsDependencies,
 ): WebSocketServer {
   const now = deps.now ?? Date.now;
-  const webSocketServer = new WebSocketServer({
+  const webSocketServer: WebSocketServer = new WebSocketServer({
     server,
-    verifyClient: (info: { origin?: string }) =>
-      acceptsSocketOrigin(info.origin, deps.isAllowedOrigin),
+    maxPayload: MAX_LOGS_MESSAGE_BYTES,
+    verifyClient: (info, accept) => {
+      const refusal = upgradeRefusal(
+        {
+          url: info.req.url,
+          origin: info.origin,
+          cookie: info.req.headers.cookie,
+        },
+        deps.isAllowedOrigin,
+        webSocketServer.clients.size,
+        deps.maxSockets,
+      );
+      if (refusal) accept(false, refusal.status, refusal.message);
+      else accept(true);
+    },
   });
 
   webSocketServer.on("connection", (ws: WebSocket, req: IncomingMessage) => {
@@ -111,7 +179,7 @@ export function attachContainerLogsWebSocket(
 
     // Messages sent right after opening wait for the access check
     const authorized = (async () => {
-      const token = parseCookie(req.headers.cookie ?? "").authToken ?? "";
+      const token = sessionTokenOf(req.headers.cookie);
       const access = await deps.checkAccess(token);
       if (access.errorCode) {
         ws.close(POLICY_VIOLATION, "Access denied");
@@ -149,8 +217,11 @@ export function attachContainerLogsWebSocket(
           ws.send(JSON.stringify(logsFailure(response, microserviceId)));
           return;
         }
-        stream = response.data;
-        forward(stream, ws);
+        const logStream = response.data;
+        stream = logStream;
+        forward(logStream, ws, () => {
+          if (stream === logStream) stopStream();
+        });
       } catch (error) {
         logger.err(describeError(error));
         ws.send(JSON.stringify({ error: "Could not read the logs." }));
@@ -161,6 +232,15 @@ export function attachContainerLogsWebSocket(
       onMessage(message).catch((error: unknown) => {
         logger.err(describeError(error));
       });
+    });
+
+    // An invalid frame (reserved opcode, unmasked, bad UTF-8, too large)
+    // emits "error" before ws closes the socket: without this listener the
+    // process stops (AUTH-19). ws closes the socket itself afterwards. The
+    // client caused it: one line, without the stack, so it cannot flood the log.
+    ws.on("error", (error) => {
+      logger.warn(`[LOGS] WebSocket error: ${errorMessage(error)}`);
+      stopStream();
     });
 
     ws.on("close", () => {
