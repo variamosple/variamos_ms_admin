@@ -84,6 +84,10 @@ function applyStatusUpdate(dbBug: BugModel, update: BugStatusUpdate): void {
   if (update.category !== undefined) dbBug.category = update.category;
   if (update.component !== undefined) dbBug.component = update.component;
   if (update.githubRepo !== undefined) dbBug.githubRepo = update.githubRepo;
+  if (update.clearOriginalReport) {
+    dbBug.originalTitle = null;
+    dbBug.originalDescription = null;
+  }
 }
 
 /** Writes bugs: creation, synchronization, status changes and their log. */
@@ -114,6 +118,9 @@ export class BugRepositoryImpl implements IBugRepository {
           id: bug.id,
           title: bug.title,
           description: bug.description,
+          // An issue opened on GitHub: its first text is the original
+          originalTitle: bug.title,
+          originalDescription: bug.description,
           priority: bug.priority,
           status: bug.status,
           githubRepo: bug.githubRepo,
@@ -289,6 +296,9 @@ export class BugRepositoryImpl implements IBugRepository {
           {
             title,
             description,
+            // Kept as reported: approval may reword title and description
+            originalTitle: title,
+            originalDescription: description,
             priority,
             category,
             component,

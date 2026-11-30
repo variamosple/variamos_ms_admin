@@ -39,10 +39,12 @@ const isAccountIdList = (value: unknown): value is string[] =>
   value.every((id) => typeof id === "string" && id.length > 0);
 
 /**
- * Reporter e-mails are personal data: only moderators (bugs::update) see
- * them in the lists; the name stays (SEC-BE-10).
+ * Only moderators (bugs::update) see the personal data of a report in the
+ * lists: the reporter e-mails (SEC-BE-10; the name stays), and the title and
+ * text first reported, which an administrator rewords to take such data out
+ * before publishing (EV-19, MET-27).
  */
-function maskReporterEmails(
+function maskReporterData(
   req: Request,
   bugs: Bug[] | null | undefined,
 ): Bug[] | null | undefined {
@@ -50,12 +52,15 @@ function maskReporterEmails(
   if (!bugs || permissions.includes("bugs::update")) return bugs;
   return bugs.map(
     (bug) =>
-      // Rebuilt as the repository builds it, so that the copy stays a Bug
+      // Rebuilt as the repository builds it, so that the copy stays a Bug;
+      // without the originals, the constructor leaves reworded out too
       new Bug(
         Object.assign(Bug.builder(), bug, {
           reporterEmail: undefined,
           createdBy: bug.createdBy && { ...bug.createdBy, email: undefined },
           updatedBy: bug.updatedBy && { ...bug.updatedBy, email: undefined },
+          originalTitle: undefined,
+          originalDescription: undefined,
         }),
       ),
   );
@@ -121,7 +126,7 @@ const queryBugs =
       });
       const request = new RequestModel<BugFilter>(transactionId, filter);
       const response = await bugQueryUseCase.queryBugs(request);
-      response.data = maskReporterEmails(req, response.data);
+      response.data = maskReporterData(req, response.data);
 
       const code = mapDomainErrorToHttpStatus(response.errorCode);
       res.status(code).json(response);
@@ -152,7 +157,7 @@ const queryLocalBugs =
       });
       const request = new RequestModel<BugFilter>(transactionId, filter);
       const response = await bugQueryUseCase.queryLocalBugs(request);
-      response.data = maskReporterEmails(req, response.data);
+      response.data = maskReporterData(req, response.data);
 
       const code = mapDomainErrorToHttpStatus(response.errorCode);
       res.status(code).json(response);

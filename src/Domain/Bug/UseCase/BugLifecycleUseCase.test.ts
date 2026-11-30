@@ -451,7 +451,13 @@ describe("BugLifecycleUseCase", () => {
       expect(mockBugRepository.updateStatus).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionId: "purgeExpiredBugs",
-          data: { id: "999", status: "purged", adminId: "" },
+          data: {
+            id: "999",
+            status: "purged",
+            adminId: "",
+            // MET-27: the text first reported goes with the purge
+            clearOriginalReport: true,
+          },
         }),
       );
       expect(mockBugRepository.createLog).toHaveBeenCalledWith(
@@ -482,7 +488,13 @@ describe("BugLifecycleUseCase", () => {
       expect(mockBugRepository.updateStatus).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionId: "purgeExpiredBugs",
-          data: { id: "999", status: "purged", adminId: "" },
+          data: {
+            id: "999",
+            status: "purged",
+            adminId: "",
+            // MET-27: the text first reported goes with the purge
+            clearOriginalReport: true,
+          },
         }),
       );
       expect(mockBugRepository.createLog).toHaveBeenCalledWith(
@@ -510,7 +522,13 @@ describe("BugLifecycleUseCase", () => {
       expect(mockBugRepository.updateStatus).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionId: "purgeExpiredBugs",
-          data: { id: "999", status: "purged", adminId: "" },
+          data: {
+            id: "999",
+            status: "purged",
+            adminId: "",
+            // MET-27: the text first reported goes with the purge
+            clearOriginalReport: true,
+          },
         }),
       );
       expect(mockBugRepository.createLog).toHaveBeenCalledWith(
@@ -542,7 +560,13 @@ describe("BugLifecycleUseCase", () => {
       expect(mockBugRepository.updateStatus).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionId: "purgeExpiredBugs",
-          data: { id: "999", status: "purged", adminId: "" },
+          data: {
+            id: "999",
+            status: "purged",
+            adminId: "",
+            // MET-27: the text first reported goes with the purge
+            clearOriginalReport: true,
+          },
         }),
       );
     });

@@ -24,6 +24,8 @@ export const bugFromRow = (dbBug: BugModel) =>
     .setId(dbBug.id)
     .setTitle(dbBug.title)
     .setDescription(dbBug.description)
+    .setOriginalTitle(dbBug.originalTitle ?? undefined)
+    .setOriginalDescription(dbBug.originalDescription ?? undefined)
     .setPriority(dbBug.priority)
     .setCategory(dbBug.category || undefined)
     .setComponent(dbBug.component || undefined)

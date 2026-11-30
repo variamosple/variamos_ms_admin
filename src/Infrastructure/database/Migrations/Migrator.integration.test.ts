@@ -46,6 +46,10 @@ import {
 } from "./0030-visits-by-hour.js";
 import { VISIT_DAY_INDEX } from "./0031-visit-day-index.js";
 import { KNOWN_DEVICES_TABLE } from "./0033-known-devices.js";
+import {
+  BUG_ORIGINAL_COLUMNS,
+  bugOriginalReport,
+} from "./0034-bug-original-report.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 import {
   ADMIN_MIGRATIONS,
@@ -268,7 +272,8 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     expect(await migrate("t07_prod")).toEqual(ALL_MIGRATIONS);
 
     // The tables added after the baseline are new; bugs only gains its
-    // component (0008); the others are unchanged
+    // component (0008) and its original report (0034); the others are
+    // unchanged
     expect(
       await structureOf("t07_prod", [
         "bugs",
@@ -286,14 +291,24 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
       ]),
     ).toEqual(before);
     expect(await columnsOf("t07_prod", "bugs")).toEqual(
-      [...bugColumns, "component"].sort((a, b) => a.localeCompare(b)),
+      [...bugColumns, "component", ...BUG_ORIGINAL_COLUMNS].sort((a, b) =>
+        a.localeCompare(b),
+      ),
     );
     expect(
       await sequelize.query(
-        `SELECT "title", "priority", "component" FROM "t07_prod"."bugs"`,
+        `SELECT "title", "priority", "component", "original_title"
+           FROM "t07_prod"."bugs"`,
         { type: QueryTypes.SELECT },
       ),
-    ).toEqual([{ title: "Crash", priority: "high", component: null }]);
+    ).toEqual([
+      {
+        title: "Crash",
+        priority: "high",
+        component: null,
+        original_title: "Crash",
+      },
+    ]);
     expect(
       await sequelize.query(
         `SELECT "key", "value" FROM "t07_prod"."configurations" ORDER BY "key"`,
@@ -928,6 +943,94 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
       "user_id",
     ]);
   });
+  it("keeps the reported title and text of each bug, and goes back (0034)", async () => {
+    const S = "t34_bug_original";
+    await createSchema(S);
+    // The bugs saved before the migration: two never approved, and one
+    // published, whose text the sync replaced with the issue body (MET-06)
+    expect(await migrate(S, ADMIN_MIGRATIONS.slice(0, -1))).toEqual(
+      ALL_MIGRATIONS.slice(0, -1),
+    );
+    await sequelize.query(
+      `INSERT INTO "${S}".bugs ("title", "description", "status", "git_issue_number")
+       VALUES ('First', 'First text', 'pending', NULL),
+              ('Published', E'Reworded\n\n---\n*Reported from VariaMos*', 'open', 12),
+              ('Second', 'Second text', 'rejected', NULL)`,
+    );
+    const bugs = () =>
+      sequelize.query(`SELECT * FROM "${S}".bugs ORDER BY "title"`, {
+        type: QueryTypes.SELECT,
+      });
+    const before = await bugs();
+
+    expect(await migrate(S)).toEqual([bugOriginalReport.name]);
+    expect(
+      await sequelize.query(
+        `SELECT "title", "original_title", "original_description"
+           FROM "${S}".bugs ORDER BY "title"`,
+        { type: QueryTypes.SELECT },
+      ),
+    ).toEqual([
+      {
+        title: "First",
+        original_title: "First",
+        original_description: "First text",
+      },
+      // Its original is unknown: no false one
+      {
+        title: "Published",
+        original_title: null,
+        original_description: null,
+      },
+      {
+        title: "Second",
+        original_title: "Second",
+        original_description: "Second text",
+      },
+    ]);
+    const [column] = await sequelize.query<{ is_nullable: string }>(
+      `SELECT is_nullable FROM information_schema.columns
+        WHERE table_schema = :S AND table_name = 'bugs'
+          AND column_name = 'original_title'`,
+      { replacements: { S }, type: QueryTypes.SELECT },
+    );
+    expect(column?.is_nullable).toBe("YES");
+
+    // Going back takes the two columns only: every bug stays as it was
+    await bugOriginalReport.down?.({
+      name: bugOriginalReport.name,
+      context: { sequelize, schema: S },
+    });
+    const columns = await columnsOf(S, "bugs");
+    expect(
+      columns.filter((c) => BUG_ORIGINAL_COLUMNS.includes(c as never)),
+    ).toEqual([]);
+    expect(await bugs()).toEqual(before);
+
+    // Then up again, and a rewording leaves the original
+    await bugOriginalReport.up({
+      name: bugOriginalReport.name,
+      context: { sequelize, schema: S },
+    });
+    await sequelize.query(
+      `UPDATE "${S}".bugs SET "title" = 'Reworded' WHERE "title" = 'First'`,
+    );
+    await bugOriginalReport.up({
+      name: bugOriginalReport.name,
+      context: { sequelize, schema: S },
+    });
+    expect(
+      await sequelize.query(
+        `SELECT "title", "original_title" FROM "${S}".bugs ORDER BY "title"`,
+        { type: QueryTypes.SELECT },
+      ),
+    ).toEqual([
+      { title: "Published", original_title: null },
+      { title: "Reworded", original_title: "First" },
+      { title: "Second", original_title: "Second" },
+    ]);
+  });
+
   describe("usage statistics (EV-90 lots A.2 and A.3)", () => {
     const S = "t18_usage";
     const chartOf = async (call: string) => {

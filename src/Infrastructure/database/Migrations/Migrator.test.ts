@@ -524,6 +524,7 @@ describe("createMigrator", () => {
       "0031-visit-day-index",
       "0032-anonymous-visits",
       "0033-known-devices",
+      "0034-bug-original-report",
     ]);
   });
 });

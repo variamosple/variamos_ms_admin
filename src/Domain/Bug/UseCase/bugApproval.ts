@@ -3,6 +3,11 @@ import {
   BUG_COMPONENT_LABELS,
   type BugComponentValue,
 } from "#src/Domain/Bug/Entity/BugComponent.js";
+import {
+  NO_DESCRIPTION,
+  REPORTED_BY_A_GUEST,
+  REPORTED_FROM_VARIAMOS,
+} from "#src/Domain/Bug/Entity/BugIssueBody.js";
 import type { BugPriorityValue } from "#src/Domain/Bug/Entity/BugPriority.js";
 import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import type { IssueContent } from "#src/Domain/Core/Service/IIssueTrackerService.js";
@@ -69,10 +74,8 @@ export const approvedIssueOf = (
   bug: Bug,
   comment: string | undefined,
 ): IssueContent => {
-  let body = bug.description || "No description provided.";
-  body += bug.createdById
-    ? "\n\n---\n*Reported from VariaMos*"
-    : "\n\n---\n*Reported by a guest*";
+  let body = bug.description || NO_DESCRIPTION;
+  body += bug.createdById ? REPORTED_FROM_VARIAMOS : REPORTED_BY_A_GUEST;
   const approvalComment = comment ? ` (Comment: "${comment}")` : "";
   body += `\n*Approved by an administrator${approvalComment}*`;
   if (bug.priority) body += `\n*Priority: ${bug.priority}*`;
