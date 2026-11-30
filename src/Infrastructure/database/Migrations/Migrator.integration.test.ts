@@ -946,13 +946,16 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
   it("keeps the reported title and text of each bug, and goes back (0034)", async () => {
     const S = "t34_bug_original";
     await createSchema(S);
-    // The bugs saved before the migration, one already reworded
+    // The bugs saved before the migration: two never approved, and one
+    // published, whose text the sync replaced with the issue body (MET-06)
     expect(await migrate(S, ADMIN_MIGRATIONS.slice(0, -1))).toEqual(
       ALL_MIGRATIONS.slice(0, -1),
     );
     await sequelize.query(
-      `INSERT INTO "${S}".bugs ("title", "description")
-       VALUES ('First', 'First text'), ('Second', 'Second text')`,
+      `INSERT INTO "${S}".bugs ("title", "description", "status", "git_issue_number")
+       VALUES ('First', 'First text', 'pending', NULL),
+              ('Published', E'Reworded\n\n---\n*Reported from VariaMos*', 'open', 12),
+              ('Second', 'Second text', 'rejected', NULL)`,
     );
     const bugs = () =>
       sequelize.query(`SELECT * FROM "${S}".bugs ORDER BY "title"`, {
@@ -972,6 +975,12 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
         title: "First",
         original_title: "First",
         original_description: "First text",
+      },
+      // Its original is unknown: no false one
+      {
+        title: "Published",
+        original_title: null,
+        original_description: null,
       },
       {
         title: "Second",
@@ -1016,6 +1025,7 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
         { type: QueryTypes.SELECT },
       ),
     ).toEqual([
+      { title: "Published", original_title: null },
       { title: "Reworded", original_title: "First" },
       { title: "Second", original_title: "Second" },
     ]);

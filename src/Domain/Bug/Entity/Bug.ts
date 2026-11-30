@@ -7,6 +7,7 @@ import {
   type BugComponentValue,
   isBugComponent,
 } from "./BugComponent.js";
+import { isReworded } from "./BugIssueBody.js";
 import { BugPriority, type BugPriorityValue } from "./BugPriority.js";
 import { isBugStatus } from "./BugStatus.js";
 
@@ -23,6 +24,8 @@ export class Bug {
   // The title and text first reported, kept when an administrator rewords them
   public originalTitle?: string;
   public originalDescription?: string;
+  // Whether they were changed since, the issue footer aside; read from them
+  public reworded?: boolean;
   public priority!: BugPriorityValue;
   public category?: string;
   public component?: BugComponentValue;
@@ -44,6 +47,7 @@ export class Bug {
 
   public constructor(builder: BugBuilder) {
     Object.assign(this, builder);
+    this.reworded = isReworded(this);
   }
 
   public get creatorName(): string {

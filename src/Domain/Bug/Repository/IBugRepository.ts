@@ -18,6 +18,8 @@ export interface BugStatusUpdate {
   category?: string;
   component?: BugComponentValue;
   githubRepo?: string;
+  /** The purge: the title and text first reported are emptied (MET-27). */
+  clearOriginalReport?: boolean;
 }
 
 /** What makes a report the same as one just sent (ADM-N39). */

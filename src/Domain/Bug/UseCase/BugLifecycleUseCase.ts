@@ -367,7 +367,8 @@ export class BugLifecycleUseCase {
     this.logger.info("Expired rejected bugs purging complete.");
   }
 
-  // The bug is marked purged, its stored files deleted, and the purge logged
+  // The bug is marked purged, its stored files and the text first reported
+  // deleted, and the purge logged
   private async purge(bug: Bug, transactionId: string): Promise<void> {
     const hasAttachments = await this.purgeAttachments(bug, transactionId);
 
@@ -376,6 +377,7 @@ export class BugLifecycleUseCase {
         id: bug.id,
         status: "purged",
         adminId: "",
+        clearOriginalReport: true,
       }),
     );
     if (updated.errorCode) {

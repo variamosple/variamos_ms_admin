@@ -84,6 +84,10 @@ function applyStatusUpdate(dbBug: BugModel, update: BugStatusUpdate): void {
   if (update.category !== undefined) dbBug.category = update.category;
   if (update.component !== undefined) dbBug.component = update.component;
   if (update.githubRepo !== undefined) dbBug.githubRepo = update.githubRepo;
+  if (update.clearOriginalReport) {
+    dbBug.originalTitle = null;
+    dbBug.originalDescription = null;
+  }
 }
 
 /** Writes bugs: creation, synchronization, status changes and their log. */

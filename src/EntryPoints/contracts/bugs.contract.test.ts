@@ -63,9 +63,11 @@ const bugSchema = z.looseObject({
   id: z.optional(z.string()),
   title: z.string(),
   description: z.string(),
-  // EV-19: as the reporter wrote them, for the lot of the screen
+  // EV-19: as the reporter wrote them, for the lot of the screen; only
+  // for bugs::update, with whether they were reworded since
   originalTitle: z.optional(z.string()),
   originalDescription: z.optional(z.string()),
+  reworded: z.optional(z.boolean()),
   priority: z.enum(["low", "medium", "high", "critical"]),
   category: z.optional(z.string()),
   component: z.optional(z.string()),
@@ -154,10 +156,15 @@ const assignments = mock<BugAssignmentUseCase>();
 const attachments = mock<BugAttachmentUseCase>();
 const sync = mock<BugSyncUseCase>();
 
+// The permissions of the signed-in account: none unless a test sets them
+let permissions: string[] = [];
 const signedIn: RequestHandler = (req, _res, next) => {
-  (req as { user?: { id: string; email?: string } }).user = {
+  (
+    req as { user?: { id: string; email?: string; permissions: string[] } }
+  ).user = {
     id: "admin-1",
     email: "admin@example.com",
+    permissions,
   };
   next();
 };
@@ -185,6 +192,7 @@ const PNG_BYTES = Buffer.from([
 describe("Bug routes keep the shape VariaMosAdmin reads", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    permissions = [];
   });
 
   it.each([
@@ -208,23 +216,72 @@ describe("Bug routes keep the shape VariaMosAdmin reads", () => {
     ["GET /bugs", "/bugs", "queryBugs"],
     ["GET /bugs/local", "/bugs/local", "queryLocalBugs"],
   ] as const)(
-    "%s gives the original title and text",
+    "%s gives a moderator the original title and text",
     async (_, path, method) => {
+      permissions = ["bugs::query", "bugs::update"];
+      const asReported = Bug.builder()
+        .setId("bug-3")
+        .setTitle("Typo")
+        .setDescription(
+          "On the home page\n\n---\n*Reported from VariaMos*\n*Approved by an administrator*",
+        )
+        .setOriginalTitle("Typo")
+        .setOriginalDescription("On the home page")
+        .setPriority("low")
+        .setStatus("open")
+        .build();
       queries[method].mockResolvedValue(
-        new ResponseModel<Bug[]>("tx").withResponse([fullBug(), localBug()]),
+        new ResponseModel<Bug[]>("tx").withResponse([
+          fullBug(),
+          localBug(),
+          asReported,
+        ]),
       );
 
       const res = await request(app).get(path);
 
-      const [reworded, withoutOriginal] = res.body.data;
+      expectContract(envelope(bugsSchema), res.body);
+      const [reworded, withoutOriginal, notReworded] = res.body.data;
       expect(reworded).toMatchObject({
         title: "The editor freezes",
         description: "After the third model",
         originalTitle: "editor broken!!",
         originalDescription: "it freezes",
+        reworded: true,
       });
       expect(withoutOriginal).not.toHaveProperty("originalTitle");
       expect(withoutOriginal).not.toHaveProperty("originalDescription");
+      expect(withoutOriginal).not.toHaveProperty("reworded");
+      // The footer of the issue, copied by the sync, is not a rewording
+      expect(notReworded).toMatchObject({
+        originalDescription: "On the home page",
+        reworded: false,
+      });
+    },
+  );
+
+  // MET-27: the raw report may hold what the rewording took out
+  it.each([
+    ["GET /bugs", "/bugs", "queryBugs"],
+    ["GET /bugs/local", "/bugs/local", "queryLocalBugs"],
+  ] as const)(
+    "%s keeps the original title and text from a read-only account",
+    async (_, path, method) => {
+      permissions = ["bugs::query"];
+      queries[method].mockResolvedValue(
+        new ResponseModel<Bug[]>("tx").withResponse([fullBug()]),
+      );
+
+      const res = await request(app).get(path);
+
+      const [bug] = res.body.data;
+      expect(bug).toMatchObject({
+        title: "The editor freezes",
+        description: "After the third model",
+      });
+      expect(bug).not.toHaveProperty("originalTitle");
+      expect(bug).not.toHaveProperty("originalDescription");
+      expect(bug).not.toHaveProperty("reworded");
     },
   );
 

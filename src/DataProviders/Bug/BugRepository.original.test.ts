@@ -152,6 +152,26 @@ describe("BugRepositoryImpl keeps the original report", () => {
     expect(row.originalDescription).toBe("it freezes");
   });
 
+  it("empties the originals at the purge", async () => {
+    const row = savedRow();
+    vi.spyOn(BugModel, "findByPk").mockResolvedValue(row);
+    vi.spyOn(row, "save").mockResolvedValue(row);
+
+    const res = await repository.updateStatus(
+      new RequestModel("tx", {
+        id: row.id ?? "",
+        status: "purged",
+        adminId: "",
+        clearOriginalReport: true,
+      }),
+    );
+
+    expect(res.errorCode).toBeUndefined();
+    expect(row.originalTitle).toBeNull();
+    expect(row.originalDescription).toBeNull();
+    expect(row.title).toBe("The editor freezes after the third model");
+  });
+
   it("reads the originals back, none when the row has none", () => {
     const reworded = bugFromRow(savedRow()).build();
     const row = savedRow();
@@ -161,7 +181,9 @@ describe("BugRepositoryImpl keeps the original report", () => {
 
     expect(reworded.originalTitle).toBe("editor broken!!");
     expect(reworded.originalDescription).toBe("it freezes");
+    expect(reworded.reworded).toBe(true);
     expect(withoutOriginal.originalTitle).toBeUndefined();
     expect(withoutOriginal.originalDescription).toBeUndefined();
+    expect(withoutOriginal.reworded).toBeUndefined();
   });
 });
