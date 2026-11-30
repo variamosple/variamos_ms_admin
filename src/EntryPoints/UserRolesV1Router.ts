@@ -2,8 +2,7 @@ import { hasPermissions } from "@variamosple/variamos-security";
 import { type Request, type RequestHandler, Router } from "express";
 import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
-import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
-import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
+import type { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { UserRole } from "#src/Domain/User/Entity/UserRole.js";
 import { UserRoleFilter } from "#src/Domain/User/Entity/UserRoleFilter.js";
 import type { UserRoleUseCase } from "#src/Domain/User/UseCase/UserRoleUseCase.js";
@@ -12,12 +11,8 @@ import { userRoleBody } from "./adminRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import { checkedBody, validBody } from "./requestBody.js";
-import {
-  type AccessGuard,
-  requireAccess,
-  toId,
-  toUserId,
-} from "./requireAccess.js";
+import { type AccessGuard, requireAccess } from "./requireAccess.js";
+import { refuseId, toId, toUserId } from "./routeIds.js";
 
 export const USER_ROLES_V1_ROUTE = "/:userId/roles";
 
@@ -31,7 +26,8 @@ const pageOfUserRoles =
   ): RequestHandler<{ userId: string }> =>
   async (req: Request<{ userId: string }>, res) => {
     const { pageNumber, pageSize } = req.query;
-    const { userId } = req.params;
+    const userId = toUserId(req.params.userId);
+    if (userId === null) return refuseId(res, transactionId, "userId");
     try {
       const filter: UserRoleFilter = UserRoleFilter.builder()
         .setUserId(userId)
@@ -68,25 +64,12 @@ const createUserRole =
   (userRoleUseCase: UserRoleUseCase): RequestHandler<{ userId: string }> =>
   async (req: Request<{ userId: string }>, res) => {
     const transactionId = "createUserRole";
-    const { userId } = req.params;
-    const { roleId } = checkedBody(userRoleBody, req);
+    const userId = toUserId(req.params.userId);
+    const roleId = toId(checkedBody(userRoleBody, req).roleId);
+    if (userId === null) return refuseId(res, transactionId, "userId");
+    if (roleId === null) return refuseId(res, transactionId, "roleId");
     try {
-      if (!userId || !roleId || Number.isNaN(Number(roleId))) {
-        res
-          .status(HttpStatusCodes.BAD_REQUEST)
-          .json(
-            new ResponseModel<void>(transactionId).withError(
-              DomainErrorCodes.INVALID_INPUT,
-              "userId and roleId are required.",
-            ),
-          );
-        return;
-      }
-
-      const userRole: UserRole = new UserRole(
-        userId,
-        Number.parseInt(String(roleId), 10),
-      );
+      const userRole: UserRole = new UserRole(userId, roleId);
 
       const request = new RequestModel<UserRole>(
         transactionId,
@@ -111,25 +94,12 @@ const deleteUserRole =
   ): RequestHandler<{ userId: string; roleId: string }> =>
   async (req: Request<{ userId: string; roleId: string }>, res) => {
     const transactionId = "deleteUserRole";
-    const { userId } = req.params;
-    const { roleId } = req.params;
+    const userId = toUserId(req.params.userId);
+    const roleId = toId(req.params.roleId);
+    if (userId === null) return refuseId(res, transactionId, "userId");
+    if (roleId === null) return refuseId(res, transactionId, "roleId");
     try {
-      if (!userId || !roleId || Number.isNaN(Number(roleId))) {
-        res
-          .status(HttpStatusCodes.BAD_REQUEST)
-          .json(
-            new ResponseModel<void>(transactionId).withError(
-              DomainErrorCodes.INVALID_INPUT,
-              "userId and roleId are required.",
-            ),
-          );
-        return;
-      }
-
-      const userRole: UserRole = new UserRole(
-        userId,
-        Number.parseInt(roleId, 10),
-      );
+      const userRole: UserRole = new UserRole(userId, roleId);
 
       const request = new RequestModel<UserRole>(
         transactionId,

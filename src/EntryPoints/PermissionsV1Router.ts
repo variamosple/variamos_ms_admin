@@ -5,10 +5,7 @@ import {
   type Response,
   Router,
 } from "express";
-import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
-import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
-import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import { Permission } from "#src/Domain/Permission/Entity/Permission.js";
 import { PermissionFilter } from "#src/Domain/Permission/Entity/PermissionFilter.js";
@@ -19,20 +16,10 @@ import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import { queryText } from "./queryText.js";
 import { checkedBody, validBody } from "./requestBody.js";
+import { type AccessGuard, requireAccess } from "./requireAccess.js";
+import { refuseId, refuseInput, toId } from "./routeIds.js";
 
 export const PERMISSIONS_V1_ROUTE = "/v1/permissions";
-
-/** Answers 400 with the reason, for a request the routes refuse. */
-const refuse = (res: Response, transactionId: string, reason: string) => {
-  res
-    .status(HttpStatusCodes.BAD_REQUEST)
-    .json(
-      new ResponseModel<void>(transactionId).withError(
-        DomainErrorCodes.INVALID_INPUT,
-        reason,
-      ),
-    );
-};
 
 /** The permission id of the path, or null once the refusal is sent. */
 const permissionIdOf = (
@@ -40,12 +27,9 @@ const permissionIdOf = (
   res: Response,
   transactionId: string,
 ): number | null => {
-  const { permissionId } = req.params;
-  if (!permissionId || Number.isNaN(Number(permissionId))) {
-    refuse(res, transactionId, "permissionId is required.");
-    return null;
-  }
-  return Number.parseInt(permissionId, 10);
+  const permissionId = toId(req.params.permissionId);
+  if (permissionId === null) refuseId(res, transactionId, "permissionId");
+  return permissionId;
 };
 
 const queryPermissions =
@@ -78,7 +62,7 @@ const createPermission =
     const { name } = checkedBody(nameBody, req);
     try {
       if (!name) {
-        refuse(res, transactionId, "name is required.");
+        refuseInput(res, transactionId, "name is required.");
         return;
       }
 
@@ -86,7 +70,7 @@ const createPermission =
       try {
         permission = new Permission(null, name);
       } catch (error) {
-        refuse(res, transactionId, errorMessage(error));
+        refuseInput(res, transactionId, errorMessage(error));
         return;
       }
 
@@ -157,7 +141,7 @@ const updatePermission =
     const { name } = checkedBody(nameBody, req);
     try {
       if (!name) {
-        refuse(res, transactionId, "name is required.");
+        refuseInput(res, transactionId, "name is required.");
         return;
       }
 
@@ -165,7 +149,7 @@ const updatePermission =
       try {
         permission = new Permission(permissionId, name);
       } catch (error) {
-        refuse(res, transactionId, errorMessage(error));
+        refuseInput(res, transactionId, errorMessage(error));
         return;
       }
 
@@ -185,6 +169,7 @@ const updatePermission =
 
 export function createPermissionsRouter(
   permissionUseCase: PermissionUseCase,
+  accessGuard: AccessGuard,
 ): Router {
   const permissionsV1Router = Router();
 
@@ -204,6 +189,10 @@ export function createPermissionsRouter(
   permissionsV1Router.delete(
     "/:permissionId",
     hasPermissions(["permissions::delete"]),
+    requireAccess(accessGuard, (req) => {
+      const permissionId = toId(req.params.permissionId);
+      return permissionId ? { kind: "delete-permission", permissionId } : null;
+    }),
     deletePermission(permissionUseCase),
   );
 
@@ -217,6 +206,10 @@ export function createPermissionsRouter(
     "/:permissionId",
     hasPermissions(["permissions::update"]),
     validBody(nameBody, "updatePermission"),
+    requireAccess(accessGuard, (req) => {
+      const permissionId = toId(req.params.permissionId);
+      return permissionId ? { kind: "update-permission", permissionId } : null;
+    }),
     updatePermission(permissionUseCase),
   );
 

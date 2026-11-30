@@ -201,7 +201,9 @@ describe("Account routes keep the shape VariaMosAdmin reads", () => {
       new ResponseModel<User>("tx").withResponse(fullUser()),
     );
 
-    const res = await request(app).get("/v1/users/user-1");
+    const res = await request(app).get(
+      "/v1/users/5d7f9b1c-3e5a-4c7d-8f0b-2a4c6e8d0f13",
+    );
 
     expect(res.status).toBe(200);
     expectContract(envelope(userSchema), res.body);
@@ -214,7 +216,9 @@ describe("Account routes keep the shape VariaMosAdmin reads", () => {
       }),
     );
 
-    const res = await request(app).post("/v1/users/user-1/recovery-link");
+    const res = await request(app).post(
+      "/v1/users/5d7f9b1c-3e5a-4c7d-8f0b-2a4c6e8d0f13/recovery-link",
+    );
 
     expect(res.status).toBe(200);
     expectContract(envelope(recoveryLinkSchema), res.body);
@@ -225,7 +229,9 @@ describe("Account routes keep the shape VariaMosAdmin reads", () => {
       new ResponseModel<AccountMfaStatus>("tx").withResponse({ enabled: true }),
     );
 
-    const res = await request(app).get("/v1/users/user-1/mfa");
+    const res = await request(app).get(
+      "/v1/users/5d7f9b1c-3e5a-4c7d-8f0b-2a4c6e8d0f13/mfa",
+    );
 
     expect(res.status).toBe(200);
     expectContract(envelope(accountMfaStatusSchema), res.body);
@@ -236,7 +242,9 @@ describe("Account routes keep the shape VariaMosAdmin reads", () => {
       new ResponseModel<MfaResetResult>("tx").withResponse({ emailSent: true }),
     );
 
-    const res = await request(app).delete("/v1/users/user-1/mfa");
+    const res = await request(app).delete(
+      "/v1/users/5d7f9b1c-3e5a-4c7d-8f0b-2a4c6e8d0f13/mfa",
+    );
 
     expect(res.status).toBe(200);
     expectContract(envelope(accountMfaResetSchema), res.body);
@@ -247,7 +255,9 @@ describe("Account routes keep the shape VariaMosAdmin reads", () => {
       new ResponseModel<Role[]>("tx").withResponse([new Role(1, "Admin")]),
     );
 
-    const res = await request(app).get("/v1/users/user-1/roles");
+    const res = await request(app).get(
+      "/v1/users/5d7f9b1c-3e5a-4c7d-8f0b-2a4c6e8d0f13/roles",
+    );
 
     expect(res.status).toBe(200);
     expectContract(envelope(z.array(roleSchema)), res.body);
@@ -260,7 +270,9 @@ describe("Account routes keep the shape VariaMosAdmin reads", () => {
       ]),
     );
 
-    const res = await request(app).get("/v1/users/user-1/roles/details");
+    const res = await request(app).get(
+      "/v1/users/5d7f9b1c-3e5a-4c7d-8f0b-2a4c6e8d0f13/roles/details",
+    );
 
     expect(res.status).toBe(200);
     expectContract(envelope(roleDetailsSchema), res.body);
@@ -272,7 +284,7 @@ describe("Account routes keep the shape VariaMosAdmin reads", () => {
     );
 
     const res = await request(app)
-      .post("/v1/users/user-1/roles")
+      .post("/v1/users/5d7f9b1c-3e5a-4c7d-8f0b-2a4c6e8d0f13/roles")
       .send({ roleId: 1 });
 
     expect(res.status).toBe(201);
@@ -287,7 +299,9 @@ describe("Account routes keep the shape VariaMosAdmin reads", () => {
       ),
     );
 
-    const res = await request(app).get("/v1/users/user-1");
+    const res = await request(app).get(
+      "/v1/users/5d7f9b1c-3e5a-4c7d-8f0b-2a4c6e8d0f13",
+    );
 
     expect(res.status).toBe(404);
     expect(res.body).toMatchObject({

@@ -21,9 +21,11 @@ vi.mock("@variamosple/variamos-security", () => ({
 import type { IActivityJournal } from "#src/Domain/Activity/IActivityJournal.js";
 import type { IUserRoleRepository } from "#src/Domain/User/Repository/IUserRoleRepository.js";
 
-const allowAll: AccessGuard = {
-  authorize: async () => new ResponseModel<void>("authorizeAccess"),
-};
+const USER_ID = "1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d";
+
+const allowAll = {
+  authorize: vi.fn(async () => new ResponseModel<void>("authorizeAccess")),
+} satisfies AccessGuard;
 
 describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
   let app: express.Application;
@@ -55,7 +57,7 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
       );
 
       const response = await supertest(app)
-        .get("/v1/users/user-123/roles")
+        .get("/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles")
         .query({ pageNumber: 1, pageSize: 10 });
 
       expect(response.status).toBe(HttpStatusCodes.OK);
@@ -71,7 +73,7 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
       );
 
       const response = await supertest(app)
-        .get("/v1/users/user-123/roles")
+        .get("/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles")
         .set("x-test-no-user-id", "true");
 
       expect(response.status).toBe(HttpStatusCodes.OK);
@@ -86,7 +88,9 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
         expectedResponse,
       );
 
-      const response = await supertest(app).get("/v1/users/user-123/roles");
+      const response = await supertest(app).get(
+        "/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles",
+      );
 
       expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
     });
@@ -96,7 +100,9 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
         new Error("Unexpected error"),
       );
 
-      const response = await supertest(app).get("/v1/users/user-123/roles");
+      const response = await supertest(app).get(
+        "/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles",
+      );
 
       expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
     });
@@ -112,7 +118,7 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
       ).mockResolvedValue(expectedResponse);
 
       const response = await supertest(app)
-        .get("/v1/users/user-123/roles/details")
+        .get("/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles/details")
         .query({ pageNumber: 1, pageSize: 10 });
 
       expect(response.status).toBe(HttpStatusCodes.OK);
@@ -135,7 +141,7 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
       ).mockResolvedValue(expectedResponse);
 
       const response = await supertest(app).get(
-        "/v1/users/user-123/roles/details",
+        "/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles/details",
       );
 
       expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
@@ -147,7 +153,7 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
       ).mockRejectedValue(new Error("Unexpected error"));
 
       const response = await supertest(app).get(
-        "/v1/users/user-123/roles/details",
+        "/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles/details",
       );
 
       expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
@@ -156,7 +162,10 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
 
   describe("POST /v1/users/:userId/roles", () => {
     it("should return 201 on success", async () => {
-      const mockUserRole = new UserRole("user-123", 2);
+      const mockUserRole = new UserRole(
+        "1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d",
+        2,
+      );
       const expectedResponse = new ResponseModel("createUserRole").withResponse(
         mockUserRole,
       );
@@ -165,7 +174,7 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
       );
 
       const response = await supertest(app)
-        .post("/v1/users/user-123/roles")
+        .post("/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles")
         .send({ roleId: 2 });
 
       expect(response.status).toBe(HttpStatusCodes.CREATED);
@@ -177,7 +186,7 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
 
     it("should return 400 when roleId is missing or invalid", async () => {
       const response = await supertest(app)
-        .post("/v1/users/user-123/roles")
+        .post("/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles")
         .send({});
 
       expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
@@ -185,7 +194,7 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
 
     it("should return 400 when roleId is not a number", async () => {
       const response = await supertest(app)
-        .post("/v1/users/user-123/roles")
+        .post("/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles")
         .send({ roleId: "abc" });
 
       expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
@@ -195,7 +204,7 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
     // and of the route, and reached the use case (EV-97 lot 6b)
     it("refuses a role id sent as a list, before the use case", async () => {
       const response = await supertest(app)
-        .post("/v1/users/user-123/roles")
+        .post("/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles")
         .send({ roleId: [5] });
 
       expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
@@ -213,7 +222,7 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
       );
 
       const response = await supertest(app)
-        .post("/v1/users/user-123/roles")
+        .post("/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles")
         .send({ roleId: 2 });
 
       expect(response.status).toBe(HttpStatusCodes.CONFLICT);
@@ -225,7 +234,7 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
       );
 
       const response = await supertest(app)
-        .post("/v1/users/user-123/roles")
+        .post("/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles")
         .send({ roleId: 2 });
 
       expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
@@ -242,7 +251,7 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
       );
 
       const response = await supertest(app).delete(
-        "/v1/users/user-123/roles/2",
+        "/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles/2",
       );
 
       expect(response.status).toBe(HttpStatusCodes.OK);
@@ -254,7 +263,7 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
 
     it("should return 400 when roleId is invalid", async () => {
       const response = await supertest(app).delete(
-        "/v1/users/user-123/roles/invalid-id",
+        "/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles/invalid-id",
       );
 
       expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
@@ -270,7 +279,7 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
       );
 
       const response = await supertest(app).delete(
-        "/v1/users/user-123/roles/2",
+        "/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles/2",
       );
 
       expect(response.status).toBe(HttpStatusCodes.NOT_FOUND);
@@ -282,10 +291,83 @@ describe("UserRolesV1Router Integration Tests - Extended Coverage", () => {
       );
 
       const response = await supertest(app).delete(
-        "/v1/users/user-123/roles/2",
+        "/v1/users/1c3e5a7b-2d4f-4a6b-8c0d-9e1f2a3b4c5d/roles/2",
       );
 
       expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
+    });
+  });
+
+  // EV-144 lot 1 (AUTH-01, AUTH-02): the guard and the operation read the
+  // same role and account; "3.5" was checked as nothing and removed role 3
+  describe("ids the guard and the operation read alike", () => {
+    it.each(["3.5", "3e1", "0x3"])(
+      "DELETE /v1/users/:userId/roles/%s answers 400 without the guard or the use case",
+      async (roleId) => {
+        const response = await supertest(app).delete(
+          `/v1/users/${USER_ID}/roles/${roleId}`,
+        );
+
+        expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+        expect(allowAll.authorize).not.toHaveBeenCalled();
+        expect(UserRoleUseCase.prototype.deleteUserRole).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["3.5", "3e1"])(
+      "POST /v1/users/:userId/roles with roleId %s answers 400 without the use case",
+      async (roleId) => {
+        const response = await supertest(app)
+          .post(`/v1/users/${USER_ID}/roles`)
+          .send({ roleId });
+
+        expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+        expect(allowAll.authorize).not.toHaveBeenCalled();
+        expect(UserRoleUseCase.prototype.createUserRole).not.toHaveBeenCalled();
+      },
+    );
+
+    it("DELETE /v1/users/<id in capitals>/roles/3 removes the role it checked", async () => {
+      (UserRoleUseCase.prototype.deleteUserRole as Mock).mockResolvedValue(
+        new ResponseModel("deleteUserRole"),
+      );
+
+      await supertest(app).delete(`/v1/users/${USER_ID.toUpperCase()}/roles/3`);
+
+      expect(allowAll.authorize).toHaveBeenCalledWith(undefined, {
+        kind: "remove-role",
+        userId: USER_ID,
+        roleId: 3,
+      });
+      expect(UserRoleUseCase.prototype.deleteUserRole).toHaveBeenCalledWith(
+        expect.objectContaining({ data: new UserRole(USER_ID, 3) }),
+      );
+    });
+
+    it("POST /v1/users/<id in capitals>/roles assigns the role it checked", async () => {
+      (UserRoleUseCase.prototype.createUserRole as Mock).mockResolvedValue(
+        new ResponseModel("createUserRole"),
+      );
+
+      await supertest(app)
+        .post(`/v1/users/${USER_ID.toUpperCase()}/roles`)
+        .send({ roleId: "3" });
+
+      expect(allowAll.authorize).toHaveBeenCalledWith(undefined, {
+        kind: "assign-role",
+        userId: USER_ID,
+        roleId: 3,
+      });
+      expect(UserRoleUseCase.prototype.createUserRole).toHaveBeenCalledWith(
+        expect.objectContaining({ data: new UserRole(USER_ID, 3) }),
+      );
+    });
+
+    it("GET /v1/users/<not a uuid>/roles answers 400 without the use case", async () => {
+      const response = await supertest(app).get("/v1/users/abc/roles");
+
+      expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+      expect(UserRoleUseCase.prototype.queryUserRoles).not.toHaveBeenCalled();
     });
   });
 });

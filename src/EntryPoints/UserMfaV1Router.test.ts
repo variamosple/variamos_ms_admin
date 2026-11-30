@@ -62,13 +62,13 @@ describe("UserMfaV1Router", () => {
     useCase.status.mockResolvedValue(ok({ enabled: true }));
 
     const response = await request(appWith().app)
-      .get(path("user-2"))
+      .get(path("2a4c6e8f-1b3d-4f5a-9c7e-0d2f4b6a8c1e"))
       .expect(200);
 
     expect(response.body.data).toEqual({ enabled: true });
     expect(useCase.status).toHaveBeenCalledWith(
       "getAccountMfaStatus",
-      "user-2",
+      "2a4c6e8f-1b3d-4f5a-9c7e-0d2f4b6a8c1e",
     );
   });
 
@@ -76,12 +76,16 @@ describe("UserMfaV1Router", () => {
     useCase.reset.mockResolvedValue(ok({ emailSent: true }));
     const { app, checks } = appWith();
 
-    const response = await request(app).delete(path("user-2")).expect(200);
+    const response = await request(app)
+      .delete(path("2a4c6e8f-1b3d-4f5a-9c7e-0d2f4b6a8c1e"))
+      .expect(200);
 
-    expect(checks).toEqual([{ kind: "reset-mfa", userId: "user-2" }]);
+    expect(checks).toEqual([
+      { kind: "reset-mfa", userId: "2a4c6e8f-1b3d-4f5a-9c7e-0d2f4b6a8c1e" },
+    ]);
     expect(useCase.reset).toHaveBeenCalledWith(
       "resetAccountMfa",
-      "user-2",
+      "2a4c6e8f-1b3d-4f5a-9c7e-0d2f4b6a8c1e",
       "admin-1",
     );
     expect(response.body.data).toEqual({ emailSent: true });
@@ -92,7 +96,9 @@ describe("UserMfaV1Router", () => {
       failed(DomainErrorCodes.FORBIDDEN, "You cannot manage this account."),
     );
 
-    await request(app).delete(path("user-2")).expect(403);
+    await request(app)
+      .delete(path("2a4c6e8f-1b3d-4f5a-9c7e-0d2f4b6a8c1e"))
+      .expect(403);
 
     expect(useCase.reset).not.toHaveBeenCalled();
   });
@@ -100,7 +106,9 @@ describe("UserMfaV1Router", () => {
   it("answers 404 when the account has no second factor", async () => {
     useCase.reset.mockResolvedValue(failed(DomainErrorCodes.ENTITY_NOT_FOUND));
 
-    const response = await request(appWith().app).delete(path("user-2"));
+    const response = await request(appWith().app).delete(
+      path("2a4c6e8f-1b3d-4f5a-9c7e-0d2f4b6a8c1e"),
+    );
     expect(response.status).toBe(404);
   });
 
@@ -110,8 +118,12 @@ describe("UserMfaV1Router", () => {
     useCase.reset.mockRejectedValue(new Error("down"));
     const { app } = appWith();
 
-    await request(app).get(path("user-2")).expect(500);
-    const response = await request(app).delete(path("user-2")).expect(500);
+    await request(app)
+      .get(path("2a4c6e8f-1b3d-4f5a-9c7e-0d2f4b6a8c1e"))
+      .expect(500);
+    const response = await request(app)
+      .delete(path("2a4c6e8f-1b3d-4f5a-9c7e-0d2f4b6a8c1e"))
+      .expect(500);
 
     expect(response.body.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
   });

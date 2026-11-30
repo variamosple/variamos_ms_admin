@@ -15,6 +15,12 @@ const MESSAGES = {
   account: "You cannot manage an account with permissions you do not hold.",
   role: "You cannot manage a role with permissions you do not hold.",
   lastTop: "This would leave no active account able to manage permissions.",
+  permission:
+    "Only accounts that can create permissions can rename or delete one.",
+  topPermission: `The permission ${TOP_PERMISSION} cannot be renamed or deleted.`,
+  noAccount: "This account does not exist.",
+  noRole: "This role does not exist.",
+  noPermission: "This permission does not exist.",
 } as const;
 
 type Removal = { userId?: string; roleId?: number };
@@ -26,18 +32,37 @@ type CheckOf<Kind extends AccessCheck["kind"]> = Extract<
 /** The operator of a check, and whether they hold a set of permissions. */
 interface Operator {
   id: string;
+  isTop: boolean;
   includes: (permissions: readonly string[]) => boolean;
 }
 
-// Each refusal names its reason; null lets the operation go on
-type Refusal = string | null;
+// Each refusal names its code and reason; null lets the operation go on
+interface Reason {
+  code: DomainErrorCodes;
+  message: string;
+}
+type Refusal = Reason | null;
+
+const forbidden = (message: string): Reason => ({
+  code: DomainErrorCodes.FORBIDDEN,
+  message,
+});
+
+// An unknown target is refused: the operation would act on nothing, or on
+// another row than the one checked (EV-144 lot 1, AUTH-10)
+const notFound = (message: string): Reason => ({
+  code: DomainErrorCodes.ENTITY_NOT_FOUND,
+  message,
+});
 
 /**
  * Role hierarchy (EV-70 lot 2, T-10). An operator manages a role or an
  * account only if all its permissions are included in the operator's; the
  * top (TOP_PERMISSION) manages everything. Nobody acts on their own account,
- * and the last active top account cannot lose its access. Permissions are
- * read from the database, not from the session token, which may be old.
+ * and the last active top account cannot lose its access. Only the top
+ * renames or deletes a permission, and never the top permission itself
+ * (EV-144 lot 1, AUTH-03). Permissions are read from the database, not from
+ * the session token, which may be old.
  */
 export class AccessHierarchyUseCase {
   public constructor(private readonly repository: IAccessHierarchyRepository) {}
@@ -47,17 +72,18 @@ export class AccessHierarchyUseCase {
     check: AccessCheck,
   ): Promise<ResponseModel<void>> {
     const response = new ResponseModel<void>("authorizeAccess");
-    const refuse = (message: string) =>
-      response.withError(DomainErrorCodes.FORBIDDEN, message);
+    const refuse = (reason: Reason) =>
+      response.withError(reason.code, reason.message);
 
-    if (!operatorId) return refuse(MESSAGES.noOperator);
+    if (!operatorId) return refuse(forbidden(MESSAGES.noOperator));
     const account = await this.repository.getAccountPermissions(operatorId);
-    if (!account?.isActive) return refuse(MESSAGES.noOperator);
+    if (!account?.isActive) return refuse(forbidden(MESSAGES.noOperator));
 
     const held = new Set(account.permissions);
     const isTop = held.has(TOP_PERMISSION);
     const operator: Operator = {
       id: operatorId,
+      isTop,
       includes: (permissions) =>
         isTop || permissions.every((permission) => held.has(permission)),
     };
@@ -77,6 +103,9 @@ export class AccessHierarchyUseCase {
       case "update-role":
       case "delete-role":
         return this.roleRefusal(operator, check);
+      case "update-permission":
+      case "delete-permission":
+        return this.permissionRefusal(operator, check);
       default:
         return this.accountRefusal(operator, check);
     }
@@ -86,23 +115,23 @@ export class AccessHierarchyUseCase {
     operator: Operator,
     check: CheckOf<"assign-role" | "remove-role">,
   ): Promise<Refusal> {
-    if (check.userId === operator.id) return MESSAGES.self;
+    if (check.userId === operator.id) return forbidden(MESSAGES.self);
     const target = await this.repository.getAccountPermissions(check.userId);
-    if (target && !operator.includes(target.permissions)) {
-      return MESSAGES.account;
+    if (!target) return notFound(MESSAGES.noAccount);
+    if (!operator.includes(target.permissions)) {
+      return forbidden(MESSAGES.account);
     }
     const rolePermissions = await this.repository.getRolePermissions(
       check.roleId,
     );
-    if (rolePermissions && !operator.includes(rolePermissions)) {
-      return MESSAGES.role;
-    }
+    if (!rolePermissions) return notFound(MESSAGES.noRole);
+    if (!operator.includes(rolePermissions)) return forbidden(MESSAGES.role);
     if (
       check.kind === "remove-role" &&
-      rolePermissions?.includes(TOP_PERMISSION) &&
+      rolePermissions.includes(TOP_PERMISSION) &&
       (await this.leavesNoTop({ userId: check.userId, roleId: check.roleId }))
     ) {
-      return MESSAGES.lastTop;
+      return forbidden(MESSAGES.lastTop);
     }
     return null;
   }
@@ -114,19 +143,18 @@ export class AccessHierarchyUseCase {
     const rolePermissions = await this.repository.getRolePermissions(
       check.roleId,
     );
-    if (!rolePermissions) return null;
+    if (!rolePermissions) return notFound(MESSAGES.noRole);
     const name = await this.repository.getPermissionName(check.permissionId);
-    if (
-      !operator.includes(name ? [...rolePermissions, name] : rolePermissions)
-    ) {
-      return MESSAGES.role;
+    if (name === null) return notFound(MESSAGES.noPermission);
+    if (!operator.includes([...rolePermissions, name])) {
+      return forbidden(MESSAGES.role);
     }
     if (
       check.kind === "remove-permission" &&
       name === TOP_PERMISSION &&
       (await this.leavesNoTop({ roleId: check.roleId }))
     ) {
-      return MESSAGES.lastTop;
+      return forbidden(MESSAGES.lastTop);
     }
     return null;
   }
@@ -138,15 +166,28 @@ export class AccessHierarchyUseCase {
     const rolePermissions = await this.repository.getRolePermissions(
       check.roleId,
     );
-    if (!rolePermissions) return null;
-    if (!operator.includes(rolePermissions)) return MESSAGES.role;
+    if (!rolePermissions) return notFound(MESSAGES.noRole);
+    if (!operator.includes(rolePermissions)) return forbidden(MESSAGES.role);
     if (
       check.kind === "delete-role" &&
       rolePermissions.includes(TOP_PERMISSION) &&
       (await this.leavesNoTop({ roleId: check.roleId }))
     ) {
-      return MESSAGES.lastTop;
+      return forbidden(MESSAGES.lastTop);
     }
+    return null;
+  }
+
+  // A permission is the hierarchy itself: renaming one into another, or
+  // deleting it, changes what every role holding it can do
+  private async permissionRefusal(
+    operator: Operator,
+    check: CheckOf<"update-permission" | "delete-permission">,
+  ): Promise<Refusal> {
+    if (!operator.isTop) return forbidden(MESSAGES.permission);
+    const name = await this.repository.getPermissionName(check.permissionId);
+    if (name === null) return notFound(MESSAGES.noPermission);
+    if (name === TOP_PERMISSION) return forbidden(MESSAGES.topPermission);
     return null;
   }
 
@@ -167,17 +208,19 @@ export class AccessHierarchyUseCase {
       check.userId === operator.id &&
       (closes || check.kind === "reset-mfa")
     ) {
-      return MESSAGES.self;
+      return forbidden(MESSAGES.self);
     }
     const target = await this.repository.getAccountPermissions(check.userId);
-    if (!target) return null;
-    if (!operator.includes(target.permissions)) return MESSAGES.account;
+    if (!target) return notFound(MESSAGES.noAccount);
+    if (!operator.includes(target.permissions)) {
+      return forbidden(MESSAGES.account);
+    }
     if (
       closes &&
       target.permissions.includes(TOP_PERMISSION) &&
       (await this.leavesNoTop({ userId: check.userId }))
     ) {
-      return MESSAGES.lastTop;
+      return forbidden(MESSAGES.lastTop);
     }
     return null;
   }

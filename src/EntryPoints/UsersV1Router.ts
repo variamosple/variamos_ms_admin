@@ -10,7 +10,8 @@ import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import { queryText } from "./queryText.js";
 import { accountLimiter } from "./RateLimits.js";
-import { type AccessGuard, requireAccess, toUserId } from "./requireAccess.js";
+import { type AccessGuard, requireAccess } from "./requireAccess.js";
+import { refuseId, toUserId } from "./routeIds.js";
 import { USER_ROLES_V1_ROUTE } from "./UserRolesV1Router.js";
 
 /** What the account routes use. */
@@ -59,7 +60,8 @@ const queryUserById =
   (userQueryUseCase: UserQueryUseCase): RequestHandler<{ userId: string }> =>
   async (req: Request<{ userId: string }>, res) => {
     const transactionId = "queryUserById";
-    const userId = req.params.userId;
+    const userId = toUserId(req.params.userId);
+    if (userId === null) return refuseId(res, transactionId, "userId");
 
     try {
       const request = new RequestModel<string>(transactionId, userId);
@@ -78,7 +80,8 @@ const generateRecoveryLink =
   ): RequestHandler<{ userId: string }> =>
   async (req: Request<{ userId: string }>, res) => {
     const transactionId = "generateRecoveryLink";
-    const userId = req.params.userId;
+    const userId = toUserId(req.params.userId);
+    if (userId === null) return refuseId(res, transactionId, "userId");
     const adminId = signedInUser(req).id;
 
     try {
@@ -104,7 +107,8 @@ const disableUser =
   ): RequestHandler<{ userId: string }> =>
   async (req: Request<{ userId: string }>, res) => {
     const transactionId = "disableUser";
-    const userId = req.params.userId;
+    const userId = toUserId(req.params.userId);
+    if (userId === null) return refuseId(res, transactionId, "userId");
 
     try {
       const request = new RequestModel<string>(
@@ -127,7 +131,8 @@ const enableUser =
   ): RequestHandler<{ userId: string }> =>
   async (req: Request<{ userId: string }>, res) => {
     const transactionId = "enableUser";
-    const userId = req.params.userId;
+    const userId = toUserId(req.params.userId);
+    if (userId === null) return refuseId(res, transactionId, "userId");
 
     try {
       const request = new RequestModel<string>(
@@ -150,7 +155,8 @@ const deleteUser =
   ): RequestHandler<{ userId: string }> =>
   async (req: Request<{ userId: string }>, res) => {
     const transactionId = "deleteUser";
-    const userId = req.params.userId;
+    const userId = toUserId(req.params.userId);
+    if (userId === null) return refuseId(res, transactionId, "userId");
 
     try {
       const request = new RequestModel<string>(

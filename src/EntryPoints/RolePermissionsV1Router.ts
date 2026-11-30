@@ -2,8 +2,6 @@ import { hasPermissions } from "@variamosple/variamos-security";
 import { type Request, type RequestHandler, Router } from "express";
 import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
-import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
-import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { RolePermission } from "#src/Domain/Role/Entity/RolePermission.js";
 import { RolePermissionFilter } from "#src/Domain/Role/Entity/RolePermissionFilter.js";
 import type { RolePermissionUseCase } from "#src/Domain/Role/UseCase/RolePermissionUseCase.js";
@@ -12,7 +10,8 @@ import { rolePermissionBody } from "./adminRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import { checkedBody, validBody } from "./requestBody.js";
-import { type AccessGuard, requireAccess, toId } from "./requireAccess.js";
+import { type AccessGuard, requireAccess } from "./requireAccess.js";
+import { refuseId, toId } from "./routeIds.js";
 
 export const ROLE_PERMISSIONS_V1_ROUTE = "/:roleId/permissions";
 
@@ -23,22 +22,11 @@ const queryRolePermissions =
   async (req: Request<{ roleId: string }>, res) => {
     const transactionId = "queryRolePermissions";
     const { pageNumber, pageSize, search } = req.query;
-    const roleId = req.params.roleId;
+    const roleId = toId(req.params.roleId);
+    if (roleId === null) return refuseId(res, transactionId, "roleId");
     try {
-      if (!roleId || Number.isNaN(Number(roleId))) {
-        res
-          .status(HttpStatusCodes.BAD_REQUEST)
-          .json(
-            new ResponseModel<void>(transactionId).withError(
-              DomainErrorCodes.INVALID_INPUT,
-              "roleId is required.",
-            ),
-          );
-        return;
-      }
-
       const filter: RolePermissionFilter = RolePermissionFilter.builder()
-        .setRoleId(Number.parseInt(roleId, 10))
+        .setRoleId(roleId)
         .setPageNumber(Number(pageNumber))
         .setPageSize(Number(pageSize))
         .setSearch(typeof search === "string" && search ? search : null)
@@ -64,29 +52,18 @@ const createRolePermission =
   ): RequestHandler<{ roleId: string }> =>
   async (req: Request<{ roleId: string }>, res) => {
     const transactionId = "createRolePermission";
-    const roleId = req.params.roleId;
-    const { permissionId } = checkedBody(rolePermissionBody, req);
+    const roleId = toId(req.params.roleId);
+    const permissionId = toId(
+      checkedBody(rolePermissionBody, req).permissionId,
+    );
+    if (roleId === null) return refuseId(res, transactionId, "roleId");
+    if (permissionId === null) {
+      return refuseId(res, transactionId, "permissionId");
+    }
     try {
-      if (
-        !roleId ||
-        Number.isNaN(Number(roleId)) ||
-        !permissionId ||
-        Number.isNaN(Number(permissionId))
-      ) {
-        res
-          .status(HttpStatusCodes.BAD_REQUEST)
-          .json(
-            new ResponseModel<void>(transactionId).withError(
-              DomainErrorCodes.INVALID_INPUT,
-              "roleId and permissionId are required.",
-            ),
-          );
-        return;
-      }
-
       const rolePermission: RolePermission = new RolePermission(
-        Number.parseInt(roleId, 10),
-        Number.parseInt(String(permissionId), 10),
+        roleId,
+        permissionId,
       );
 
       const request = new RequestModel<RolePermission>(
@@ -112,28 +89,16 @@ const deleteRolePermission =
   ): RequestHandler<{ roleId: string; permissionId: string }> =>
   async (req: Request<{ roleId: string; permissionId: string }>, res) => {
     const transactionId = "deleteRolePermission";
-    const { roleId, permissionId } = req.params;
+    const roleId = toId(req.params.roleId);
+    const permissionId = toId(req.params.permissionId);
+    if (roleId === null) return refuseId(res, transactionId, "roleId");
+    if (permissionId === null) {
+      return refuseId(res, transactionId, "permissionId");
+    }
     try {
-      if (
-        !roleId ||
-        Number.isNaN(Number(roleId)) ||
-        !permissionId ||
-        Number.isNaN(Number(permissionId))
-      ) {
-        res
-          .status(HttpStatusCodes.BAD_REQUEST)
-          .json(
-            new ResponseModel<void>(transactionId).withError(
-              DomainErrorCodes.INVALID_INPUT,
-              "roleId and permissionId are required.",
-            ),
-          );
-        return;
-      }
-
       const rolePermission: RolePermission = new RolePermission(
-        Number.parseInt(roleId, 10),
-        Number.parseInt(permissionId, 10),
+        roleId,
+        permissionId,
       );
 
       const request = new RequestModel<RolePermission>(

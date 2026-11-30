@@ -1,4 +1,7 @@
-/** An operation on a role or an account, checked against the role hierarchy. */
+/**
+ * An operation on a role, a permission or an account, checked against the
+ * role hierarchy.
+ */
 export type AccessCheck =
   | { kind: "assign-role" | "remove-role"; userId: string; roleId: number }
   | {
@@ -7,6 +10,7 @@ export type AccessCheck =
       permissionId: number;
     }
   | { kind: "update-role" | "delete-role"; roleId: number }
+  | { kind: "update-permission" | "delete-permission"; permissionId: number }
   | {
       kind:
         | "disable-account"

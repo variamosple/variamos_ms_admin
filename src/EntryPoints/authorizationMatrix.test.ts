@@ -12,6 +12,7 @@ import express, { Router } from "express";
 import multer from "multer";
 import supertest from "supertest";
 import { mock, mockDeep } from "vitest-mock-extended";
+import type { AccessCheck } from "#src/Domain/AccessControl/AccessCheck.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { AccountLockoutPolicy } from "#src/Domain/User/Entity/AccountLockoutPolicy.js";
 import { AccountLockout } from "#src/Domain/User/Service/AccountLockoutService.js";
@@ -144,6 +145,42 @@ const PUBLIC = new Set([
   "GET /version",
 ]);
 
+/**
+ * Routes under the role hierarchy, with the check they ask for and the body
+ * that reaches it (EV-144 lot 1, FEB-02, FEB-20): a route that loses its
+ * guard, or reads another id than its handler, fails here.
+ */
+const HIERARCHY: Record<string, { kind: AccessCheck["kind"]; body?: object }> =
+  {
+    "POST /v1/users/:userId/recovery-link": { kind: "recovery-link" },
+    "PUT /v1/users/:userId/disable": { kind: "disable-account" },
+    "PUT /v1/users/:userId/enable": { kind: "enable-account" },
+    "DELETE /v1/users/:userId": { kind: "delete-account" },
+    "DELETE /v1/users/:userId/mfa": { kind: "reset-mfa" },
+    "POST /v1/users/:userId/roles": {
+      kind: "assign-role",
+      body: { roleId: 7 },
+    },
+    "DELETE /v1/users/:userId/roles/:roleId": { kind: "remove-role" },
+    "PUT /v1/roles/:roleId": { kind: "update-role", body: { name: "Tester" } },
+    "DELETE /v1/roles/:roleId": { kind: "delete-role" },
+    "POST /v1/roles/:roleId/permissions": {
+      kind: "add-permission",
+      body: { permissionId: 7 },
+    },
+    "DELETE /v1/roles/:roleId/permissions/:permissionId": {
+      kind: "remove-permission",
+    },
+    "PUT /v1/permissions/:permissionId": {
+      kind: "update-permission",
+      body: { name: "users::query" },
+    },
+    "DELETE /v1/permissions/:permissionId": { kind: "delete-permission" },
+  };
+
+/** The account id the requests name in their path. */
+const SAMPLE_USER_ID = "3f6c2a1e-8b4d-4e7a-9c5f-1d2e3a4b5c6d";
+
 const PERMISSIONS = [
   ...new Set(Object.values(GUARDED).filter((p) => p !== SIGNED_IN)),
 ];
@@ -259,14 +296,16 @@ const send = (
   app: express.Express,
   route: string,
   token?: string,
+  body?: object,
 ): Promise<supertest.Response> => {
   const [method = "", path = ""] = route.split(" ");
   const request = supertest(app)
     [method.toLowerCase() as "get" | "post" | "put" | "delete"](
-      path.replace(/:[A-Za-z]+/g, "7"),
+      path.replace(":userId", SAMPLE_USER_ID).replace(/:[A-Za-z]+/g, "7"),
     )
     .timeout(5000);
-  return token ? request.set("Cookie", `authToken=${token}`) : request;
+  if (token) request.set("Cookie", `authToken=${token}`);
+  return body ? request.send(body) : request;
 };
 
 /** A token signed by a key the service does not know. */
@@ -421,6 +460,27 @@ describe("authorization of every route (T-17 lot 2)", () => {
       );
 
       expect((await send(app, route, expired)).status).toBe(401);
+    });
+  });
+
+  describe.each(Object.entries(HIERARCHY))("%s", (route, { kind, body }) => {
+    it(`asks the role hierarchy for ${kind} on the ids of the path`, async () => {
+      accessGuard.authorize.mockClear();
+
+      await send(app, route, tokens.all, body);
+
+      // Every id of the path or the body, as the handler reads it
+      const named = (name: string) =>
+        route.includes(`:${name}`) || (body !== undefined && name in body);
+      expect(accessGuard.authorize).toHaveBeenCalledExactlyOnceWith(
+        "operator-1",
+        {
+          kind,
+          ...(named("userId") && { userId: SAMPLE_USER_ID }),
+          ...(named("roleId") && { roleId: 7 }),
+          ...(named("permissionId") && { permissionId: 7 }),
+        },
+      );
     });
   });
 

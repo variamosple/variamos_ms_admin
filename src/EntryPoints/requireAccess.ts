@@ -4,6 +4,7 @@ import type { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { actorOf } from "./actor.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
+import { refuseInput } from "./routeIds.js";
 
 export interface AccessGuard {
   authorize(
@@ -13,8 +14,10 @@ export interface AccessGuard {
 }
 
 /**
- * Applies the role hierarchy after hasPermissions. `toCheck` returns null
- * when the request is malformed: the route handler then answers 400.
+ * Applies the role hierarchy after hasPermissions. `toCheck` reads the ids
+ * with toId and toUserId (routeIds.ts), as the route handler does; it
+ * returns null when an id does not read, and the guard then answers 400:
+ * a request the guard could not check never reaches the handler.
  */
 export function requireAccess(
   guard: AccessGuard,
@@ -22,7 +25,12 @@ export function requireAccess(
 ): RequestHandler {
   return async (req: Request, res: Response, next: NextFunction) => {
     const check = toCheck(req);
-    if (!check) return next();
+    if (!check)
+      return refuseInput(
+        res,
+        "authorizeAccess",
+        "An id of the request is not valid.",
+      );
     try {
       const decision = await guard.authorize(actorOf(req), check);
       if (decision.errorCode) {
@@ -36,13 +44,3 @@ export function requireAccess(
     }
   };
 }
-
-/** A positive integer route or body value, or null. */
-export const toId = (value: unknown): number | null => {
-  const id = Number(value);
-  return Number.isInteger(id) && id > 0 ? id : null;
-};
-
-/** A non-empty account id, or null. */
-export const toUserId = (value: unknown): string | null =>
-  typeof value === "string" && value !== "" ? value : null;

@@ -8,6 +8,7 @@ import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { Permission } from "#src/Domain/Permission/Entity/Permission.js";
 import { PermissionUseCase } from "#src/Domain/Permission/UseCase/PermissionUseCase.js";
 import { createPermissionsRouter } from "./PermissionsV1Router.js";
+import type { AccessGuard } from "./requireAccess.js";
 
 // Mock dependencies
 vi.mock("#src/Domain/Permission/UseCase/PermissionUseCase");
@@ -26,6 +27,10 @@ vi.mock("@variamosple/variamos-security", () => ({
 import type { IActivityJournal } from "#src/Domain/Activity/IActivityJournal.js";
 import type { IPermissionRepository } from "#src/Domain/Permission/Repository/IPermissionRepository.js";
 
+const accessGuard = {
+  authorize: vi.fn(async () => new ResponseModel<void>("authorizeAccess")),
+} satisfies AccessGuard;
+
 describe("PermissionsV1Router Integration Tests - Extended Coverage", () => {
   let app: express.Application;
 
@@ -36,7 +41,10 @@ describe("PermissionsV1Router Integration Tests - Extended Coverage", () => {
       mock<IPermissionRepository>(),
       mock<IActivityJournal>(),
     );
-    app.use("/v1/permissions", createPermissionsRouter(mockPermissionUseCase));
+    app.use(
+      "/v1/permissions",
+      createPermissionsRouter(mockPermissionUseCase, accessGuard),
+    );
   });
 
   beforeEach(() => {
@@ -377,5 +385,91 @@ describe("PermissionsV1Router Integration Tests - Extended Coverage", () => {
         expect.objectContaining({ transactionId: "updatePermission" }),
       );
     });
+  });
+
+  // EV-144 lot 1 (AUTH-03): renaming a permission into the top one, or
+  // deleting the top one, needed only permissions::update or ::delete
+  describe("hierarchy of the permission routes", () => {
+    const refusal = new ResponseModel<void>("authorizeAccess").withError(
+      DomainErrorCodes.FORBIDDEN,
+      "Only accounts that can create permissions can rename or delete one.",
+    );
+
+    it("PUT /v1/permissions/7 is checked by the hierarchy, then renames it", async () => {
+      (PermissionUseCase.prototype.updatePermission as Mock).mockResolvedValue(
+        new ResponseModel("updatePermission"),
+      );
+
+      const response = await supertest(app)
+        .put("/v1/permissions/7")
+        .send({ name: "users::query" });
+
+      expect(response.status).toBe(HttpStatusCodes.OK);
+      expect(accessGuard.authorize).toHaveBeenCalledWith(undefined, {
+        kind: "update-permission",
+        permissionId: 7,
+      });
+    });
+
+    it("DELETE /v1/permissions/7 is checked by the hierarchy, then deletes it", async () => {
+      (PermissionUseCase.prototype.deletePermission as Mock).mockResolvedValue(
+        new ResponseModel("deletePermission"),
+      );
+
+      const response = await supertest(app).delete("/v1/permissions/7");
+
+      expect(response.status).toBe(HttpStatusCodes.OK);
+      expect(accessGuard.authorize).toHaveBeenCalledWith(undefined, {
+        kind: "delete-permission",
+        permissionId: 7,
+      });
+    });
+
+    it("PUT /v1/permissions/7 answers 403 when the hierarchy refuses, without renaming", async () => {
+      accessGuard.authorize.mockResolvedValueOnce(refusal);
+
+      const response = await supertest(app)
+        .put("/v1/permissions/7")
+        .send({ name: "permissions::create" });
+
+      expect(response.status).toBe(HttpStatusCodes.FORBIDDEN);
+      expect(
+        PermissionUseCase.prototype.updatePermission,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("DELETE /v1/permissions/7 answers 403 when the hierarchy refuses, without deleting", async () => {
+      accessGuard.authorize.mockResolvedValueOnce(refusal);
+
+      const response = await supertest(app).delete("/v1/permissions/7");
+
+      expect(response.status).toBe(HttpStatusCodes.FORBIDDEN);
+      expect(
+        PermissionUseCase.prototype.deletePermission,
+      ).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["put", "7.5"],
+      ["delete", "7.5"],
+      ["put", "7e1"],
+      ["delete", "7e1"],
+    ] as const)(
+      "%s /v1/permissions/%s answers 400 without the guard or the use case",
+      async (method, permissionId) => {
+        const response = await supertest(app)
+          [method](`/v1/permissions/${permissionId}`)
+          .send({ name: "users::query" });
+
+        expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+        expect(accessGuard.authorize).not.toHaveBeenCalled();
+        expect(
+          PermissionUseCase.prototype.updatePermission,
+        ).not.toHaveBeenCalled();
+        expect(
+          PermissionUseCase.prototype.deletePermission,
+        ).not.toHaveBeenCalled();
+      },
+    );
   });
 });
