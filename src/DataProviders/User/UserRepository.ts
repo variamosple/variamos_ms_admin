@@ -184,73 +184,33 @@ export class UserRepositoryImpl
   public async disableUser(
     request: RequestModel<string>,
   ): Promise<ResponseModel<void>> {
-    const response = new ResponseModel<void>(request.transactionId);
-
-    try {
-      const { data } = request;
-      if (!data) {
-        return response.withError(
-          DomainErrorCodes.INVALID_INPUT,
-          "User ID is required.",
-        );
-      }
-
-      await UserModel.update(
-        {
-          isEnabled: false,
-        },
-        {
-          where: { id: data },
-        },
-      );
-    } catch (error) {
-      logger.err("Error in disableUser:");
-      logger.err(error);
-      response.withError(
-        DomainErrorCodes.SYSTEM_ERROR,
-        "Internal server error",
-      );
-    }
-
-    return response;
+    return await this.setAccountState(request, "disableUser", {
+      isEnabled: false,
+    });
   }
 
   public async enableUser(
     request: RequestModel<string>,
   ): Promise<ResponseModel<void>> {
-    const response = new ResponseModel<void>(request.transactionId);
-
-    try {
-      const { data } = request;
-      if (!data) {
-        return response.withError(
-          DomainErrorCodes.INVALID_INPUT,
-          "User ID is required.",
-        );
-      }
-
-      await UserModel.update(
-        {
-          isEnabled: true,
-        },
-        {
-          where: { id: data },
-        },
-      );
-    } catch (error) {
-      logger.err("Error in enableUser:");
-      logger.err(error);
-      response.withError(
-        DomainErrorCodes.SYSTEM_ERROR,
-        "Internal server error",
-      );
-    }
-
-    return response;
+    return await this.setAccountState(request, "enableUser", {
+      isEnabled: true,
+    });
   }
 
   public async deleteUser(
     request: RequestModel<string>,
+  ): Promise<ResponseModel<void>> {
+    return await this.setAccountState(request, "deleteUser", {
+      isDeleted: true,
+    });
+  }
+
+  // An account that no row matches is not found, never a success to journal
+  // (EV-144 lot 1, AUTH-10)
+  private async setAccountState(
+    request: RequestModel<string>,
+    operation: string,
+    state: { isEnabled: boolean } | { isDeleted: boolean },
   ): Promise<ResponseModel<void>> {
     const response = new ResponseModel<void>(request.transactionId);
 
@@ -263,16 +223,17 @@ export class UserRepositoryImpl
         );
       }
 
-      await UserModel.update(
-        {
-          isDeleted: true,
-        },
-        {
-          where: { id: data },
-        },
-      );
+      const [changed] = await UserModel.update(state, {
+        where: { id: data },
+      });
+      if (changed === 0) {
+        return response.withError(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          "This account does not exist.",
+        );
+      }
     } catch (error) {
-      logger.err("Error in deleteUser:");
+      logger.err(`Error in ${operation}:`);
       logger.err(error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,

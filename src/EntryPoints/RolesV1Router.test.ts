@@ -29,9 +29,9 @@ vi.mock("@variamosple/variamos-security", () => ({
 import type { IActivityJournal } from "#src/Domain/Activity/IActivityJournal.js";
 import type { IRoleRepository } from "#src/Domain/Role/Repository/IRoleRepository.js";
 
-const allowAll: AccessGuard = {
-  authorize: async () => new ResponseModel<void>("authorizeAccess"),
-};
+const allowAll = {
+  authorize: vi.fn(async () => new ResponseModel<void>("authorizeAccess")),
+} satisfies AccessGuard;
 
 describe("RolesV1Router Integration Tests - Extended Coverage", () => {
   let app: express.Application;
@@ -377,6 +377,63 @@ describe("RolesV1Router Integration Tests - Extended Coverage", () => {
       expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
       expect(response.body).toEqual(
         expect.objectContaining({ transactionId: "updateRole" }),
+      );
+    });
+  });
+
+  // EV-144 lot 1 (AUTH-01): the guard skipped "3.5", then the handler read
+  // it as role 3 and renamed it
+  describe("ids the guard and the operation read alike", () => {
+    it.each(["3.5", "3e1"])(
+      "PUT /v1/roles/%s answers 400 without the guard or the use case",
+      async (roleId) => {
+        const response = await supertest(app)
+          .put(`/v1/roles/${roleId}`)
+          .send({ name: "Renamed" });
+
+        expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+        expect(allowAll.authorize).not.toHaveBeenCalled();
+        expect(
+          RoleManagementUseCase.prototype.updateRole,
+        ).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["3.5", "3e1"])(
+      "DELETE /v1/roles/%s answers 400 without the guard or the use case",
+      async (roleId) => {
+        const response = await supertest(app).delete(`/v1/roles/${roleId}`);
+
+        expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+        expect(allowAll.authorize).not.toHaveBeenCalled();
+        expect(
+          RoleManagementUseCase.prototype.deleteRole,
+        ).not.toHaveBeenCalled();
+      },
+    );
+
+    it("GET /v1/roles/3.5 answers 400 without the use case", async () => {
+      const response = await supertest(app).get("/v1/roles/3.5");
+
+      expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+      expect(RoleQueryUseCase.prototype.queryById).not.toHaveBeenCalled();
+    });
+
+    it("PUT /v1/roles/3 renames the role it checked", async () => {
+      (RoleManagementUseCase.prototype.updateRole as Mock).mockResolvedValue(
+        new ResponseModel("updateRole"),
+      );
+
+      await supertest(app).put("/v1/roles/3").send({ name: "Renamed" });
+
+      expect(allowAll.authorize).toHaveBeenCalledWith(undefined, {
+        kind: "update-role",
+        roleId: 3,
+      });
+      expect(RoleManagementUseCase.prototype.updateRole).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ id: 3, name: "Renamed" }),
+        }),
       );
     });
   });

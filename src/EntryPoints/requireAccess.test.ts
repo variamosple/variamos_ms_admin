@@ -3,12 +3,10 @@ import supertest from "supertest";
 import logger from "#src/common/logger.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
-import {
-  type AccessGuard,
-  requireAccess,
-  toId,
-  toUserId,
-} from "./requireAccess.js";
+import { type AccessGuard, requireAccess } from "./requireAccess.js";
+import { toUserId } from "./routeIds.js";
+
+const TARGET = "0b7c4a52-1f3e-4d6a-9c2b-8e5f7a1d3c90";
 
 function createApp(guard: AccessGuard) {
   const app = express();
@@ -35,13 +33,13 @@ describe("requireAccess", () => {
     const authorize = vi.fn().mockResolvedValue(new ResponseModel("a"));
 
     const response = await supertest(createApp({ authorize })).post(
-      "/users/u-2/disable",
+      `/users/${TARGET}/disable`,
     );
 
     expect(response.status).toBe(200);
     expect(authorize).toHaveBeenCalledWith("operator-1", {
       kind: "disable-account",
-      userId: "u-2",
+      userId: TARGET,
     });
   });
 
@@ -53,7 +51,7 @@ describe("requireAccess", () => {
 
     const response = await supertest(
       createApp({ authorize: vi.fn().mockResolvedValue(refusal) }),
-    ).post("/users/u-2/disable");
+    ).post(`/users/${TARGET}/disable`);
 
     expect(response.status).toBe(403);
     expect(response.body).toMatchObject({
@@ -67,30 +65,27 @@ describe("requireAccess", () => {
 
     const response = await supertest(
       createApp({ authorize: vi.fn().mockRejectedValue(new Error("db down")) }),
-    ).post("/users/u-2/disable");
+    ).post(`/users/${TARGET}/disable`);
 
     expect(response.status).toBe(500);
     vi.restoreAllMocks();
   });
 
-  it.each([
-    ["5", 5],
-    [7, 7],
-    ["0", null],
-    ["-1", null],
-    ["1.5", null],
-    ["abc", null],
-    [undefined, null],
-  ])("toId(%s) is %s", (value, expected) => {
-    expect(toId(value)).toBe(expected);
-  });
+  // EV-144 lot 1 (AUTH-01, AUTH-02): a request the guard cannot read never
+  // reaches the handler, which would read it another way
+  it.each(["3.5", "3e1", "abc", `{${TARGET}}`])(
+    "answers 400 for the id %s, without the guard or the handler",
+    async (id) => {
+      const authorize = vi.fn();
 
-  it.each([
-    ["u-1", "u-1"],
-    ["", null],
-    [["a", "b"], null],
-    [undefined, null],
-  ])("toUserId(%j) is %s", (value, expected) => {
-    expect(toUserId(value)).toBe(expected);
-  });
+      const response = await supertest(createApp({ authorize })).post(
+        `/users/${id}/disable`,
+      );
+
+      expect(response.status).toBe(400);
+      expect(response.body).toMatchObject({ errorCode: "INVALID_INPUT" });
+      expect(response.body.reached).toBeUndefined();
+      expect(authorize).not.toHaveBeenCalled();
+    },
+  );
 });

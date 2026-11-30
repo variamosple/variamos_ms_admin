@@ -252,7 +252,7 @@ export function createBaseRouter({
   mfa,
   notifications,
   metrics: metricsUseCase,
-  permissions: permissionsUseCase,
+  permissions,
   visits: visitsUseCase,
   countries: countriesUseCase,
   configuration: configurationUseCase,
@@ -281,7 +281,7 @@ export function createBaseRouter({
   );
   const usersV1Router = createAccountsRouter(usersUseCases, accessGuard);
   const rolesV1Router = createRolesTreeRouter(rolesUseCases, accessGuard);
-  const permissionsV1Router = createPermissionsRouter(permissionsUseCase);
+  const permissionsV1Router = createPermissionsRouter(permissions, accessGuard);
   const visitsV1Router = createVisitsRouter(visitsUseCase);
   const metricsV1Router = createMetricsRouter(metricsUseCase);
   const countriesV1Router = createCountriesRouter(countriesUseCase);

@@ -57,6 +57,7 @@ function setup(
 }
 
 const FORBIDDEN = DomainErrorCodes.FORBIDDEN;
+const NOT_FOUND = DomainErrorCodes.ENTITY_NOT_FOUND;
 
 describe("AccessHierarchyUseCase", () => {
   const accounts = {
@@ -271,5 +272,134 @@ describe("AccessHierarchyUseCase", () => {
         }),
       ).resolves.toBe(FORBIDDEN);
     });
+  });
+
+  // EV-144 lot 1 (AUTH-03): renaming a permission into the top one, or
+  // deleting the top one, changes the hierarchy itself
+  describe("renaming or deleting a permission", () => {
+    it.each(["update-permission", "delete-permission"] as const)(
+      "%s is allowed to a top account",
+      async (kind) => {
+        await expect(
+          authorize("admin", { kind, permissionId: 10 }),
+        ).resolves.toBeUndefined();
+      },
+    );
+
+    it.each([
+      ["update-permission", "manager"],
+      ["delete-permission", "manager"],
+      ["update-permission", "director"],
+      ["delete-permission", "developer"],
+    ] as const)(
+      "%s is refused to %s, below the top, even on a permission they hold",
+      async (kind, operatorId) => {
+        await expect(
+          authorize(operatorId, { kind, permissionId: 10 }),
+        ).resolves.toBe(FORBIDDEN);
+      },
+    );
+
+    it.each(["update-permission", "delete-permission"] as const)(
+      "%s of the top permission is refused, even to the top",
+      async (kind) => {
+        await expect(
+          authorize("admin", { kind, permissionId: 12 }),
+        ).resolves.toBe(FORBIDDEN);
+      },
+    );
+
+    it("says why a top account cannot touch the top permission", async () => {
+      const useCase = new AccessHierarchyUseCase({
+        getAccountPermissions: async () => ({
+          isActive: true,
+          permissions: ["permissions::create"],
+        }),
+        getRolePermissions: async () => null,
+        getPermissionName: async () => "permissions::create",
+        listActiveHolders: async () => [],
+      });
+
+      const response = await useCase.authorize("admin", {
+        kind: "delete-permission",
+        permissionId: 12,
+      });
+
+      expect(response.message).toBe(
+        "The permission permissions::create cannot be renamed or deleted.",
+      );
+    });
+
+    it("refuses an account below the top before telling whether the permission exists", async () => {
+      await expect(
+        authorize("manager", { kind: "update-permission", permissionId: 99 }),
+      ).resolves.toBe(FORBIDDEN);
+    });
+  });
+
+  // EV-144 lot 1 (AUTH-10): an unknown target is not found, never allowed
+  describe("unknown targets", () => {
+    it.each([
+      ["an account", { kind: "disable-account", userId: "ghost" }],
+      ["an account", { kind: "enable-account", userId: "ghost" }],
+      ["an account", { kind: "delete-account", userId: "ghost" }],
+      ["an account", { kind: "recovery-link", userId: "ghost" }],
+      ["an account", { kind: "reset-mfa", userId: "ghost" }],
+      ["an account", { kind: "assign-role", userId: "ghost", roleId: 3 }],
+      ["an account", { kind: "remove-role", userId: "ghost", roleId: 3 }],
+      ["a role", { kind: "assign-role", userId: "developer", roleId: 99 }],
+      ["a role", { kind: "remove-role", userId: "developer", roleId: 99 }],
+      ["a role", { kind: "update-role", roleId: 99 }],
+      ["a role", { kind: "delete-role", roleId: 99 }],
+      ["a role", { kind: "add-permission", roleId: 99, permissionId: 10 }],
+      ["a role", { kind: "remove-permission", roleId: 99, permissionId: 10 }],
+      ["a permission", { kind: "add-permission", roleId: 3, permissionId: 99 }],
+      [
+        "a permission",
+        { kind: "remove-permission", roleId: 3, permissionId: 99 },
+      ],
+      ["a permission", { kind: "update-permission", permissionId: 99 }],
+      ["a permission", { kind: "delete-permission", permissionId: 99 }],
+    ] as [string, AccessCheck][])(
+      "refuses %s that does not exist: %j",
+      async (_label, check) => {
+        await expect(authorize("admin", check)).resolves.toBe(NOT_FOUND);
+      },
+    );
+
+    it.each([
+      [
+        "account",
+        { kind: "disable-account", userId: "ghost" },
+        "This account does not exist.",
+      ],
+      [
+        "role",
+        { kind: "delete-role", roleId: 99 },
+        "This role does not exist.",
+      ],
+      [
+        "permission",
+        { kind: "add-permission", roleId: 3, permissionId: 99 },
+        "This permission does not exist.",
+      ],
+    ] as [string, AccessCheck, string][])(
+      "names the missing %s",
+      async (_label, check, message) => {
+        const useCase = new AccessHierarchyUseCase({
+          getAccountPermissions: async (userId) =>
+            userId === "admin"
+              ? { isActive: true, permissions: ["permissions::create"] }
+              : null,
+          getRolePermissions: async (roleId) => (roleId === 3 ? [] : null),
+          getPermissionName: async () => null,
+          listActiveHolders: async () => [],
+        });
+
+        const response = await useCase.authorize("admin", check);
+
+        expect(response).toMatchObject({ errorCode: NOT_FOUND, message });
+      },
+    );
   });
 });

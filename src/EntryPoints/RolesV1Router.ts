@@ -16,7 +16,8 @@ import { sendError } from "./errorResponse.js";
 import { queryText } from "./queryText.js";
 import { ROLE_PERMISSIONS_V1_ROUTE } from "./RolePermissionsV1Router.js";
 import { checkedBody, validBody } from "./requestBody.js";
-import { type AccessGuard, requireAccess, toId } from "./requireAccess.js";
+import { type AccessGuard, requireAccess } from "./requireAccess.js";
+import { refuseId, toId } from "./routeIds.js";
 
 export const ROLES_V1_ROUTE = "/v1/roles";
 
@@ -94,23 +95,12 @@ const deleteRole =
   ): RequestHandler<{ roleId: string }> =>
   async (req: Request<{ roleId: string }>, res) => {
     const transactionId = "deleteRole";
-    const roleId = req.params.roleId;
+    const roleId = toId(req.params.roleId);
+    if (roleId === null) return refuseId(res, transactionId, "roleId");
     try {
-      if (!roleId || Number.isNaN(Number(roleId))) {
-        res
-          .status(HttpStatusCodes.BAD_REQUEST)
-          .json(
-            new ResponseModel<void>(transactionId).withError(
-              DomainErrorCodes.INVALID_INPUT,
-              "roleId is required.",
-            ),
-          );
-        return;
-      }
-
       const request = new RequestModel<string>(
         transactionId,
-        roleId,
+        String(roleId),
         actorOf(req),
       );
       const response = await roleManagementUseCase.deleteRole(request);
@@ -126,21 +116,10 @@ const queryRoleById =
   (roleQueryUseCase: RoleQueryUseCase): RequestHandler<{ roleId: string }> =>
   async (req: Request<{ roleId: string }>, res) => {
     const transactionId = "queryRoleById";
-    const roleId = req.params.roleId;
+    const roleId = toId(req.params.roleId);
+    if (roleId === null) return refuseId(res, transactionId, "roleId");
     try {
-      if (!roleId || Number.isNaN(Number(roleId))) {
-        res
-          .status(HttpStatusCodes.BAD_REQUEST)
-          .json(
-            new ResponseModel<void>(transactionId).withError(
-              DomainErrorCodes.INVALID_INPUT,
-              "roleId is required.",
-            ),
-          );
-        return;
-      }
-
-      const request = new RequestModel<string>(transactionId, roleId);
+      const request = new RequestModel<string>(transactionId, String(roleId));
       const response = await roleQueryUseCase.queryById(request);
 
       const status = mapDomainErrorToHttpStatus(response.errorCode);
@@ -156,21 +135,10 @@ const updateRole =
   ): RequestHandler<{ roleId: string }> =>
   async (req: Request<{ roleId: string }>, res) => {
     const transactionId = "updateRole";
-    const roleId = req.params.roleId;
+    const roleId = toId(req.params.roleId);
+    if (roleId === null) return refuseId(res, transactionId, "roleId");
     const { name } = checkedBody(nameBody, req);
     try {
-      if (!roleId || Number.isNaN(Number(roleId))) {
-        res
-          .status(HttpStatusCodes.BAD_REQUEST)
-          .json(
-            new ResponseModel<void>(transactionId).withError(
-              DomainErrorCodes.INVALID_INPUT,
-              "roleId is required.",
-            ),
-          );
-        return;
-      }
-
       if (!name) {
         res
           .status(HttpStatusCodes.BAD_REQUEST)
@@ -185,7 +153,7 @@ const updateRole =
 
       let permission: Role;
       try {
-        permission = new Role(Number.parseInt(roleId, 10), name);
+        permission = new Role(roleId, name);
       } catch (error) {
         res
           .status(HttpStatusCodes.BAD_REQUEST)

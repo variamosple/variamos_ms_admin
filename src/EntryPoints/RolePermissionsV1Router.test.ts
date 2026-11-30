@@ -27,9 +27,9 @@ vi.mock("@variamosple/variamos-security", () => ({
 import type { IActivityJournal } from "#src/Domain/Activity/IActivityJournal.js";
 import type { IRolePermissionRepository } from "#src/Domain/Role/Repository/IRolePermissionRepository.js";
 
-const allowAll: AccessGuard = {
-  authorize: async () => new ResponseModel<void>("authorizeAccess"),
-};
+const allowAll = {
+  authorize: vi.fn(async () => new ResponseModel<void>("authorizeAccess")),
+} satisfies AccessGuard;
 
 describe("RolePermissionsV1Router Integration Tests - Extended Coverage", () => {
   let app: express.Application;
@@ -286,6 +286,74 @@ describe("RolePermissionsV1Router Integration Tests - Extended Coverage", () => 
       expect(response.body).toEqual(
         expect.objectContaining({ transactionId: "deleteRolePermission" }),
       );
+    });
+  });
+
+  // EV-144 lot 1 (AUTH-01, FEB-20): the guard skipped "3.5", then the
+  // handler read it as role 3 and gave it the permission
+  describe("ids the guard and the operation read alike", () => {
+    it.each(["3.5", "3e1", "0x3"])(
+      "POST /v1/roles/%s/permissions answers 400 without the guard or the use case",
+      async (roleId) => {
+        const response = await supertest(app)
+          .post(`/v1/roles/${roleId}/permissions`)
+          .send({ permissionId: 7 });
+
+        expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+        expect(allowAll.authorize).not.toHaveBeenCalled();
+        expect(
+          RolePermissionUseCase.prototype.createRolePermission,
+        ).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ["3.5", "7"],
+      ["3", "7.5"],
+      ["3e1", "7"],
+    ])(
+      "DELETE /v1/roles/%s/permissions/%s answers 400 without the guard or the use case",
+      async (roleId, permissionId) => {
+        const response = await supertest(app).delete(
+          `/v1/roles/${roleId}/permissions/${permissionId}`,
+        );
+
+        expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+        expect(allowAll.authorize).not.toHaveBeenCalled();
+        expect(
+          RolePermissionUseCase.prototype.deleteRolePermission,
+        ).not.toHaveBeenCalled();
+      },
+    );
+
+    it("POST /v1/roles/3/permissions adds the permission to the role it checked", async () => {
+      (
+        RolePermissionUseCase.prototype.createRolePermission as Mock
+      ).mockResolvedValue(new ResponseModel("createRolePermission"));
+
+      await supertest(app)
+        .post("/v1/roles/3/permissions")
+        .send({ permissionId: "7" });
+
+      expect(allowAll.authorize).toHaveBeenCalledWith(undefined, {
+        kind: "add-permission",
+        roleId: 3,
+        permissionId: 7,
+      });
+      expect(
+        RolePermissionUseCase.prototype.createRolePermission,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({ data: new RolePermission(3, 7) }),
+      );
+    });
+
+    it("GET /v1/roles/3.5/permissions answers 400 without the use case", async () => {
+      const response = await supertest(app).get("/v1/roles/3.5/permissions");
+
+      expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+      expect(
+        RolePermissionUseCase.prototype.queryRolePermissions,
+      ).not.toHaveBeenCalled();
     });
   });
 });

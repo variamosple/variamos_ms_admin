@@ -62,9 +62,11 @@ import type { IUserRepository } from "#src/Domain/User/IUserRepository.js";
 import type { IUserSignInRepository } from "#src/Domain/User/IUserSignInRepository.js";
 import type { UserPasswordUseCaseConfig } from "#src/Domain/User/UseCase/UserPasswordUseCase.js";
 
-const allowAll: AccessGuard = {
-  authorize: async () => new ResponseModel<void>("authorizeAccess"),
-};
+const USER_ID = "0b7c4a52-1f3e-4d6a-9c2b-8e5f7a1d3c90";
+
+const allowAll = {
+  authorize: vi.fn(async () => new ResponseModel<void>("authorizeAccess")),
+} satisfies AccessGuard;
 
 describe("UsersV1Router Integration Tests - Extended Coverage", () => {
   let app: express.Application;
@@ -236,7 +238,10 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
 
   describe("GET /v1/users/:userId", () => {
     it("should return 200 and the user detail", async () => {
-      const mockUser = User.builder().setId("123").setName("John Doe").build();
+      const mockUser = User.builder()
+        .setId(USER_ID)
+        .setName("John Doe")
+        .build();
       const expectedResponse = new ResponseModel("queryUserById", {
         message: "Success",
       }).withResponse(mockUser);
@@ -245,14 +250,14 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         expectedResponse,
       );
 
-      const response = await supertest(app).get("/v1/users/123");
+      const response = await supertest(app).get(`/v1/users/${USER_ID}`);
 
       const body = response.body as TestApiResponse<User>;
       expect(response.status).toBe(HttpStatusCodes.OK);
       expect(UserQueryUseCase.prototype.queryById).toHaveBeenCalledWith(
         expect.objectContaining({ transactionId: "queryUserById" }),
       );
-      expect(body.data.id).toBe("123");
+      expect(body.data.id).toBe(USER_ID);
     });
 
     it("should return error status code when queryById fails", async () => {
@@ -264,7 +269,7 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         expectedResponse,
       );
 
-      const response = await supertest(app).get("/v1/users/123");
+      const response = await supertest(app).get(`/v1/users/${USER_ID}`);
 
       expect(response.status).toBe(HttpStatusCodes.NOT_FOUND);
       expect(UserQueryUseCase.prototype.queryById).toHaveBeenCalledWith(
@@ -277,7 +282,7 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         new Error("Unexpected error"),
       );
 
-      const response = await supertest(app).get("/v1/users/123");
+      const response = await supertest(app).get(`/v1/users/${USER_ID}`);
 
       expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
       expect(UserQueryUseCase.prototype.queryById).toHaveBeenCalledWith(
@@ -298,7 +303,9 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         expectedResponse,
       );
 
-      const response = await supertest(app).post("/v1/users/123/recovery-link");
+      const response = await supertest(app).post(
+        `/v1/users/${USER_ID}/recovery-link`,
+      );
 
       const body = response.body as TestApiResponse<{ recoveryUrl: string }>;
       expect(response.status).toBe(HttpStatusCodes.OK);
@@ -318,7 +325,9 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         expectedResponse,
       );
 
-      const response = await supertest(app).post("/v1/users/123/recovery-link");
+      const response = await supertest(app).post(
+        `/v1/users/${USER_ID}/recovery-link`,
+      );
 
       expect(response.status).toBe(HttpStatusCodes.NOT_FOUND);
       expect(UserPasswordUseCase.prototype.generateLink).toHaveBeenCalledWith(
@@ -331,11 +340,34 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         new Error("Unexpected error"),
       );
 
-      const response = await supertest(app).post("/v1/users/123/recovery-link");
+      const response = await supertest(app).post(
+        `/v1/users/${USER_ID}/recovery-link`,
+      );
 
       expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
       expect(UserPasswordUseCase.prototype.generateLink).toHaveBeenCalledWith(
         expect.objectContaining({ transactionId: "generateRecoveryLink" }),
+      );
+    });
+
+    // EV-144 lot 1 (AUTH-02)
+    it("POST /v1/users/<id in capitals>/recovery-link links the account it checked", async () => {
+      (UserPasswordUseCase.prototype.generateLink as Mock).mockResolvedValue(
+        new ResponseModel("generateRecoveryLink"),
+      );
+
+      await supertest(app).post(
+        `/v1/users/${USER_ID.toUpperCase()}/recovery-link`,
+      );
+
+      expect(allowAll.authorize).toHaveBeenCalledWith("admin-id", {
+        kind: "recovery-link",
+        userId: USER_ID,
+      });
+      expect(UserPasswordUseCase.prototype.generateLink).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ userId: USER_ID }),
+        }),
       );
     });
 
@@ -350,7 +382,8 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
       const statuses: number[] = [];
       for (let i = 0; i <= limit; i++) {
         statuses.push(
-          (await supertest(app).post("/v1/users/123/recovery-link")).status,
+          (await supertest(app).post(`/v1/users/${USER_ID}/recovery-link`))
+            .status,
         );
       }
 
@@ -375,7 +408,7 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         expectedResponse,
       );
 
-      const response = await supertest(app).put("/v1/users/123/disable");
+      const response = await supertest(app).put(`/v1/users/${USER_ID}/disable`);
 
       expect(response.status).toBe(HttpStatusCodes.OK);
       // The signed-in user is the actor of the activity journal (T-24)
@@ -396,7 +429,7 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         expectedResponse,
       );
 
-      const response = await supertest(app).put("/v1/users/123/disable");
+      const response = await supertest(app).put(`/v1/users/${USER_ID}/disable`);
 
       expect(response.status).toBe(HttpStatusCodes.NOT_FOUND);
       expect(UserManagementUseCase.prototype.disable).toHaveBeenCalledWith(
@@ -409,7 +442,7 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         new Error("Unexpected error"),
       );
 
-      const response = await supertest(app).put("/v1/users/123/disable");
+      const response = await supertest(app).put(`/v1/users/${USER_ID}/disable`);
 
       expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
       expect(UserManagementUseCase.prototype.disable).toHaveBeenCalledWith(
@@ -428,7 +461,7 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         expectedResponse,
       );
 
-      const response = await supertest(app).put("/v1/users/123/enable");
+      const response = await supertest(app).put(`/v1/users/${USER_ID}/enable`);
 
       expect(response.status).toBe(HttpStatusCodes.OK);
       expect(UserManagementUseCase.prototype.enable).toHaveBeenCalledWith(
@@ -445,7 +478,7 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         expectedResponse,
       );
 
-      const response = await supertest(app).put("/v1/users/123/enable");
+      const response = await supertest(app).put(`/v1/users/${USER_ID}/enable`);
 
       expect(response.status).toBe(HttpStatusCodes.NOT_FOUND);
       expect(UserManagementUseCase.prototype.enable).toHaveBeenCalledWith(
@@ -458,7 +491,7 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         new Error("Unexpected error"),
       );
 
-      const response = await supertest(app).put("/v1/users/123/enable");
+      const response = await supertest(app).put(`/v1/users/${USER_ID}/enable`);
 
       expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
       expect(UserManagementUseCase.prototype.enable).toHaveBeenCalledWith(
@@ -477,7 +510,7 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         expectedResponse,
       );
 
-      const response = await supertest(app).delete("/v1/users/123");
+      const response = await supertest(app).delete(`/v1/users/${USER_ID}`);
 
       expect(response.status).toBe(HttpStatusCodes.OK);
       expect(UserManagementUseCase.prototype.delete).toHaveBeenCalledWith(
@@ -494,7 +527,7 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         expectedResponse,
       );
 
-      const response = await supertest(app).delete("/v1/users/123");
+      const response = await supertest(app).delete(`/v1/users/${USER_ID}`);
 
       expect(response.status).toBe(HttpStatusCodes.NOT_FOUND);
       expect(UserManagementUseCase.prototype.delete).toHaveBeenCalledWith(
@@ -507,12 +540,81 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         new Error("Unexpected error"),
       );
 
-      const response = await supertest(app).delete("/v1/users/123");
+      const response = await supertest(app).delete(`/v1/users/${USER_ID}`);
 
       expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
       expect(UserManagementUseCase.prototype.delete).toHaveBeenCalledWith(
         expect.objectContaining({ transactionId: "deleteUser" }),
       );
     });
+  });
+
+  // EV-144 lot 1 (AUTH-02, AUTH-10): the guard and the operation read the
+  // same account id, in lower case; what is not a uuid never reaches either
+  describe("account ids", () => {
+    const UPPER = USER_ID.toUpperCase();
+
+    it.each([
+      ["disable", "disable-account"],
+      ["enable", "enable-account"],
+    ] as const)(
+      "PUT /v1/users/<id in capitals>/%s acts on the account it checked",
+      async (path, kind) => {
+        const operation = UserManagementUseCase.prototype[path] as Mock;
+        operation.mockResolvedValue(new ResponseModel(path));
+
+        await supertest(app).put(`/v1/users/${UPPER}/${path}`);
+
+        expect(allowAll.authorize).toHaveBeenCalledWith("admin-id", {
+          kind,
+          userId: USER_ID,
+        });
+        expect(operation).toHaveBeenCalledWith(
+          expect.objectContaining({ data: USER_ID }),
+        );
+      },
+    );
+
+    it("DELETE /v1/users/<id in capitals> deletes the account it checked", async () => {
+      (UserManagementUseCase.prototype.delete as Mock).mockResolvedValue(
+        new ResponseModel("deleteUser"),
+      );
+
+      await supertest(app).delete(`/v1/users/${UPPER}`);
+
+      expect(allowAll.authorize).toHaveBeenCalledWith("admin-id", {
+        kind: "delete-account",
+        userId: USER_ID,
+      });
+      expect(UserManagementUseCase.prototype.delete).toHaveBeenCalledWith(
+        expect.objectContaining({ data: USER_ID }),
+      );
+    });
+
+    it.each([
+      ["get", ""],
+      ["post", "/recovery-link"],
+      ["put", "/disable"],
+      ["put", "/enable"],
+      ["delete", ""],
+    ] as const)(
+      "%s /v1/users/<not a uuid>%s answers 400 without the guard or the use case",
+      async (method, path) => {
+        for (const id of ["abc", `{${USER_ID}}`, USER_ID.replaceAll("-", "")]) {
+          const response = await supertest(app)[method](
+            `/v1/users/${encodeURIComponent(id)}${path}`,
+          );
+          expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+        }
+        expect(allowAll.authorize).not.toHaveBeenCalled();
+        expect(UserQueryUseCase.prototype.queryById).not.toHaveBeenCalled();
+        expect(
+          UserPasswordUseCase.prototype.generateLink,
+        ).not.toHaveBeenCalled();
+        expect(UserManagementUseCase.prototype.disable).not.toHaveBeenCalled();
+        expect(UserManagementUseCase.prototype.enable).not.toHaveBeenCalled();
+        expect(UserManagementUseCase.prototype.delete).not.toHaveBeenCalled();
+      },
+    );
   });
 });

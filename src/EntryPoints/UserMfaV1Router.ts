@@ -6,7 +6,8 @@ import { signedInUser } from "./actor.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import type { PermissionGuard } from "./MfaRouter.js";
-import { type AccessGuard, requireAccess, toUserId } from "./requireAccess.js";
+import { type AccessGuard, requireAccess } from "./requireAccess.js";
+import { refuseId, toUserId } from "./routeIds.js";
 
 export const USER_MFA_V1_ROUTE = "/v1/users/:userId/mfa";
 
@@ -39,8 +40,10 @@ export function createUserMfaRouter(
     requirePermissions([RESET_MFA_PERMISSION]),
     async (req: Request<{ userId: string }>, res) => {
       const transactionId = "getAccountMfaStatus";
+      const userId = toUserId(req.params.userId);
+      if (userId === null) return refuseId(res, transactionId, "userId");
       try {
-        send(res, await useCase.status(transactionId, req.params.userId));
+        send(res, await useCase.status(transactionId, userId));
       } catch (error) {
         fail(res, transactionId, error);
       }
@@ -56,12 +59,11 @@ export function createUserMfaRouter(
     }),
     async (req: Request<{ userId: string }>, res) => {
       const transactionId = "resetAccountMfa";
+      const userId = toUserId(req.params.userId);
+      if (userId === null) return refuseId(res, transactionId, "userId");
       const adminId = signedInUser(req).id;
       try {
-        send(
-          res,
-          await useCase.reset(transactionId, req.params.userId, adminId),
-        );
+        send(res, await useCase.reset(transactionId, userId, adminId));
       } catch (error) {
         fail(res, transactionId, error);
       }
