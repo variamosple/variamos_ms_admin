@@ -1,33 +1,72 @@
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect } from "node:net";
 import { PassThrough } from "node:stream";
 import { WebSocket } from "ws";
 import logger from "#src/common/logger.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import {
-  acceptsSocketOrigin,
   attachContainerLogsWebSocket,
   type ContainerLogsDependencies,
+  MAX_LOGS_MESSAGE_BYTES,
+  upgradeRefusal,
 } from "./ContainerLogsWebSocket.js";
 
 const ALLOWED = (origin: string): boolean =>
   origin === "https://app.variamos.com";
 
-describe("acceptsSocketOrigin", () => {
-  it("allows a listed origin and refuses another", () => {
-    expect(acceptsSocketOrigin("https://app.variamos.com", ALLOWED)).toBe(true);
-    expect(acceptsSocketOrigin("https://evil.example.com", ALLOWED)).toBe(
-      false,
-    );
+describe("upgradeRefusal", () => {
+  const request = {
+    url: "/",
+    origin: "https://app.variamos.com",
+    cookie: "authToken=session-token",
+  };
+
+  it.each([["/"], ["/ws"], ["/ws?retry=1"]])(
+    "accepts the logs path %s",
+    (url) => {
+      expect(upgradeRefusal({ ...request, url }, ALLOWED, 0)).toBeNull();
+    },
+  );
+
+  it.each([["/x"], ["/v1/users"], ["/ws/"], [undefined]])(
+    "refuses another path (%s) with 404",
+    (url) => {
+      expect(upgradeRefusal({ ...request, url }, ALLOWED, 0)?.status).toBe(404);
+    },
+  );
+
+  it("refuses a request without Origin, or with an unlisted one, with 403", () => {
+    expect(
+      upgradeRefusal({ ...request, origin: undefined }, ALLOWED, 0)?.status,
+    ).toBe(403);
+    expect(
+      upgradeRefusal(
+        { ...request, origin: "https://evil.example.com" },
+        ALLOWED,
+        0,
+      )?.status,
+    ).toBe(403);
   });
 
-  it("allows a client without Origin, which still needs the permission", () => {
-    expect(acceptsSocketOrigin(undefined, ALLOWED)).toBe(true);
+  it("refuses a request without session cookie with 401", () => {
+    expect(
+      upgradeRefusal({ ...request, cookie: undefined }, ALLOWED, 0)?.status,
+    ).toBe(401);
+    expect(
+      upgradeRefusal({ ...request, cookie: "other=1" }, ALLOWED, 0)?.status,
+    ).toBe(401);
+  });
+
+  it("refuses a socket beyond the limit with 503", () => {
+    expect(upgradeRefusal(request, ALLOWED, 19)).toBeNull();
+    expect(upgradeRefusal(request, ALLOWED, 20)?.status).toBe(503);
+    expect(upgradeRefusal(request, ALLOWED, 2, 2)?.status).toBe(503);
   });
 });
 
 describe("container logs WebSocket", () => {
   let server: Server;
+  let port: number;
   let url: string;
   let deps: ContainerLogsDependencies & {
     checkAccess: ReturnType<typeof vi.fn>;
@@ -53,13 +92,27 @@ describe("container logs WebSocket", () => {
     await new Promise<void>((resolve) => {
       server.listen(0, resolve);
     });
-    url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    port = (server.address() as AddressInfo).port;
+    url = `ws://127.0.0.1:${port}`;
   };
 
-  const open = (origin = "https://app.variamos.com") =>
-    new WebSocket(url, {
-      headers: { Cookie: "authToken=session-token" },
-      origin,
+  const open = (
+    origin: string | null = "https://app.variamos.com",
+    { path = "/", cookie = "authToken=session-token" } = {},
+  ) =>
+    new WebSocket(`${url}${path}`, {
+      headers: cookie ? { Cookie: cookie } : {},
+      ...(origin ? { origin } : {}),
+    });
+
+  const refused = (ws: WebSocket) =>
+    new Promise<string>((resolve) => {
+      ws.on("error", (error) => resolve(error.message));
+    });
+
+  const opened = (ws: WebSocket) =>
+    new Promise<void>((resolve) => {
+      ws.on("open", () => resolve());
     });
 
   const closed = (ws: WebSocket) =>
@@ -76,6 +129,7 @@ describe("container logs WebSocket", () => {
 
   beforeEach(() => {
     vi.spyOn(logger, "err").mockImplementation(() => {});
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
     streams.length = 0;
   });
 
@@ -86,16 +140,115 @@ describe("container logs WebSocket", () => {
     vi.restoreAllMocks();
   });
 
-  it("refuses an origin that is not listed", async () => {
+  it.each([
+    ["another path", () => open(null, { path: "/x" }), "404"],
+    ["no Origin", () => open(null), "403"],
+    [
+      "an origin that is not listed",
+      () => open("https://evil.example.com"),
+      "403",
+    ],
+    [
+      "no session cookie",
+      () => open("https://app.variamos.com", { cookie: "" }),
+      "401",
+    ],
+  ])("refuses the upgrade for %s", async (_label, client, status) => {
     await start();
-    const ws = open("https://evil.example.com");
 
-    const error = await new Promise<Error>((resolve) => {
-      ws.on("error", resolve);
-    });
-
-    expect(error.message).toContain("401");
+    await expect(refused(client())).resolves.toContain(status);
     expect(deps.checkAccess).not.toHaveBeenCalled();
+  });
+
+  it("accepts the path of the development kit", async () => {
+    await start();
+    const ws = open("https://app.variamos.com", { path: "/ws" });
+
+    await opened(ws);
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+    ws.close();
+  });
+
+  it("refuses a socket beyond the limit, then accepts one when a place frees", async () => {
+    await start({ maxSockets: 1 });
+    const first = open();
+    await opened(first);
+
+    await expect(refused(open())).resolves.toContain("503");
+
+    first.close();
+    await closed(first);
+    await vi.waitFor(async () => {
+      const again = open();
+      await opened(again);
+      again.close();
+    });
+  });
+
+  // AUTH-19: two bytes, opcode 3 (reserved), stopped the process
+  it("closes the connection on an invalid frame and keeps serving", async () => {
+    await start();
+    const socket = connect(port, "127.0.0.1");
+    const response = new Promise<string>((resolve) => {
+      socket.once("data", (data) => resolve(data.toString()));
+    });
+    const socketClosed = new Promise<void>((resolve) => {
+      socket.on("close", () => resolve());
+    });
+    socket.write(
+      [
+        "GET / HTTP/1.1",
+        "Host: 127.0.0.1",
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+        "Sec-WebSocket-Version: 13",
+        "Origin: https://app.variamos.com",
+        "Cookie: authToken=session-token",
+        "",
+        "",
+      ].join("\r\n"),
+    );
+    await expect(response).resolves.toMatch(/^HTTP\/1\.1 101 /);
+
+    socket.write(Buffer.from([0x83, 0x00]));
+
+    await socketClosed;
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("invalid opcode 3"),
+    );
+    expect(server.listening).toBe(true);
+    const next = open();
+    await opened(next);
+    next.close();
+  });
+
+  it("closes the connection on a message over the size limit", async () => {
+    await start();
+    const ws = open();
+    await opened(ws);
+
+    ws.send("x".repeat(MAX_LOGS_MESSAGE_BYTES + 1));
+
+    await expect(closed(ws)).resolves.toMatchObject({ code: 1009 });
+    expect(deps.watchLogs).not.toHaveBeenCalled();
+    expect(server.listening).toBe(true);
+  });
+
+  it("reports a failed log stream to the client and keeps serving", async () => {
+    await start();
+    const ws = open();
+    ws.on("open", () => ws.send(JSON.stringify({ microserviceId: "svc" })));
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+
+    const received = nextMessage(ws);
+    streams[0]?.destroy(new Error("Docker connection lost"));
+
+    await expect(received).resolves.toContain("The log stream stopped.");
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("Docker connection lost"),
+    );
+    ws.close();
   });
 
   it("closes the socket of a session without the logs permission", async () => {
