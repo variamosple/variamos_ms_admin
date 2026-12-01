@@ -5,9 +5,10 @@ import type {
 } from "#src/Domain/AccessControl/IAccessHierarchyRepository.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 
-// user_role.user_id is text while user.id is a uuid: joins compare as text.
-// The account id is compared as a uuid, as the other repositories do, so
-// that the guard finds the same account as the operation (AUTH-02)
+// The account id is compared as text: user.id is text in production, and
+// casting the id given to uuid failed there (operator text = uuid). The
+// routes give account ids in lower case (routeIds.ts), so that the guard
+// finds the same account as the operation (AUTH-02)
 export class AccessHierarchyRepositoryImpl
   implements IAccessHierarchyRepository
 {
@@ -28,7 +29,7 @@ export class AccessHierarchyRepositoryImpl
       LEFT JOIN "${this.schema}"."user_role" ur ON ur."user_id" = u."id"::text
       LEFT JOIN "${this.schema}"."role_permission" rp ON rp."role_id" = ur."role_id"
       LEFT JOIN "${this.schema}"."permission" p ON p."id" = rp."permission_id"
-      WHERE u."id" = CAST(:userId AS uuid)
+      WHERE u."id"::text = :userId
       GROUP BY u."id", u."is_enabled", u."is_deleted"
       `,
       { replacements: { userId }, type: QueryTypes.SELECT },
