@@ -901,4 +901,95 @@ describe("BugSyncUseCase", () => {
     expect(res.errorCode).toBe("SYSTEM_ERROR");
     expect(res.message).toBe(INTERNAL_ERROR_MESSAGE);
   });
+
+  /**
+   * EV-145, MET-01: an issue the bug cannot hold stopped the whole
+   * synchronization, at every pass; the audit replayed it with three issues
+   * in o/a, the second one blank, and one issue in o/b.
+   */
+  describe("an issue the bug cannot hold", () => {
+    const issue = (number: number, body: string | null, title = "Crash") => ({
+      number,
+      title,
+      body,
+      state: "open",
+      created_at: "2026-11-29T00:00:00Z",
+      user: { login: "someone" },
+    });
+    const savedIssues = () =>
+      mockBugRepository.saveOrUpdateBug.mock.calls.map(
+        ([request]) =>
+          `${request.data?.githubRepo}#${request.data?.gitIssueNumber}`,
+      );
+
+    beforeEach(() => {
+      mockGithubConfig.getGitHubToken.mockReturnValue("pat");
+      mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["o/a", "o/b"]);
+      mockTokenResolver.resolveGitHubToken.mockResolvedValue("mock-token");
+      mockBugRepository.saveOrUpdateBug.mockResolvedValue(
+        new ResponseModel<{ created: boolean; updated: boolean }>(
+          "tx-1",
+        ).withResponse({ created: true, updated: false }),
+      );
+    });
+
+    it("saves an issue with a blank body, and the issues after it", async () => {
+      mockIssueTracker.getIssues.mockImplementation(async (repo) =>
+        repo === "o/a"
+          ? [issue(1, "First"), issue(2, "  \n "), issue(3, "Third")]
+          : [issue(4, "Fourth")],
+      );
+
+      const res = await useCase.syncBugs(new RequestModel<void>("tx-1"));
+
+      expect(res.errorCode).toBeUndefined();
+      expect(savedIssues()).toEqual(["o/a#1", "o/a#2", "o/a#3", "o/b#4"]);
+      expect(mockBugRepository.saveOrUpdateBug).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            gitIssueNumber: 2,
+            description: "No description provided.",
+          }),
+        }),
+      );
+    });
+
+    it("saves an issue with a blank title under its number", async () => {
+      mockIssueTracker.getIssues.mockImplementation(async (repo) =>
+        repo === "o/a" ? [issue(2, "Body", " ")] : [],
+      );
+
+      const res = await useCase.syncBugs(new RequestModel<void>("tx-1"));
+
+      expect(res.errorCode).toBeUndefined();
+      expect(mockBugRepository.saveOrUpdateBug).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ title: "Issue #2" }),
+        }),
+      );
+    });
+
+    it("counts and skips any other issue it cannot read", async () => {
+      const malformed = {
+        ...issue(2, "Body"),
+        // A label without a name, as no GitHub answer should give
+        labels: [{} as GitHubIssueLabel],
+      };
+      mockIssueTracker.getIssues.mockImplementation(async (repo) =>
+        repo === "o/a"
+          ? [issue(1, "First"), malformed, issue(3, "Third")]
+          : [issue(4, "Fourth")],
+      );
+
+      const res = await useCase.syncBugs(new RequestModel<void>("tx-1"));
+
+      expect(savedIssues()).toEqual(["o/a#1", "o/a#3", "o/b#4"]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/^Issue o\/a#2 not saved: /),
+      );
+      // The pass fails, so that the background task alerts (ADM-N52)
+      expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+      expect(res.message).toBe("GitHub synchronization incomplete for o/a");
+    });
+  });
 });

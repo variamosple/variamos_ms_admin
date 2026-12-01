@@ -1413,6 +1413,66 @@ describe("BugLifecycleUseCase", () => {
       );
     });
 
+    /**
+     * EV-145, MET-03: another repository would act on the issue of the same
+     * number there, then point the bug at it.
+     */
+    it("refuses to move the issue of a published bug to another repository", async () => {
+      const bug = createMockBug("bug-123", "Title", "open");
+      bug.gitIssueNumber = 12;
+      mockBugRepository.findById.mockResolvedValue(
+        new ResponseModel<Bug>("tx-1").withResponse(bug),
+      );
+      mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
+      mockIssueTracker.closeIssue.mockResolvedValue(true);
+
+      const res = await useCase.updateStatus(
+        new RequestModel("tx-1", {
+          id: "bug-123",
+          status: "closed",
+          adminId: "admin-123",
+          githubRepo: "Other/Repo",
+        }),
+      );
+
+      expect(res.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+      expect(res.message).toBe(
+        "The repository of a bug already published on GitHub cannot change.",
+      );
+      expect(mockTokenResolver.resolveGitHubToken).not.toHaveBeenCalled();
+      expect(mockIssueTracker.closeIssue).not.toHaveBeenCalled();
+      expect(mockBugRepository.updateStatus).not.toHaveBeenCalled();
+    });
+
+    it("accepts the repository a published bug already has", async () => {
+      const bug = createMockBug("bug-123", "Title", "open");
+      bug.gitIssueNumber = 12;
+      mockBugRepository.findById.mockResolvedValue(
+        new ResponseModel<Bug>("tx-1").withResponse(bug),
+      );
+      mockBugRepository.updateStatus.mockResolvedValue(
+        new ResponseModel<Bug>("tx-1").withResponse(bug),
+      );
+      mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
+      mockIssueTracker.closeIssue.mockResolvedValue(true);
+
+      const res = await useCase.updateStatus(
+        new RequestModel("tx-1", {
+          id: "bug-123",
+          status: "closed",
+          adminId: "admin-123",
+          githubRepo: "VariaMos/VariaMosAdmin",
+        }),
+      );
+
+      expect(res.errorCode).toBeUndefined();
+      expect(mockIssueTracker.closeIssue).toHaveBeenCalledWith(
+        "VariaMos/VariaMosAdmin",
+        12,
+        "token",
+      );
+    });
+
     it("labels the open issue of a bug put in progress, without reopening it", async () => {
       const bug = createMockBug("bug-123", "Title", "open");
       bug.gitIssueNumber = 500;

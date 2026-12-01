@@ -21,6 +21,9 @@ const HTML_BYTES = new TextEncoder().encode("<html><script>alert(1)</script>");
 // The repository reads the account with its state; an open one reports
 const openUser = () => User.builder().setIsEnabled(true).setIsDeleted(false);
 
+// A moderator of the reports: the only account that publishes directly
+const moderator = () => openUser().setPermissions(["bugs::update"]);
+
 describe("BugSubmissionUseCase", () => {
   let useCase: BugSubmissionUseCase;
   let mockBugRepository: MockProxy<IBugRepository>;
@@ -100,7 +103,7 @@ describe("BugSubmissionUseCase", () => {
   });
 
   it("should successfully push a bug to GitHub for an admin", async () => {
-    const adminUser = openUser()
+    const adminUser = moderator()
       .setId("admin-123")
       .setEmail("admin@test.com")
       .setUser("admin")
@@ -171,7 +174,7 @@ describe("BugSubmissionUseCase", () => {
   it("writes a critical severity and the component in the issue, and stores them", async () => {
     mockUserRepository.findSessionUser.mockResolvedValue(
       new ResponseModel<User>("tx-1").withResponse(
-        openUser().setId("admin-123").setEmail("admin@test.com").build(),
+        moderator().setId("admin-123").setEmail("admin@test.com").build(),
       ),
     );
     mockTokenResolver.resolveGitHubToken.mockResolvedValue("github-token-abc");
@@ -351,7 +354,7 @@ describe("BugSubmissionUseCase", () => {
   it("refuses a repository missing from GITHUB_MANAGED_REPOS, before any file or GitHub call", async () => {
     mockUserRepository.findSessionUser.mockResolvedValue(
       new ResponseModel<User>("tx-1").withResponse(
-        openUser().setId("admin-123").setEmail("admin@test.com").build(),
+        moderator().setId("admin-123").setEmail("admin@test.com").build(),
       ),
     );
 
@@ -438,7 +441,7 @@ describe("BugSubmissionUseCase", () => {
   it("writes no email address in the body of a directly published issue", async () => {
     mockUserRepository.findSessionUser.mockResolvedValue(
       new ResponseModel<User>("tx-1").withResponse(
-        openUser().setId("admin-123").setEmail("admin@test.com").build(),
+        moderator().setId("admin-123").setEmail("admin@test.com").build(),
       ),
     );
     mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
@@ -466,7 +469,7 @@ describe("BugSubmissionUseCase", () => {
   });
 
   it("should return error if GitHub token resolution fails", async () => {
-    const adminUser = openUser()
+    const adminUser = moderator()
       .setId("admin-123")
       .setEmail("admin@test.com")
       .setUser("admin")
@@ -495,7 +498,7 @@ describe("BugSubmissionUseCase", () => {
   });
 
   it("should return error if pushing to GitHub fails", async () => {
-    const adminUser = openUser()
+    const adminUser = moderator()
       .setId("admin-123")
       .setEmail("admin@test.com")
       .setUser("admin")
@@ -526,7 +529,7 @@ describe("BugSubmissionUseCase", () => {
   });
 
   it("mentions the attachment in the issue without its address (ADM-N54)", async () => {
-    const adminUser = openUser()
+    const adminUser = moderator()
       .setId("admin-123")
       .setEmail("admin@test.com")
       .setUser("admin")
@@ -572,7 +575,7 @@ describe("BugSubmissionUseCase", () => {
   });
 
   it("should handle local submission by an admin user when githubRepo is not provided", async () => {
-    const adminUser = openUser()
+    const adminUser = moderator()
       .setId("admin-123")
       .setEmail("admin@test.com")
       .setUser("admin")
@@ -609,7 +612,7 @@ describe("BugSubmissionUseCase", () => {
   });
 
   it("should handle bug submission when priority is not specified", async () => {
-    const adminUser = openUser()
+    const adminUser = moderator()
       .setId("admin-123")
       .setEmail("admin@test.com")
       .setUser("admin")
@@ -669,7 +672,7 @@ describe("BugSubmissionUseCase", () => {
   });
 
   describe("file attachments", () => {
-    const adminUser = openUser()
+    const adminUser = moderator()
       .setId("admin-123")
       .setEmail("admin@test.com")
       .setUser("admin")
@@ -845,5 +848,147 @@ describe("BugSubmissionUseCase", () => {
     expect(res.errorCode).toBe("INVALID_INPUT");
     expect(res.message).toBe("Reporter email could not be resolved.");
     expect(mockBugRepository.createBug).not.toHaveBeenCalled();
+  });
+
+  /**
+   * EV-145, MET-02, FEA-02: a public issue is opened only by a moderator of
+   * the reports; any other account's report waits for an approval, even
+   * when it names a managed repository.
+   */
+  describe("direct publication, moderators only", () => {
+    const report = (createdById?: string) =>
+      new RequestModel("tx-1", {
+        title: "Spam",
+        description: "Visit https://example.invalid @org/team",
+        priority: "high" as const,
+        category: "Editor",
+        createdById,
+        reporterEmail: "someone@test.com",
+        githubRepo: "VariaMos/VariaMosAdmin",
+      });
+
+    beforeEach(() => {
+      mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
+      mockIssueTracker.createIssue.mockResolvedValue(7);
+      mockBugRepository.createBug.mockResolvedValue(
+        new ResponseModel<Bug>("tx-1").withResponse(
+          Bug.builder().setId("b1").setTitle("Spam").build(),
+        ),
+      );
+    });
+
+    const expectPendingWithoutIssue = () => {
+      expect(mockIssueTracker.createIssue).not.toHaveBeenCalled();
+      expect(mockTokenResolver.resolveGitHubToken).not.toHaveBeenCalled();
+      expect(mockBugRepository.createBug).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: "pending",
+            // The moderator chooses the repository on approval
+            githubRepo: undefined,
+            gitIssueNumber: undefined,
+            logComment: "Bug submitted locally by user.",
+          }),
+        }),
+      );
+    };
+
+    it.each([
+      ["no permission", []],
+      ["only bugs::query", ["bugs::query"]],
+    ])("keeps the report of an account with %s pending", async (_, held) => {
+      mockUserRepository.findSessionUser.mockResolvedValue(
+        new ResponseModel<User>("tx-1").withResponse(
+          openUser()
+            .setId("user-1")
+            .setEmail("user@test.com")
+            .setPermissions(held)
+            .build(),
+        ),
+      );
+
+      const res = await useCase.createBug(report("user-1"));
+
+      expect(res.errorCode).toBeUndefined();
+      expectPendingWithoutIssue();
+    });
+
+    it("keeps the report pending when the permissions are not read", async () => {
+      mockUserRepository.findSessionUser.mockResolvedValue(
+        new ResponseModel<User>("tx-1").withResponse(
+          openUser().setId("user-1").setEmail("user@test.com").build(),
+        ),
+      );
+
+      const res = await useCase.createBug(report("user-1"));
+
+      expect(res.errorCode).toBeUndefined();
+      expectPendingWithoutIssue();
+    });
+
+    it("keeps the report of a closed moderator account pending", async () => {
+      mockUserRepository.findSessionUser.mockResolvedValue(
+        new ResponseModel<User>("tx-1").withResponse(
+          User.builder()
+            .setId("mod-1")
+            .setEmail("mod@test.com")
+            .setIsEnabled(false)
+            .setIsDeleted(false)
+            .setPermissions(["bugs::update"])
+            .build(),
+        ),
+      );
+
+      await useCase.createBug(report("mod-1"));
+
+      expect(mockIssueTracker.createIssue).not.toHaveBeenCalled();
+      expect(mockBugRepository.createBug).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: "pending",
+            githubRepo: undefined,
+          }),
+        }),
+      );
+    });
+
+    it("keeps a guest's report pending", async () => {
+      await useCase.createBug(report());
+
+      expect(mockIssueTracker.createIssue).not.toHaveBeenCalled();
+      expect(mockBugRepository.createBug).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: "pending",
+            githubRepo: undefined,
+          }),
+        }),
+      );
+    });
+
+    it("publishes a moderator's report, its links and mentions made inert", async () => {
+      mockUserRepository.findSessionUser.mockResolvedValue(
+        new ResponseModel<User>("tx-1").withResponse(
+          moderator().setId("mod-1").setEmail("mod@test.com").build(),
+        ),
+      );
+
+      await useCase.createBug(report("mod-1"));
+
+      const [repo, content] = mockIssueTracker.createIssue.mock.calls[0] ?? [];
+      expect(repo).toBe("VariaMos/VariaMosAdmin");
+      expect(content?.body).toMatch(
+        /^Visit https:\u200B\/\/example\.invalid @\u200Borg\/team\n/,
+      );
+      expect(mockBugRepository.createBug).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: "open",
+            githubRepo: "VariaMos/VariaMosAdmin",
+            gitIssueNumber: 7,
+          }),
+        }),
+      );
+    });
   });
 });

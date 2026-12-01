@@ -3,6 +3,7 @@ import { withJournal } from "#src/Domain/Activity/withJournal.js";
 import type { IBugTrackerConfig } from "#src/Domain/Bug/Config/IBugTrackerConfig.js";
 import { Bug } from "#src/Domain/Bug/Entity/Bug.js";
 import { BugFilter } from "#src/Domain/Bug/Entity/BugFilter.js";
+import { NO_DESCRIPTION } from "#src/Domain/Bug/Entity/BugIssueBody.js";
 import type { BugPriorityValue } from "#src/Domain/Bug/Entity/BugPriority.js";
 import { statusFromGitHub } from "#src/Domain/Bug/Entity/BugStatus.js";
 import type { BugRepositories } from "#src/Domain/Bug/Repository/BugRepositories.js";
@@ -10,6 +11,7 @@ import type { IGitHubTokenProvider } from "#src/Domain/Bug/Service/IGitHubTokenP
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
+import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import { INTERNAL_ERROR_MESSAGE } from "#src/Domain/Core/Error/InternalErrorMessage.js";
 import type {
   GitHubIssue,
@@ -61,6 +63,11 @@ const categoryOf = (labels: string[]): string | undefined => {
   return undefined;
 };
 
+// GitHub accepts a body, and a title, made of blanks only: the bug
+// would refuse them (EV-145, MET-01)
+const textOr = (text: string | null | undefined, fallback: string): string =>
+  text?.trim() ? text : fallback;
+
 /** The bug a GitHub issue stands for, keeping its local status. */
 const bugOfIssue = (
   issue: GitHubIssue,
@@ -71,8 +78,8 @@ const bugOfIssue = (
     ? issue.labels.map((label) => label.name.toLowerCase())
     : [];
   return Bug.builder()
-    .setTitle(issue.title)
-    .setDescription(issue.body || "No description provided.")
+    .setTitle(textOr(issue.title, `Issue #${issue.number}`))
+    .setDescription(textOr(issue.body, NO_DESCRIPTION))
     .setPriority(priorityOf(labels))
     .setCategory(categoryOf(labels))
     .setStatus(statusFromGitHub(issue.state, localStatus))
@@ -231,7 +238,18 @@ export class BugSyncUseCase {
     let notSaved = 0;
     for (const issue of issues) {
       if (issue.pull_request) continue;
-      const bug = bugOfIssue(issue, repo, localStatuses.get(issue.number));
+      let bug: Bug;
+      try {
+        bug = bugOfIssue(issue, repo, localStatuses.get(issue.number));
+      } catch (error) {
+        // One issue the bug cannot hold is counted and skipped: the next
+        // issues and repositories are still read
+        notSaved++;
+        this.logger.warn(
+          `Issue ${repo}#${issue.number} not saved: ${errorMessage(error)}`,
+        );
+        continue;
+      }
       const saveResponse = await this.repositories.bugs.saveOrUpdateBug(
         new RequestModel(transactionId, bug),
       );

@@ -1,6 +1,6 @@
 import { approvedIssueOf } from "../UseCase/bugApproval.js";
 import { Bug } from "./Bug.js";
-import { isReworded, reportTextOf } from "./BugIssueBody.js";
+import { isReworded, publicTextOf, reportTextOf } from "./BugIssueBody.js";
 
 /**
  * EV-19, MET-06: the GitHub sync copies the issue body, footer included,
@@ -88,6 +88,29 @@ describe("isReworded", () => {
     ).toBe(true);
   });
 
+  it("is false when the issue only made the links and mentions inert", () => {
+    const original = "See https://example.invalid, @ana and [doc](www.x.io)";
+    const { body } = approvedIssueOf(
+      Bug.builder()
+        .setTitle("Typo")
+        .setDescription(original)
+        .setStatus("open")
+        .setCreatedById("user-1")
+        .build(),
+      undefined,
+    );
+
+    // The sync copies the body of the issue into the description
+    expect(
+      isReworded({
+        title: "Typo",
+        description: body,
+        originalTitle: "Typo",
+        originalDescription: original,
+      }),
+    ).toBe(false);
+  });
+
   it("is computed by each bug from its fields", () => {
     const bug = Bug.builder()
       .setTitle("Clean title")
@@ -99,5 +122,103 @@ describe("isReworded", () => {
       .build();
 
     expect(bug.reworded).toBe(true);
+  });
+});
+
+/**
+ * EV-145, FEA-20: the text of a public issue notifies no one, makes no link,
+ * shows no remote image and renders no HTML tag, and still reads the same.
+ */
+describe("publicTextOf", () => {
+  const ZERO_WIDTH_SPACE = "\u200B";
+
+  it.each([
+    ["a mention", "Ping @ana", `Ping @${ZERO_WIDTH_SPACE}ana`],
+    [
+      "a team mention",
+      "@org/maintainers help",
+      `@${ZERO_WIDTH_SPACE}org/maintainers help`,
+    ],
+    [
+      "an address",
+      "Go to https://x.invalid/a",
+      `Go to https:${ZERO_WIDTH_SPACE}//x.invalid/a`,
+    ],
+    [
+      "a bare www address",
+      "Go to www.x.invalid",
+      `Go to www${ZERO_WIDTH_SPACE}.x.invalid`,
+    ],
+    [
+      "a link",
+      "[the login page](https://x.invalid)",
+      `the login page (https:${ZERO_WIDTH_SPACE}//x.invalid)`,
+    ],
+    [
+      "a remote image",
+      "![logo](//x.invalid/a.png)",
+      "logo (//x.invalid/a.png)",
+    ],
+    [
+      "a link definition",
+      "[a]: https://x.invalid",
+      `\\[a]: https:${ZERO_WIDTH_SPACE}//x.invalid`,
+    ],
+    [
+      "an HTML tag",
+      '<img src="//x.invalid/a.png"><a href="//x.invalid">x</a>',
+      `<${ZERO_WIDTH_SPACE}img src="//x.invalid/a.png"><${ZERO_WIDTH_SPACE}a href="//x.invalid">x<${ZERO_WIDTH_SPACE}/a>`,
+    ],
+    [
+      "a nested link",
+      "[[x](https://a.invalid)](https://b.invalid)",
+      `x (https:${ZERO_WIDTH_SPACE}//a.invalid) (https:${ZERO_WIDTH_SPACE}//b.invalid)`,
+    ],
+  ])("makes %s inert", (_, text, expected) => {
+    expect(publicTextOf(text)).toBe(expected);
+  });
+
+  it("is applied to the issue of an approved bug", () => {
+    const { title, body } = approvedIssueOf(
+      Bug.builder()
+        .setTitle("Login @ana")
+        .setDescription("See https://x.invalid @org/team")
+        .setStatus("pending")
+        .build(),
+      undefined,
+    );
+
+    // GitHub renders no mention or link in a title
+    expect(title).toBe("Login @ana");
+    expect(body).toMatch(
+      new RegExp(
+        `^See https:${ZERO_WIDTH_SPACE}//x\\.invalid @${ZERO_WIDTH_SPACE}org/team\n`,
+      ),
+    );
+  });
+
+  it("keeps an e-mail address, a comparison and plain text", () => {
+    const text = "Mail ana@example.com when a < b, at 2 @ 3 pm.";
+
+    expect(publicTextOf(text)).toBe(text);
+  });
+
+  it("leaves code as written", () => {
+    const text =
+      "Run `curl https://x.invalid @a`:\n```\n<div>@b https://y.invalid</div>\n```\nthen @c";
+
+    expect(publicTextOf(text)).toBe(
+      `Run \`curl https://x.invalid @a\`:\n\`\`\`\n<div>@b https://y.invalid</div>\n\`\`\`\nthen @${ZERO_WIDTH_SPACE}c`,
+    );
+  });
+
+  it.each([
+    "Ping @ana at https://x.invalid and [d](www.y.invalid) <b>x</b>",
+    "[[x](https://a.invalid)](https://b.invalid)\n[r]: //z.invalid",
+    "it`s https://x.invalid then `@a` and ```\n@b",
+  ])("changes nothing when applied again: %j", (text) => {
+    const once = publicTextOf(text);
+
+    expect(publicTextOf(once)).toBe(once);
   });
 });
