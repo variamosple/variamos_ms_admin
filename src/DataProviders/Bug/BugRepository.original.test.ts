@@ -14,7 +14,7 @@ import { bugFromRow } from "./bugRows.js";
  */
 describe("BugRepositoryImpl keeps the original report", () => {
   const repository = new BugRepositoryImpl();
-  const transaction = {} as Transaction;
+  const transaction = { LOCK: { UPDATE: "UPDATE" } } as Transaction;
   const createdAt = new Date("2026-11-01T10:00:00.000Z");
 
   // A saved row, reworded by an administrator after the report
@@ -110,6 +110,7 @@ describe("BugRepositoryImpl keeps the original report", () => {
         originalTitle: "Opened on GitHub",
         originalDescription: "Its body",
       }),
+      { transaction },
     );
   });
 
@@ -118,13 +119,16 @@ describe("BugRepositoryImpl keeps the original report", () => {
     vi.spyOn(BugModel, "findByPk").mockResolvedValue(row);
     vi.spyOn(row, "save").mockResolvedValue(row);
 
-    const res = await repository.updateStatus(
-      new RequestModel("tx", {
-        id: row.id ?? "",
-        status: "open",
-        adminId: "admin-1",
-        title: "Reworded title",
-        description: "Reworded text",
+    const res = await repository.changeStatus(
+      new RequestModel("tx", { id: row.id ?? "", from: "open" }),
+      async () => ({
+        update: {
+          id: row.id ?? "",
+          status: "open",
+          adminId: "admin-1",
+          title: "Reworded title",
+          description: "Reworded text",
+        },
       }),
     );
 
@@ -157,12 +161,15 @@ describe("BugRepositoryImpl keeps the original report", () => {
     vi.spyOn(BugModel, "findByPk").mockResolvedValue(row);
     vi.spyOn(row, "save").mockResolvedValue(row);
 
-    const res = await repository.updateStatus(
-      new RequestModel("tx", {
-        id: row.id ?? "",
-        status: "purged",
-        adminId: "",
-        clearOriginalReport: true,
+    const res = await repository.changeStatus(
+      new RequestModel("tx", { id: row.id ?? "", from: "open" }),
+      async () => ({
+        update: {
+          id: row.id ?? "",
+          status: "purged",
+          adminId: "",
+          clearOriginalReport: true,
+        },
       }),
     );
 

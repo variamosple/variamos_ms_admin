@@ -1,5 +1,7 @@
+import type { Transaction } from "sequelize";
 import { Bug } from "#src/Domain/Bug/Entity/Bug.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
+import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { BugModel } from "./Bug.js";
 import { BugRepositoryImpl } from "./BugRepository.js";
 
@@ -48,14 +50,75 @@ describe("BugRepositoryImpl.saveOrUpdateBug on a synchronized bug", () => {
       .setCreatedAt(createdAt)
       .build();
 
-  const syncWith = async (row: BugModel, bug: Bug) => {
-    vi.spyOn(BugModel, "findOne").mockResolvedValue(row);
+  const transaction = { LOCK: { UPDATE: "UPDATE" } } as Transaction;
+
+  const syncWith = async (row: BugModel, bug: Bug, statusReadAs?: string) => {
+    vi.spyOn(VARIAMOS_ORM, "transaction").mockImplementation(((
+      work: (t: Transaction) => Promise<unknown>,
+    ) => work(transaction)) as never);
+    const findOne = vi.spyOn(BugModel, "findOne").mockResolvedValue(row);
     const save = vi.spyOn(row, "save").mockResolvedValue(row);
     const response = await repository.saveOrUpdateBug(
       new RequestModel("tx", bug),
+      statusReadAs,
     );
-    return { response, save };
+    return { response, save, findOne };
   };
+
+  // EV-145, MET-12: the statuses are read at the start of the pass; an
+  // administrator may change one before its issue is saved
+  describe("a status changed during the pass", () => {
+    const fromGitHubWith = (status: string) => {
+      const bug = fromGitHub();
+      bug.status = status;
+      return bug;
+    };
+
+    it("reads the row under the lock a status change takes", async () => {
+      const { findOne } = await syncWith(savedRow(), fromGitHub(), "open");
+
+      expect(findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ transaction, lock: "UPDATE" }),
+      );
+    });
+
+    it("keeps the status an administrator set meanwhile", async () => {
+      // Read in progress, closed by an administrator before the save
+      const row = savedRow({ status: "closed" });
+
+      const { response, save } = await syncWith(
+        row,
+        fromGitHubWith("in_progress"),
+        "in_progress",
+      );
+
+      expect(row.status).toBe("closed");
+      expect(save).not.toHaveBeenCalled();
+      expect(response.data).toEqual({ created: false, updated: false });
+    });
+
+    it("still copies the other fields of that issue", async () => {
+      const row = savedRow({ status: "closed" });
+
+      await syncWith(row, fromGitHub("alice"), "in_progress");
+
+      expect(row.status).toBe("closed");
+      expect(row.githubAssignee).toBe("alice");
+    });
+
+    it("writes the status computed from the status still stored", async () => {
+      const row = savedRow({ status: "in_progress" });
+
+      const { save } = await syncWith(
+        row,
+        fromGitHubWith("closed"),
+        "in_progress",
+      );
+
+      expect(row.status).toBe("closed");
+      expect(save).toHaveBeenCalledWith({ transaction });
+    });
+  });
 
   afterEach(() => {
     vi.restoreAllMocks();

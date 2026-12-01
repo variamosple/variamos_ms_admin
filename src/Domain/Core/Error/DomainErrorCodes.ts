@@ -5,6 +5,8 @@ export enum DomainErrorCodes {
   FORBIDDEN = "FORBIDDEN",
   SYSTEM_ERROR = "SYSTEM_ERROR",
   DUPLICATE_ENTITY = "DUPLICATE_ENTITY",
+  // The entity changed in the meantime: read it again before retrying
+  CONFLICT = "CONFLICT",
   MFA_REQUIRED = "MFA_REQUIRED",
   TOO_MANY_REQUESTS = "TOO_MANY_REQUESTS",
   UNAVAILABLE = "UNAVAILABLE",

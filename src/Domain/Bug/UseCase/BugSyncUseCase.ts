@@ -239,8 +239,9 @@ export class BugSyncUseCase {
     for (const issue of issues) {
       if (issue.pull_request) continue;
       let bug: Bug;
+      const localStatus = localStatuses.get(issue.number);
       try {
-        bug = bugOfIssue(issue, repo, localStatuses.get(issue.number));
+        bug = bugOfIssue(issue, repo, localStatus);
       } catch (error) {
         // One issue the bug cannot hold is counted and skipped: the next
         // issues and repositories are still read
@@ -250,8 +251,11 @@ export class BugSyncUseCase {
         );
         continue;
       }
+      // A status changed by an administrator during the pass is kept: the
+      // next pass computes it again from the row (MET-12)
       const saveResponse = await this.repositories.bugs.saveOrUpdateBug(
         new RequestModel(transactionId, bug),
+        localStatus,
       );
       if (saveResponse.errorCode) notSaved++;
       if (saveResponse.data?.created) created++;

@@ -21,6 +21,7 @@ export function mapDomainErrorToHttpStatus(
     case DomainErrorCodes.SYSTEM_ERROR:
       return HttpStatusCodes.INTERNAL_SERVER_ERROR;
     case DomainErrorCodes.DUPLICATE_ENTITY:
+    case DomainErrorCodes.CONFLICT:
       return HttpStatusCodes.CONFLICT;
     case DomainErrorCodes.MFA_REQUIRED:
       return HttpStatusCodes.FORBIDDEN;

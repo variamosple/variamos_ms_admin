@@ -103,6 +103,7 @@ describe("BugSyncUseCase", () => {
           gitIssueNumber: 5,
         }),
       }),
+      undefined,
     );
     expect(logger.info).toHaveBeenCalledWith(
       "Starting bugs sync for repos: VariaMos/VariaMosAdmin",
@@ -314,6 +315,7 @@ describe("BugSyncUseCase", () => {
           gitIssueNumber: 1,
         }),
       }),
+      undefined,
     );
   });
 
@@ -362,6 +364,7 @@ describe("BugSyncUseCase", () => {
           priority: "medium",
         }),
       }),
+      undefined,
     );
     expect(mockBugRepository.saveOrUpdateBug).toHaveBeenNthCalledWith(
       2,
@@ -370,6 +373,7 @@ describe("BugSyncUseCase", () => {
           priority: "medium",
         }),
       }),
+      undefined,
     );
   });
 
@@ -463,6 +467,7 @@ describe("BugSyncUseCase", () => {
             priority: item.expectedPriority,
           }),
         }),
+        undefined,
       );
     });
   });
@@ -519,6 +524,7 @@ describe("BugSyncUseCase", () => {
           category: "Editor",
         }),
       }),
+      undefined,
     );
 
     // Verify second bug has low priority and undefined category
@@ -530,6 +536,7 @@ describe("BugSyncUseCase", () => {
           category: undefined,
         }),
       }),
+      undefined,
     );
   });
 
@@ -570,6 +577,17 @@ describe("BugSyncUseCase", () => {
       ([request]) => request.data?.status,
     );
     expect(saved).toEqual(["in_progress", "resolved", "closed", "open"]);
+    // EV-145, MET-12: each status names the one it was computed from, so
+    // that a status changed meanwhile is kept
+    const readAs = mockBugRepository.saveOrUpdateBug.mock.calls.map(
+      ([, statusReadAs]) => statusReadAs,
+    );
+    expect(readAs).toEqual([
+      "in_progress",
+      "resolved",
+      "in_progress",
+      "closed",
+    ]);
   });
 
   it("skips a repository whose local bugs cannot be read", async () => {
@@ -638,6 +656,7 @@ describe("BugSyncUseCase", () => {
           status: "closed",
         }),
       }),
+      undefined,
     );
 
     expect(mockBugRepository.saveOrUpdateBug).toHaveBeenNthCalledWith(
@@ -647,6 +666,7 @@ describe("BugSyncUseCase", () => {
           status: "open",
         }),
       }),
+      undefined,
     );
   });
 
@@ -692,6 +712,7 @@ describe("BugSyncUseCase", () => {
           githubCreator: "github-user",
         }),
       }),
+      undefined,
     );
 
     expect(mockBugRepository.saveOrUpdateBug).toHaveBeenNthCalledWith(
@@ -701,6 +722,7 @@ describe("BugSyncUseCase", () => {
           githubCreator: "System",
         }),
       }),
+      undefined,
     );
   });
 
@@ -746,6 +768,7 @@ describe("BugSyncUseCase", () => {
           githubAssignee: "assignee-user",
         }),
       }),
+      undefined,
     );
 
     expect(mockBugRepository.saveOrUpdateBug).toHaveBeenNthCalledWith(
@@ -755,6 +778,7 @@ describe("BugSyncUseCase", () => {
           githubAssignee: undefined,
         }),
       }),
+      undefined,
     );
   });
 
@@ -810,6 +834,7 @@ describe("BugSyncUseCase", () => {
           updatedAt: new Date("2026-07-14T00:00:00Z"),
         }),
       }),
+      undefined,
     );
 
     expect(mockBugRepository.saveOrUpdateBug).toHaveBeenNthCalledWith(
@@ -819,6 +844,7 @@ describe("BugSyncUseCase", () => {
           updatedAt: new Date("2026-07-13T00:00:00Z"),
         }),
       }),
+      undefined,
     );
 
     const calls = mockBugRepository.saveOrUpdateBug.mock.calls;
@@ -951,6 +977,7 @@ describe("BugSyncUseCase", () => {
             description: "No description provided.",
           }),
         }),
+        undefined,
       );
     });
 
@@ -966,6 +993,7 @@ describe("BugSyncUseCase", () => {
         expect.objectContaining({
           data: expect.objectContaining({ title: "Issue #2" }),
         }),
+        undefined,
       );
     });
 
