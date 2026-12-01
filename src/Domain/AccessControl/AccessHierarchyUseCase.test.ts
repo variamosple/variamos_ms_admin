@@ -21,6 +21,16 @@ const ROLES: Record<number, string[]> = {
     "languages::query",
   ],
   5: ["permissions::create"],
+  // Given to guests (6) and to new accounts (7), as named by the configuration
+  6: ["languages::get::public"],
+  7: ["languages::query"],
+};
+const PROTECTED = { guestRoleId: 6, signUpRoleIds: [7] };
+const NO_PROTECTED_ROLES = { guestRoleId: null, signUpRoleIds: [] };
+// Planned setting changes, by id
+const PLANNED_KEYS: Record<number, string> = {
+  1: "security.lockout.max_attempts",
+  2: "site.name",
 };
 const PERMISSION_NAMES: Record<number, string> = {
   10: "languages::query",
@@ -42,6 +52,8 @@ function setup(
     },
     getRolePermissions: async (roleId) => ROLES[roleId] ?? null,
     getPermissionName: async (id) => PERMISSION_NAMES[id] ?? null,
+    getProtectedRoles: async () => PROTECTED,
+    getScheduledChangeKey: async (id) => PLANNED_KEYS[id] ?? null,
     listActiveHolders: async (permission) =>
       Object.entries(accounts).flatMap(([userId, account]) =>
         account.active === false
@@ -318,6 +330,8 @@ describe("AccessHierarchyUseCase", () => {
         getRolePermissions: async () => null,
         getPermissionName: async () => "permissions::create",
         listActiveHolders: async () => [],
+        getProtectedRoles: async () => NO_PROTECTED_ROLES,
+        getScheduledChangeKey: async () => null,
       });
 
       const response = await useCase.authorize("admin", {
@@ -394,6 +408,8 @@ describe("AccessHierarchyUseCase", () => {
           getRolePermissions: async (roleId) => (roleId === 3 ? [] : null),
           getPermissionName: async () => null,
           listActiveHolders: async () => [],
+          getProtectedRoles: async () => NO_PROTECTED_ROLES,
+          getScheduledChangeKey: async () => null,
         });
 
         const response = await useCase.authorize("admin", check);
@@ -401,5 +417,158 @@ describe("AccessHierarchyUseCase", () => {
         expect(response).toMatchObject({ errorCode: NOT_FOUND, message });
       },
     );
+  });
+
+  // EV-144 lot 2 (AUTH-05, AUTH-21): a guest or a new account holds what
+  // these roles hold, and the sign-up fails without the roles it gives
+  describe("roles given to guests and new accounts", () => {
+    it.each([
+      ["update-role", 6],
+      ["delete-role", 6],
+      ["update-role", 7],
+      ["delete-role", 7],
+    ] as const)(
+      "%s of role %i is refused, even to the top",
+      async (kind, roleId) => {
+        await expect(authorize("admin", { kind, roleId })).resolves.toBe(
+          FORBIDDEN,
+        );
+      },
+    );
+
+    it("says why the role cannot be renamed or deleted", async () => {
+      const response = await new AccessHierarchyUseCase({
+        getAccountPermissions: async () => ({
+          isActive: true,
+          permissions: ["permissions::create"],
+        }),
+        getRolePermissions: async () => [],
+        getPermissionName: async () => null,
+        listActiveHolders: async () => [],
+        getProtectedRoles: async () => PROTECTED,
+        getScheduledChangeKey: async () => null,
+      }).authorize("admin", { kind: "delete-role", roleId: 7 });
+
+      expect(response.message).toBe(
+        "This role is given to guests or to new accounts: it cannot be renamed or deleted.",
+      );
+    });
+
+    it("lets an account below the top manage another role it includes", async () => {
+      await expect(
+        authorize("manager", { kind: "update-role", roleId: 3 }),
+      ).resolves.toBeUndefined();
+    });
+
+    // The manager holds the role's permissions and the one added: the
+    // hierarchy alone let it through
+    it.each([6, 7])(
+      "refuses an account below the top adding a permission to role %i",
+      async (roleId) => {
+        await expect(
+          authorize("manager", {
+            kind: "add-permission",
+            roleId,
+            permissionId: 10,
+          }),
+        ).resolves.toBe(FORBIDDEN);
+      },
+    );
+
+    it("lets the top add a permission to the guest role", async () => {
+      await expect(
+        authorize("admin", {
+          kind: "add-permission",
+          roleId: 6,
+          permissionId: 11,
+        }),
+      ).resolves.toBeUndefined();
+    });
+
+    it("lets an account below the top remove a permission it holds", async () => {
+      await expect(
+        authorize("manager", {
+          kind: "remove-permission",
+          roleId: 7,
+          permissionId: 10,
+        }),
+      ).resolves.toBeUndefined();
+    });
+
+    it("lets an account below the top add a permission to another role", async () => {
+      await expect(
+        authorize("manager", {
+          kind: "add-permission",
+          roleId: 3,
+          permissionId: 10,
+        }),
+      ).resolves.toBeUndefined();
+    });
+  });
+
+  // EV-144 lot 2 (AUTH-22): lockout, passwords and alerts are changed by the
+  // top only, now or planned
+  describe("security settings", () => {
+    it("refuses a security setting to an account below the top", async () => {
+      const response = await new AccessHierarchyUseCase({
+        getAccountPermissions: async () => ({
+          isActive: true,
+          permissions: ["configurations::update"],
+        }),
+        getRolePermissions: async () => null,
+        getPermissionName: async () => null,
+        listActiveHolders: async () => [],
+        getProtectedRoles: async () => NO_PROTECTED_ROLES,
+        getScheduledChangeKey: async () => null,
+      }).authorize("manager", {
+        kind: "change-setting",
+        key: "security.alerts.new_device.scope",
+      });
+
+      expect(response).toMatchObject({
+        errorCode: FORBIDDEN,
+        message:
+          "Only accounts that can create permissions can change a security setting.",
+      });
+    });
+
+    it.each([
+      [
+        "manager",
+        { kind: "change-setting", key: "security.lockout.max_attempts" },
+        FORBIDDEN,
+      ],
+      [
+        "admin",
+        { kind: "change-setting", key: "security.lockout.max_attempts" },
+        undefined,
+      ],
+      ["manager", { kind: "change-setting", key: "site.name" }, undefined],
+      ["manager", { kind: "change-scheduled-setting", changeId: 1 }, FORBIDDEN],
+      ["admin", { kind: "change-scheduled-setting", changeId: 1 }, undefined],
+      ["manager", { kind: "change-scheduled-setting", changeId: 2 }, undefined],
+      ["admin", { kind: "change-scheduled-setting", changeId: 99 }, NOT_FOUND],
+    ] as [string, AccessCheck, DomainErrorCodes | undefined][])(
+      "%s, %j: %s",
+      async (operator, check, expected) => {
+        await expect(authorize(operator, check)).resolves.toBe(expected);
+      },
+    );
+
+    it("names the missing planned change", async () => {
+      const response = await new AccessHierarchyUseCase({
+        getAccountPermissions: async () => ({
+          isActive: true,
+          permissions: ["permissions::create"],
+        }),
+        getRolePermissions: async () => null,
+        getPermissionName: async () => null,
+        listActiveHolders: async () => [],
+        getProtectedRoles: async () => NO_PROTECTED_ROLES,
+        getScheduledChangeKey: async () => null,
+      }).authorize("admin", { kind: "change-scheduled-setting", changeId: 4 });
+
+      expect(response.message).toBe("This planned change does not exist.");
+    });
   });
 });

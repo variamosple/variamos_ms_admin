@@ -58,6 +58,8 @@ import {
 } from "./Migrator.js";
 
 const ALL_MIGRATIONS = ADMIN_MIGRATIONS.map((m) => m.name);
+// The production fixture has no role table: no guest role (0035)
+const GUEST_IN_FIXTURE = 0;
 
 // Needs a disposable PostgreSQL (production runs 14), for example:
 //   docker run -d --rm -p 55432:5432 -e POSTGRES_PASSWORD=pg postgres:14-alpine
@@ -330,6 +332,8 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
       { key: "security.lockout.max_attempts", value: 10 },
       { key: "security.mfa.trusted_device_days", value: 14 },
       { key: "security.password.min_length", value: 12 },
+      { key: "security.roles.guest_role_id", value: GUEST_IN_FIXTURE },
+      { key: "security.roles.sign_up_role_ids", value: [2, 3] },
     ]);
   });
 
@@ -948,8 +952,9 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     await createSchema(S);
     // The bugs saved before the migration: two never approved, and one
     // published, whose text the sync replaced with the issue body (MET-06)
-    expect(await migrate(S, ADMIN_MIGRATIONS.slice(0, -1))).toEqual(
-      ALL_MIGRATIONS.slice(0, -1),
+    const at = ADMIN_MIGRATIONS.indexOf(bugOriginalReport);
+    expect(await migrate(S, ADMIN_MIGRATIONS.slice(0, at))).toEqual(
+      ALL_MIGRATIONS.slice(0, at),
     );
     await sequelize.query(
       `INSERT INTO "${S}".bugs ("title", "description", "status", "git_issue_number")
@@ -963,7 +968,9 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
       });
     const before = await bugs();
 
-    expect(await migrate(S)).toEqual([bugOriginalReport.name]);
+    expect(await migrate(S, ADMIN_MIGRATIONS.slice(0, at + 1))).toEqual([
+      bugOriginalReport.name,
+    ]);
     expect(
       await sequelize.query(
         `SELECT "title", "original_title", "original_description"
@@ -1717,5 +1724,62 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
         { page: "list", count: 1 },
       ]);
     });
+  });
+
+  // EV-144 lot 2 (AUTH-05, AUTH-21): the guest role by its name at the
+  // time of the migration, the oldest if several; the sign-up roles as the
+  // trigger gives them; both read-only, under the security tab
+  it("names the guest role and the sign-up roles, read-only (0035)", async () => {
+    await createSchema("t35_roles");
+    await createPermissionTables("t35_roles", []);
+    await sequelize.query(
+      `INSERT INTO "t35_roles"."role" ("name")
+       VALUES ('Administrator'), ('Designer'), ('Reader'), ('GUEST'), ('guest')`,
+    );
+
+    await migrate("t35_roles");
+    // A renamed role, once the keys exist, changes nothing
+    await sequelize.query(
+      `UPDATE "t35_roles"."role" SET "name" = 'Guest' WHERE "id" = 1`,
+    );
+    await migrate("t35_roles");
+
+    expect(
+      await sequelize.query(
+        `SELECT "key", "value", "type", "category", "is_read_only"
+           FROM "t35_roles"."configurations"
+          WHERE "key" LIKE 'security.roles.%' ORDER BY "key"`,
+        { type: QueryTypes.SELECT },
+      ),
+    ).toEqual([
+      {
+        key: "security.roles.guest_role_id",
+        value: 4,
+        type: "number",
+        category: "security",
+        is_read_only: true,
+      },
+      {
+        key: "security.roles.sign_up_role_ids",
+        value: [2, 3],
+        type: "array",
+        category: "security",
+        is_read_only: true,
+      },
+    ]);
+  });
+
+  it("names no guest role when no role is named so (0035)", async () => {
+    await createSchema("t35_none");
+
+    await migrate("t35_none");
+
+    expect(
+      await sequelize.query(
+        `SELECT "value" FROM "t35_none"."configurations"
+          WHERE "key" = 'security.roles.guest_role_id'`,
+        { type: QueryTypes.SELECT },
+      ),
+    ).toEqual([{ value: 0 }]);
   });
 });

@@ -10,6 +10,8 @@ export interface ConfigurationKeyRow {
   description: string;
   /** Tab of the configuration screen; "general" when left out. */
   category?: string;
+  /** Shown but never changed through the API; false when left out. */
+  readOnly?: boolean;
 }
 
 /**
@@ -32,7 +34,7 @@ export async function addConfigurationKeys(
             "environment_scope", "is_read_only", "target_services",
             "description", "updated_by", "created_at", "updated_at")
          VALUES (:key, CAST(:value AS jsonb), :type, :category, false, false,
-            'all', false, ARRAY['variamos_ms_admin']::varchar(50)[],
+            'all', :readOnly, ARRAY['variamos_ms_admin']::varchar(50)[],
             :description, 'system_migration', now(), now())
          ON CONFLICT ("key") DO NOTHING
          RETURNING "key"`,
@@ -40,6 +42,7 @@ export async function addConfigurationKeys(
           replacements: {
             ...row,
             category: row.category ?? "general",
+            readOnly: row.readOnly ?? false,
             value: JSON.stringify(row.value),
           },
           type: QueryTypes.SELECT,

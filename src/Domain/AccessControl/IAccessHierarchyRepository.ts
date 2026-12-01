@@ -1,3 +1,5 @@
+import type { ProtectedRoles } from "./ProtectedRoles.js";
+
 export interface AccountPermissions {
   /** Enabled and not deleted. */
   isActive: boolean;
@@ -15,4 +17,8 @@ export interface IAccessHierarchyRepository {
   listActiveHolders(
     permission: string,
   ): Promise<{ userId: string; roleId: number }[]>;
+  /** The roles given to guests and new accounts (configuration). */
+  getProtectedRoles(): Promise<ProtectedRoles>;
+  /** The key of a planned setting change; null when it does not exist. */
+  getScheduledChangeKey(changeId: number): Promise<string | null>;
 }

@@ -1,5 +1,10 @@
 import { hasPermissions } from "@variamosple/variamos-security";
-import { type Request, type Response, Router } from "express";
+import {
+  type NextFunction,
+  type Request,
+  type Response,
+  Router,
+} from "express";
 import {
   announcementOf,
   type ConfigurationAnnouncement,
@@ -18,6 +23,8 @@ import { scheduledChangeBody } from "./adminRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import { readBody } from "./requestBody.js";
+import { type AccessGuard, requireAccess } from "./requireAccess.js";
+import { toId } from "./routeIds.js";
 
 export const SCHEDULED_CHANGES_V1_ROUTE =
   "/v1/configurations/scheduled-changes";
@@ -64,8 +71,6 @@ const planned = (change: ScheduledConfigurationChange) =>
 
 const operatorOf = (req: Request) => req.user?.id || "system";
 
-const ID = /^\d{1,9}$/;
-
 const send = (
   res: Response,
   response: ResponseModel<ScheduledConfigurationChange>,
@@ -92,14 +97,36 @@ const badId = (res: Response, transactionId: string) =>
       ),
     );
 
+// A security setting is planned by the top only, and a planned change is
+// checked by the key it changes (EV-144 lot 2, AUTH-22)
+const settingGuards = (accessGuard: AccessGuard) => ({
+  guardNewChange: requireAccess(accessGuard, (req) => ({
+    kind: "change-setting",
+    key: String(req.body?.key ?? ""),
+  })),
+  // The id is refused as before, then checked by the hierarchy
+  guardPlannedChange: (transactionId: string) => [
+    (req: Request, res: Response, next: NextFunction) => {
+      if (toId(req.params.id) === null) badId(res, transactionId);
+      else next();
+    },
+    requireAccess(accessGuard, (req) => {
+      const changeId = toId(req.params.id);
+      return changeId ? { kind: "change-scheduled-setting", changeId } : null;
+    }),
+  ],
+});
+
 /**
  * Changes of the settings users notice planned for a later date (EV-115
  * lot B). Planning is a change of the setting: same permission.
  */
 export function createScheduledConfigurationChangeRouter(
   useCase: ScheduledConfigurationChangeUseCase,
+  accessGuard: AccessGuard,
 ): Router {
   const router = Router();
+  const { guardNewChange, guardPlannedChange } = settingGuards(accessGuard);
 
   router.get(
     "/",
@@ -121,6 +148,7 @@ export function createScheduledConfigurationChangeRouter(
   router.post(
     "/",
     hasPermissions(["configurations::update"]),
+    guardNewChange,
     async (req: Request, res) => {
       const transactionId = "scheduleConfigurationChange";
       const body = readBody(scheduledChangeBody, req, res, transactionId);
@@ -144,9 +172,11 @@ export function createScheduledConfigurationChangeRouter(
   router.put(
     "/:id",
     hasPermissions(["configurations::update"]),
-    async (req: Request<{ id: string }>, res) => {
+    guardPlannedChange("rescheduleConfigurationChange"),
+    async (req: Request<{ id: string }>, res: Response) => {
       const transactionId = "rescheduleConfigurationChange";
-      if (!ID.test(req.params.id)) {
+      const id = toId(req.params.id);
+      if (id === null) {
         badId(res, transactionId);
         return;
       }
@@ -155,7 +185,7 @@ export function createScheduledConfigurationChangeRouter(
       try {
         const response = await useCase.reschedule(
           new RequestModel(transactionId, {
-            id: Number(req.params.id),
+            id,
             value: body.value,
             dueAt: body.dueAt ?? "",
             operatorId: operatorOf(req),
@@ -171,16 +201,18 @@ export function createScheduledConfigurationChangeRouter(
   router.post(
     "/:id/cancel",
     hasPermissions(["configurations::update"]),
-    async (req: Request<{ id: string }>, res) => {
+    guardPlannedChange("cancelConfigurationChange"),
+    async (req: Request<{ id: string }>, res: Response) => {
       const transactionId = "cancelConfigurationChange";
-      if (!ID.test(req.params.id)) {
+      const id = toId(req.params.id);
+      if (id === null) {
         badId(res, transactionId);
         return;
       }
       try {
         const response = await useCase.cancel(
           new RequestModel(transactionId, {
-            id: Number(req.params.id),
+            id,
             operatorId: operatorOf(req),
           }),
         );

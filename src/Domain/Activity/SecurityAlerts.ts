@@ -1,3 +1,8 @@
+import {
+  isProtectedRole,
+  isSecuritySetting,
+  type ProtectedRoles,
+} from "#src/Domain/AccessControl/ProtectedRoles.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { AccessEntry } from "./AccessEntry.js";
 import type { ActivityEntry } from "./ActivityEntry.js";
@@ -10,8 +15,11 @@ import type {
 import type { ISecurityAlertPolicyProvider } from "./SecurityAlertPolicyService.js";
 
 export interface SecurityAlert {
-  rule: "failed-sign-ins" | "mass-operations";
-  /** What the alert is about: "account:<id>", "address:<ip>" or "administrator:<id>". */
+  rule: "failed-sign-ins" | "mass-operations" | "sensitive-change";
+  /**
+   * What the alert is about: "account:<id>", "address:<ip>",
+   * "administrator:<id>", "permission:<id>", "role:<id>" or "setting:<key>".
+   */
   target: string;
   title: string;
   body: string;
@@ -49,7 +57,19 @@ const describeTarget = (target: string) => {
   return `${kind} ${rest.join(":")}`;
 };
 
-/** What the security alerts read, send and record. */
+const PERMISSION_CHANGES: Readonly<Record<string, string>> = {
+  "permission.update": "renamed",
+  "permission.delete": "deleted",
+};
+
+const SETTING_CHANGES: ReadonlySet<string> = new Set([
+  "configuration.update",
+  "configuration.create",
+]);
+
+const nameIn = (values: Record<string, unknown> | null) =>
+  typeof values?.name === "string" ? values.name : "?";
+
 /** Looks at a completed sign-in for a new device (NewDeviceAlerts). */
 export interface INewDeviceWatcher {
   observe(entry: AccessEntry, scope: NewDeviceScope, at: number): Promise<void>;
@@ -63,6 +83,8 @@ export interface SecurityAlertDetectorDependencies {
   logger: ILogger;
   /** Completed sign-ins from a new device mail the account itself. */
   newDevices?: INewDeviceWatcher;
+  /** The roles given to guests and new accounts, watched for additions. */
+  protectedRoles?: () => Promise<ProtectedRoles>;
   now?: () => number;
 }
 
@@ -82,6 +104,7 @@ export class SecurityAlertDetector {
   private readonly journal: IActivityJournal;
   private readonly logger: ILogger;
   private readonly newDevices: INewDeviceWatcher | undefined;
+  private readonly protectedRoles: (() => Promise<ProtectedRoles>) | undefined;
   private readonly now: () => number;
 
   public constructor(dependencies: SecurityAlertDetectorDependencies) {
@@ -92,6 +115,7 @@ export class SecurityAlertDetector {
       journal,
       logger,
       newDevices,
+      protectedRoles,
       now = Date.now,
     } = dependencies;
     this.policyProvider = policyProvider;
@@ -100,6 +124,7 @@ export class SecurityAlertDetector {
     this.journal = journal;
     this.logger = logger;
     this.newDevices = newDevices;
+    this.protectedRoles = protectedRoles;
     this.now = now;
   }
 
@@ -144,8 +169,13 @@ export class SecurityAlertDetector {
 
   public async observeActivity(entry: ActivityEntry): Promise<void> {
     try {
-      if (!entry.actorId || entry.outcome !== "success") return;
+      if (entry.outcome !== "success") return;
       const at = this.now();
+      // Each one, without cooldown: it changes what accounts can do (EV-144
+      // lot 2, AUTH-05, AUTH-21, AUTH-22, FEB-02)
+      const sensitive = await this.sensitiveChange(entry);
+      if (sensitive) await this.raise(sensitive, 0, at);
+      if (!entry.actorId) return;
       const policy = await this.policyProvider.getPolicy();
       const { max, windowMs } = policy.massOperations;
       const target = `administrator:${entry.actorId}`;
@@ -170,6 +200,53 @@ export class SecurityAlertDetector {
     } catch (error) {
       this.logger.err(error);
     }
+  }
+
+  private async sensitiveChange(
+    entry: ActivityEntry,
+  ): Promise<SecurityAlert | null> {
+    const who = entry.actorId ? `Administrator ${entry.actorId}` : "The system";
+    const id = entry.entityId ?? "";
+    const change = { rule: "sensitive-change" } as const;
+    const verb = PERMISSION_CHANGES[entry.action];
+    if (verb) {
+      const renamed = verb === "renamed" ? ` to ${nameIn(entry.after)}` : "";
+      return {
+        ...change,
+        target: `permission:${id}`,
+        title: `Permission ${verb}`,
+        body: `${who} ${verb} the permission ${nameIn(entry.before)}${renamed}.`,
+      };
+    }
+    const key =
+      entry.action === "configuration.schedule.apply"
+        ? String(entry.after?.key ?? "")
+        : id;
+    if (
+      (SETTING_CHANGES.has(entry.action) ||
+        entry.action === "configuration.schedule.apply") &&
+      isSecuritySetting(key)
+    ) {
+      return {
+        ...change,
+        target: `setting:${key}`,
+        title: "Security setting changed",
+        body: `${who} changed the security setting ${key}.`,
+      };
+    }
+    if (
+      entry.action === "role.permission.assign" &&
+      this.protectedRoles &&
+      isProtectedRole(await this.protectedRoles(), Number(id))
+    ) {
+      return {
+        ...change,
+        target: `role:${id}`,
+        title: "Permission added to a protected role",
+        body: `${who} added the permission ${String(entry.after?.permissionId)} to the role ${id}, given to guests or to new accounts.`,
+      };
+    }
+    return null;
   }
 
   /** Adds an event and returns how many fall in the window. */

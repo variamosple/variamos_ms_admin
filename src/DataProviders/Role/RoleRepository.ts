@@ -1,5 +1,6 @@
 import { Op, QueryTypes, type WhereOptions } from "sequelize";
 import logger from "#src/common/logger.js";
+import type { IAccessHierarchyRepository } from "#src/Domain/AccessControl/IAccessHierarchyRepository.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
@@ -9,6 +10,7 @@ import { RoleFilter } from "#src/Domain/Role/Entity/RoleFilter.js";
 import type { IGuestRoleRepository } from "#src/Domain/Role/Repository/IGuestRoleRepository.js";
 import type { IRoleRepository } from "#src/Domain/Role/Repository/IRoleRepository.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
+import { AccessHierarchyRepositoryImpl } from "../AccessControl/AccessHierarchyRepository.js";
 import { BaseRepository } from "../BaseRepository.js";
 import { PermissionModel } from "../Permission/Permission.js";
 import { UserRoleModel } from "../User/UserRole.js";
@@ -19,6 +21,15 @@ export class RoleRepositoryImpl
   extends BaseRepository
   implements IRoleRepository, IGuestRoleRepository
 {
+  public constructor(
+    private readonly protectedRoles: Pick<
+      IAccessHierarchyRepository,
+      "getProtectedRoles"
+    > = new AccessHierarchyRepositoryImpl(),
+  ) {
+    super();
+  }
+
   public async queryRoles(
     request: RequestModel<RoleFilter>,
   ): Promise<ResponseModel<Role[]>> {
@@ -200,12 +211,12 @@ export class RoleRepositoryImpl
     const response = new ResponseModel<Role>(request.transactionId);
 
     try {
+      // Named by its id in the configuration, not by its name: a role renamed
+      // "Guest" would hand its permissions to every visitor (AUTH-05)
+      const { guestRoleId } = await this.protectedRoles.getProtectedRoles();
+      if (guestRoleId === null) return response;
       response.data = await RoleModel.findOne({
-        where: {
-          name: {
-            [Op.iLike]: "guest",
-          },
-        },
+        where: { id: guestRoleId },
         include: [
           {
             model: PermissionModel,

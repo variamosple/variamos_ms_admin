@@ -150,33 +150,59 @@ const PUBLIC = new Set([
  * that reaches it (EV-144 lot 1, FEB-02, FEB-20): a route that loses its
  * guard, or reads another id than its handler, fails here.
  */
-const HIERARCHY: Record<string, { kind: AccessCheck["kind"]; body?: object }> =
-  {
-    "POST /v1/users/:userId/recovery-link": { kind: "recovery-link" },
-    "PUT /v1/users/:userId/disable": { kind: "disable-account" },
-    "PUT /v1/users/:userId/enable": { kind: "enable-account" },
-    "DELETE /v1/users/:userId": { kind: "delete-account" },
-    "DELETE /v1/users/:userId/mfa": { kind: "reset-mfa" },
-    "POST /v1/users/:userId/roles": {
-      kind: "assign-role",
-      body: { roleId: 7 },
-    },
-    "DELETE /v1/users/:userId/roles/:roleId": { kind: "remove-role" },
-    "PUT /v1/roles/:roleId": { kind: "update-role", body: { name: "Tester" } },
-    "DELETE /v1/roles/:roleId": { kind: "delete-role" },
-    "POST /v1/roles/:roleId/permissions": {
-      kind: "add-permission",
-      body: { permissionId: 7 },
-    },
-    "DELETE /v1/roles/:roleId/permissions/:permissionId": {
-      kind: "remove-permission",
-    },
-    "PUT /v1/permissions/:permissionId": {
-      kind: "update-permission",
-      body: { name: "users::query" },
-    },
-    "DELETE /v1/permissions/:permissionId": { kind: "delete-permission" },
-  };
+const HIERARCHY: Record<
+  string,
+  { kind: AccessCheck["kind"]; body?: object; check?: object }
+> = {
+  "POST /v1/users/:userId/recovery-link": { kind: "recovery-link" },
+  "PUT /v1/users/:userId/disable": { kind: "disable-account" },
+  "PUT /v1/users/:userId/enable": { kind: "enable-account" },
+  "DELETE /v1/users/:userId": { kind: "delete-account" },
+  "DELETE /v1/users/:userId/mfa": { kind: "reset-mfa" },
+  "POST /v1/users/:userId/roles": {
+    kind: "assign-role",
+    body: { roleId: 7 },
+  },
+  "DELETE /v1/users/:userId/roles/:roleId": { kind: "remove-role" },
+  "PUT /v1/roles/:roleId": { kind: "update-role", body: { name: "Tester" } },
+  "DELETE /v1/roles/:roleId": { kind: "delete-role" },
+  "POST /v1/roles/:roleId/permissions": {
+    kind: "add-permission",
+    body: { permissionId: 7 },
+  },
+  "DELETE /v1/roles/:roleId/permissions/:permissionId": {
+    kind: "remove-permission",
+  },
+  "PUT /v1/permissions/:permissionId": {
+    kind: "update-permission",
+    body: { name: "users::query" },
+  },
+  "DELETE /v1/permissions/:permissionId": { kind: "delete-permission" },
+  // EV-144 lot 2 (AUTH-22): checked by the key the setting has
+  "POST /v1/configurations": {
+    kind: "change-setting",
+    body: { key: "security.lockout.max_attempts", value: 5, type: "number" },
+    check: { key: "security.lockout.max_attempts" },
+  },
+  "PUT /v1/configurations/:key": {
+    kind: "change-setting",
+    body: { value: 5 },
+    check: { key: "7" },
+  },
+  "POST /v1/configurations/scheduled-changes": {
+    kind: "change-setting",
+    body: { key: "security.lockout.max_attempts" },
+    check: { key: "security.lockout.max_attempts" },
+  },
+  "PUT /v1/configurations/scheduled-changes/:id": {
+    kind: "change-scheduled-setting",
+    check: { changeId: 7 },
+  },
+  "POST /v1/configurations/scheduled-changes/:id/cancel": {
+    kind: "change-scheduled-setting",
+    check: { changeId: 7 },
+  },
+};
 
 /** The account id the requests name in their path. */
 const SAMPLE_USER_ID = "3f6c2a1e-8b4d-4e7a-9c5f-1d2e3a4b5c6d";
@@ -463,7 +489,8 @@ describe("authorization of every route (T-17 lot 2)", () => {
     });
   });
 
-  describe.each(Object.entries(HIERARCHY))("%s", (route, { kind, body }) => {
+  describe.each(Object.entries(HIERARCHY))("%s", (route, entry) => {
+    const { kind, body, check } = entry;
     it(`asks the role hierarchy for ${kind} on the ids of the path`, async () => {
       accessGuard.authorize.mockClear();
 
@@ -472,14 +499,14 @@ describe("authorization of every route (T-17 lot 2)", () => {
       // Every id of the path or the body, as the handler reads it
       const named = (name: string) =>
         route.includes(`:${name}`) || (body !== undefined && name in body);
+      const ids = {
+        ...(named("userId") && { userId: SAMPLE_USER_ID }),
+        ...(named("roleId") && { roleId: 7 }),
+        ...(named("permissionId") && { permissionId: 7 }),
+      };
       expect(accessGuard.authorize).toHaveBeenCalledExactlyOnceWith(
         "operator-1",
-        {
-          kind,
-          ...(named("userId") && { userId: SAMPLE_USER_ID }),
-          ...(named("roleId") && { roleId: 7 }),
-          ...(named("permissionId") && { permissionId: 7 }),
-        },
+        { kind, ...(check ?? ids) },
       );
     });
   });

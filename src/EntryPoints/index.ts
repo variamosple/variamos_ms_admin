@@ -244,6 +244,29 @@ const createSignInRouter = ({
     web: settings.auth,
   });
 
+// The planned changes first: "/:key" of the settings would take their path
+const useSettingsRoutes = (
+  baseRouter: Router,
+  dependencies: Pick<
+    BaseRouterDependencies,
+    "configuration" | "scheduledConfiguration" | "accessGuard"
+  > & { isDevelopment: () => boolean },
+) => {
+  const { configuration, scheduledConfiguration, isDevelopment, accessGuard } =
+    dependencies;
+  baseRouter.use(
+    SCHEDULED_CHANGES_V1_ROUTE,
+    createScheduledConfigurationChangeRouter(
+      scheduledConfiguration,
+      accessGuard,
+    ),
+  );
+  baseRouter.use(
+    CONFIGURATION_V1_ROUTE,
+    createConfigurationRouter(configuration, isDevelopment, accessGuard),
+  );
+};
+
 export function createBaseRouter({
   users: usersUseCases,
   bugs: bugUseCases,
@@ -275,10 +298,6 @@ export function createBaseRouter({
     accessJournal,
     settings,
   });
-  const configurationV1Router = createConfigurationRouter(
-    configurationUseCase,
-    settings.isDevelopment,
-  );
   const usersV1Router = createAccountsRouter(usersUseCases, accessGuard);
   const rolesV1Router = createRolesTreeRouter(rolesUseCases, accessGuard);
   const permissionsV1Router = createPermissionsRouter(permissions, accessGuard);
@@ -319,11 +338,12 @@ export function createBaseRouter({
     createMyAccountCountryRouter(usersUseCases.country),
   );
   baseRouter.use(AUTH_ROUTE, authRouter);
-  baseRouter.use(
-    SCHEDULED_CHANGES_V1_ROUTE,
-    createScheduledConfigurationChangeRouter(scheduledConfiguration),
-  );
-  baseRouter.use(CONFIGURATION_V1_ROUTE, configurationV1Router);
+  useSettingsRoutes(baseRouter, {
+    configuration: configurationUseCase,
+    scheduledConfiguration,
+    isDevelopment: settings.isDevelopment,
+    accessGuard,
+  });
   baseRouter.use(
     USER_MFA_V1_ROUTE,
     createUserMfaRouter(mfa.reset, accessGuard),

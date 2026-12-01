@@ -3,6 +3,11 @@ import type {
   AccountPermissions,
   IAccessHierarchyRepository,
 } from "#src/Domain/AccessControl/IAccessHierarchyRepository.js";
+import {
+  PROTECTED_ROLE_KEYS,
+  type ProtectedRoles,
+  protectedRolesOf,
+} from "#src/Domain/AccessControl/ProtectedRoles.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 
 // The account id is compared as text: user.id is text in production, and
@@ -76,5 +81,28 @@ export class AccessHierarchyRepositoryImpl
       `,
       { replacements: { permission }, type: QueryTypes.SELECT },
     );
+  }
+
+  public async getProtectedRoles(): Promise<ProtectedRoles> {
+    const rows = await this.sequelize.query<{ key: string; value: unknown }>(
+      `SELECT "key", "value" FROM "${this.schema}"."configurations"
+        WHERE "key" IN (:guest, :signUp)`,
+      { replacements: PROTECTED_ROLE_KEYS, type: QueryTypes.SELECT },
+    );
+    const read = (key: string) => rows.find((row) => row.key === key)?.value;
+    return protectedRolesOf({
+      guest: read(PROTECTED_ROLE_KEYS.guest),
+      signUp: read(PROTECTED_ROLE_KEYS.signUp),
+    });
+  }
+
+  public async getScheduledChangeKey(changeId: number): Promise<string | null> {
+    const rows = await this.sequelize.query<{ key: string }>(
+      `SELECT "config_key" AS "key"
+         FROM "${this.schema}"."scheduled_configuration_changes"
+        WHERE "id" = :changeId`,
+      { replacements: { changeId }, type: QueryTypes.SELECT },
+    );
+    return rows[0]?.key ?? null;
   }
 }

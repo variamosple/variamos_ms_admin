@@ -39,6 +39,16 @@ describe.skipIf(!url).each(["text", "uuid"])(
         INSERT INTO "${SCHEMA}"."permission" VALUES (1, 'permissions::create');
         INSERT INTO "${SCHEMA}"."role_permission" VALUES (1, 1);
         INSERT INTO "${SCHEMA}"."user_role" VALUES ('${TOP}', 1);
+        CREATE TABLE "${SCHEMA}"."configurations" (
+          "key" varchar(100) PRIMARY KEY, "value" jsonb);
+        INSERT INTO "${SCHEMA}"."configurations" VALUES
+          ('security.roles.guest_role_id', '4'),
+          ('security.roles.sign_up_role_ids', '[2, 3]'),
+          ('security.lockout.max_attempts', '5');
+        CREATE TABLE "${SCHEMA}"."scheduled_configuration_changes" (
+          "id" serial PRIMARY KEY, "config_key" varchar(100));
+        INSERT INTO "${SCHEMA}"."scheduled_configuration_changes"
+          ("config_key") VALUES ('security.lockout.max_attempts');
       `);
       repository = new AccessHierarchyRepositoryImpl(sequelize, SCHEMA);
     });
@@ -69,6 +79,21 @@ describe.skipIf(!url).each(["text", "uuid"])(
       "",
     ])("finds no account for %j", async (userId) => {
       expect(await repository.getAccountPermissions(userId)).toBeNull();
+    });
+
+    // EV-144 lot 2: the keys of migration 0035, read as jsonb
+    it("reads the roles given to guests and new accounts", async () => {
+      expect(await repository.getProtectedRoles()).toEqual({
+        guestRoleId: 4,
+        signUpRoleIds: [2, 3],
+      });
+    });
+
+    it("reads the key of a planned change, or none", async () => {
+      expect(await repository.getScheduledChangeKey(1)).toBe(
+        "security.lockout.max_attempts",
+      );
+      expect(await repository.getScheduledChangeKey(2)).toBeNull();
     });
 
     it("lists the active holders of a permission", async () => {
