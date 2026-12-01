@@ -11,6 +11,7 @@ describe("DiskStorageService", () => {
   beforeEach(() => {
     vi.spyOn(logger, "info").mockImplementation(() => {});
     vi.spyOn(logger, "err").mockImplementation(() => {});
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
     publicDir = fs.mkdtempSync(path.join(os.tmpdir(), "disk-storage-"));
     service = new DiskStorageService(publicDir);
   });
@@ -53,14 +54,42 @@ describe("DiskStorageService", () => {
     expect(fs.existsSync(path.join(publicDir, filePath))).toBe(false);
   });
 
-  it("resolves without throwing when the file to delete is missing", async () => {
+  it("resolves when the file to delete is already gone", async () => {
     await expect(
       service.deleteFile("/uploads/missing.txt"),
     ).resolves.toBeUndefined();
-    expect(logger.err).toHaveBeenCalledWith(
-      expect.stringMatching(
-        /^Failed to delete physical file: .+missing\.txt\. ENOENT/,
-      ),
+  });
+
+  it("rejects when the file cannot be deleted (EV-145, MET-10)", async () => {
+    // A folder where a file is expected: unlink fails with something else
+    // than ENOENT, as a read-only volume would
+    fs.mkdirSync(path.join(publicDir, "uploads", "kept.png"), {
+      recursive: true,
+    });
+
+    await expect(service.deleteFile("/uploads/kept.png")).rejects.toThrow();
+    expect(fs.existsSync(path.join(publicDir, "uploads", "kept.png"))).toBe(
+      true,
     );
   });
+
+  it.each([
+    "/uploads/../secret.key",
+    "/uploads/../../outside.txt",
+    "/secret.key",
+    "/uploads",
+  ])(
+    "deletes nothing outside the uploads folder: %s (INF-12)",
+    async (stored) => {
+      const secret = path.join(publicDir, "secret.key");
+      fs.writeFileSync(secret, "kept");
+
+      await expect(service.deleteFile(stored)).resolves.toBeUndefined();
+
+      expect(fs.existsSync(secret)).toBe(true);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("outside the uploads folder"),
+      );
+    },
+  );
 });

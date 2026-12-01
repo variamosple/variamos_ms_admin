@@ -399,7 +399,7 @@ export class BugRepositoryImpl implements IBugRepository {
         );
         if (note) {
           await BugNoteModel.create(
-            { bugId: dbBug.id ?? "", body: note },
+            { bugId: dbBug.id ?? "", body: note, kind: "audit" },
             { transaction: t },
           );
         }

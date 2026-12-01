@@ -96,6 +96,24 @@ describe("BugSubmissionUseCase, a report sent twice", () => {
   });
 
   it("answers with the first report and creates nothing", async () => {
+    // The first send already brought its file (EV-145, MET-20)
+    const withItsFile = Bug.builder()
+      .setId("bug-1")
+      .setTitle("Canvas freezes")
+      .setStatus("pending")
+      .setAttachments([
+        {
+          id: 1,
+          bugId: "bug-1",
+          filePath: "/uploads/screen.png",
+          fileType: "image/png",
+        },
+      ])
+      .build();
+    bugs.findRecentDuplicate.mockResolvedValue(
+      new ResponseModel<Bug>("tx-1").withResponse(withItsFile),
+    );
+
     const res = await useCase.createBug(
       guestReport({
         file: { content: PNG_BYTES, originalName: "screen.png" },
@@ -103,7 +121,7 @@ describe("BugSubmissionUseCase, a report sent twice", () => {
     );
 
     expect(res.errorCode).toBeUndefined();
-    expect(res.data).toBe(firstReport);
+    expect(res.data).toBe(withItsFile);
     expect(bugs.createBug).not.toHaveBeenCalled();
     expect(storage.saveFile).not.toHaveBeenCalled();
     expect(logger.info).toHaveBeenCalledExactlyOnceWith(

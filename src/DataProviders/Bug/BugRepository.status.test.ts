@@ -185,7 +185,7 @@ describe("BugRepositoryImpl status changes", () => {
         { transaction },
       );
       expect(createNote).toHaveBeenCalledWith(
-        { bugId: "b1", body: "[Audit] Approved." },
+        { bugId: "b1", body: "[Audit] Approved.", kind: "audit" },
         { transaction },
       );
     });

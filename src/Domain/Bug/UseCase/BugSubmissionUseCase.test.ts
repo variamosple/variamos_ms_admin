@@ -1032,4 +1032,107 @@ describe("BugSubmissionUseCase", () => {
       });
     });
   });
+
+  describe("the same report sent twice (EV-145, MET-20)", () => {
+    const report = (file?: { content: Uint8Array; originalName: string }) =>
+      new RequestModel("tx", {
+        title: "Crash",
+        description: "It crashes",
+        priority: "medium" as const,
+        category: "Editor",
+        reporterEmail: "guest@test.com",
+        file,
+      });
+    const stored = (id: string, attachments: number) =>
+      Bug.builder()
+        .setId(id)
+        .setTitle("Crash")
+        .setStatus("pending")
+        .setAttachments(
+          Array.from({ length: attachments }, (_, i) => ({
+            id: i + 1,
+            bugId: id,
+            filePath: "/uploads/generated.png",
+            fileType: "image/png",
+          })),
+        )
+        .build();
+
+    it("records one bug for two sends at once", async () => {
+      // The database as the two sends see it: the first one's bug, once
+      // recorded, is the duplicate the second one finds
+      let recorded: Bug | undefined;
+      mockBugRepository.findRecentDuplicate.mockImplementation(async () =>
+        new ResponseModel<Bug>("tx").withResponse(recorded as Bug),
+      );
+      mockBugRepository.createBug.mockImplementation(async () => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
+        recorded = stored("bug-1", 0);
+        return new ResponseModel<Bug>("tx").withResponse(recorded);
+      });
+
+      const [first, second] = await Promise.all([
+        useCase.createBug(report()),
+        useCase.createBug(report()),
+      ]);
+
+      expect(mockBugRepository.createBug).toHaveBeenCalledTimes(1);
+      expect(first.data?.id).toBe("bug-1");
+      expect(second.data?.id).toBe("bug-1");
+    });
+
+    it("records the second send that brings the file the first lacked", async () => {
+      mockBugRepository.findRecentDuplicate.mockResolvedValue(
+        new ResponseModel<Bug>("tx").withResponse(stored("bug-1", 0)),
+      );
+      mockBugRepository.createBug.mockResolvedValue(
+        new ResponseModel<Bug>("tx").withResponse(stored("bug-2", 1)),
+      );
+
+      const res = await useCase.createBug(
+        report({ content: PNG_BYTES, originalName: "shot.png" }),
+      );
+
+      expect(res.data?.id).toBe("bug-2");
+      expect(mockStorageService.saveFile).toHaveBeenCalledWith(
+        PNG_BYTES,
+        "png",
+      );
+    });
+
+    it("answers with the first bug when it already has its file", async () => {
+      mockBugRepository.findRecentDuplicate.mockResolvedValue(
+        new ResponseModel<Bug>("tx").withResponse(stored("bug-1", 1)),
+      );
+
+      const res = await useCase.createBug(
+        report({ content: PNG_BYTES, originalName: "shot.png" }),
+      );
+
+      expect(res.data?.id).toBe("bug-1");
+      expect(mockBugRepository.createBug).not.toHaveBeenCalled();
+      expect(mockStorageService.saveFile).not.toHaveBeenCalled();
+    });
+
+    it("keeps the answer of a failed submission when its file cannot be removed", async () => {
+      mockBugRepository.createBug.mockResolvedValue(
+        new ResponseModel<Bug>("tx").withError(
+          DomainErrorCodes.SYSTEM_ERROR,
+          "db down",
+        ),
+      );
+      mockStorageService.deleteFile.mockRejectedValue(new Error("EROFS"));
+
+      const res = await useCase.createBug(
+        report({ content: PNG_BYTES, originalName: "shot.png" }),
+      );
+
+      expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+      expect(logger.err).toHaveBeenCalledWith(
+        "Stored file /uploads/generated.png kept without its bug: EROFS",
+      );
+    });
+  });
 });

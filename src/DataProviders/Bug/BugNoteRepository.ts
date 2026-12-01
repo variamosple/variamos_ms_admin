@@ -1,6 +1,9 @@
 import logger from "#src/common/logger.js";
 import { BugNote } from "#src/Domain/Bug/Entity/BugNote.js";
-import type { IBugNoteRepository } from "#src/Domain/Bug/Repository/IBugNoteRepository.js";
+import type {
+  IBugNoteRepository,
+  NewBugNote,
+} from "#src/Domain/Bug/Repository/IBugNoteRepository.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
@@ -12,7 +15,7 @@ import { resolveOperatorId } from "./bugRows.js";
 /** The notes administrators write on bugs. */
 export class BugNoteRepositoryImpl implements IBugNoteRepository {
   public async createNote(
-    request: RequestModel<{ bugId: string; body: string; authorId?: string }>,
+    request: RequestModel<NewBugNote>,
   ): Promise<ResponseModel<BugNote>> {
     const response = new ResponseModel<BugNote>(request.transactionId);
     try {
@@ -23,7 +26,7 @@ export class BugNoteRepositoryImpl implements IBugNoteRepository {
           "Note data is required.",
         );
       }
-      const { bugId, body, authorId } = data;
+      const { bugId, body, authorId, kind } = data;
 
       // Prevent FK violation by ensuring authorId exists in local user table
       const resolvedAuthorId = authorId
@@ -34,6 +37,7 @@ export class BugNoteRepositoryImpl implements IBugNoteRepository {
         bugId,
         body,
         authorId: resolvedAuthorId,
+        kind,
       });
 
       let authorName = "System";
@@ -48,6 +52,7 @@ export class BugNoteRepositoryImpl implements IBugNoteRepository {
         .setBody(dbNote.body)
         .setAuthorId(dbNote.authorId || "")
         .setAuthor({ name: authorName })
+        .setKind(kind)
         .setCreatedAt(dbNote.createdAt)
         .build();
     } catch (error) {
@@ -82,6 +87,7 @@ export class BugNoteRepositoryImpl implements IBugNoteRepository {
           .setBody(dbNote.body)
           .setAuthorId(dbNote.authorId || "")
           .setAuthor({ name: dbNote.author?.name || "System" })
+          .setKind(dbNote.kind === "audit" ? "audit" : "comment")
           .setCreatedAt(dbNote.createdAt)
           .build();
       });

@@ -111,7 +111,14 @@ export const approvalNoteOf = (
   modifiedFields: string[],
   comment: string | undefined,
 ): string => {
-  const commentLine = comment ? `\n\nAdmin Comment: "${comment}"` : "";
+  // On one line: a comment cannot add lines that read as changed fields
+  // (EV-145, FEA-03)
+  const oneLine = comment
+    ?.split(/[\r\n]+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(" ");
+  const commentLine = oneLine ? `\n\nAdmin Comment: "${oneLine}"` : "";
   return modifiedFields.length > 0
     ? `[Audit] The administrator modified the following fields:\n${modifiedFields.join("\n")}${commentLine}`
     : `[Audit] The bug was approved and sent to GitHub. The fields were not modified by the administrator.${commentLine}`;

@@ -1,9 +1,5 @@
 import type { IBugTrackerConfig } from "#src/Domain/Bug/Config/IBugTrackerConfig.js";
-import {
-  isManagedRepository,
-  UNMANAGED_REPOSITORY_MESSAGE,
-} from "#src/Domain/Bug/Config/ManagedRepository.js";
-import { Bug } from "#src/Domain/Bug/Entity/Bug.js";
+import type { Bug } from "#src/Domain/Bug/Entity/Bug.js";
 import {
   BUG_COMPONENT_LABELS,
   type BugComponentValue,
@@ -13,30 +9,31 @@ import {
   NO_DESCRIPTION,
   publicTextOf,
 } from "#src/Domain/Bug/Entity/BugIssueBody.js";
-import type { BugPriorityValue } from "#src/Domain/Bug/Entity/BugPriority.js";
 import type {
   BugDuplicateQuery,
   IBugRepository,
 } from "#src/Domain/Bug/Repository/IBugRepository.js";
 import type { IGitHubTokenProvider } from "#src/Domain/Bug/Service/IGitHubTokenProvider.js";
+import { KeyedLock } from "#src/Domain/Core/Concurrency/KeyedLock.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import {
-  ALLOWED_FILE_TYPES_LABEL,
   type AllowedFileType,
   detectAllowedFileType,
 } from "#src/Domain/Core/File/AllowedFileType.js";
-import type { UploadedFile } from "#src/Domain/Core/File/UploadedFile.js";
 import type { IIssueTrackerService } from "#src/Domain/Core/Service/IIssueTrackerService.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { IStorageService } from "#src/Domain/Core/Service/IStorageService.js";
 import { refuseClosedAccount } from "#src/Domain/User/Entity/AccountAccess.js";
 import { Email } from "#src/Domain/User/Entity/Email.js";
 import type { IUserRepository } from "#src/Domain/User/IUserRepository.js";
-import { ALLOWED_CATEGORIES } from "./BugQueryUseCase.js";
 import { attachmentsNoteOf } from "./bugApproval.js";
+import {
+  type BugSubmissionData,
+  submissionRefusalOf,
+} from "./bugSubmissionRefusal.js";
 
 /**
  * The permission of the moderators of bug reports: only an account that
@@ -46,19 +43,6 @@ const PUBLISH_PERMISSION = "bugs::update";
 
 /** A report sent again within this time is the same report (ADM-N39). */
 export const DUPLICATE_WINDOW_MS = 60_000;
-
-interface BugSubmissionData {
-  title: string;
-  description: string;
-  priority: BugPriorityValue;
-  category: string;
-  // Optional: the global report form does not send it
-  component?: string;
-  githubRepo?: string;
-  createdById?: string;
-  reporterEmail?: string;
-  file?: UploadedFile | null;
-}
 
 interface StoredFile {
   filePath: string;
@@ -135,6 +119,8 @@ export class BugSubmissionUseCase {
   private readonly tokenResolver: IGitHubTokenProvider;
   private readonly storageService: IStorageService;
   private readonly logger: ILogger;
+  // One submission of a report at a time (EV-145, MET-20)
+  private readonly submissions = new KeyedLock();
 
   public constructor(dependencies: BugSubmissionUseCaseDependencies) {
     const {
@@ -169,24 +155,53 @@ export class BugSubmissionUseCase {
     const fileType = data.file
       ? detectAllowedFileType(data.file.content, data.file.originalName)
       : null;
-    const refusal = this.refusalOf(data, fileType);
+    const refusal = submissionRefusalOf(data, fileType, this.githubConfig);
     if (refusal) return refuse(refusal);
 
     const reporter = await this.reporterOf(request.transactionId, data);
-    if (!reporter.email) return refuse("Reporter email could not be resolved.");
+    const reporterEmail = reporter.email;
+    if (!reporterEmail) return refuse("Reporter email could not be resolved.");
 
-    const duplicate = await this.recentDuplicateOf(request.transactionId, {
-      ...data,
-      reporterEmail: reporter.email,
-      createdById: reporter.createdById,
-    });
+    // The same report sent twice at once (double click, retry) waits for the
+    // first, then finds it: one bug, one issue (EV-145, MET-20)
+    const key = JSON.stringify([
+      reporterEmail,
+      reporter.createdById ?? null,
+      data.title,
+      data.description,
+      data.category,
+    ]);
+    return this.submissions.run(key, () =>
+      this.submitOnce({
+        transactionId: request.transactionId,
+        data,
+        fileType,
+        reporter: { ...reporter, email: reporterEmail },
+      }),
+    );
+  }
+
+  private async submitOnce(submission: {
+    transactionId: string | undefined;
+    data: BugSubmissionData;
+    fileType: AllowedFileType | null;
+    reporter: Reporter & { email: string };
+  }): Promise<ResponseModel<Bug>> {
+    const { transactionId, data, fileType, reporter } = submission;
+    const duplicate = await this.recentDuplicateOf(
+      transactionId,
+      {
+        ...data,
+        reporterEmail: reporter.email,
+        createdById: reporter.createdById,
+      },
+      Boolean(data.file),
+    );
     if (duplicate) {
       this.logger.info(
         `Bug ${duplicate.id} sent again within ${DUPLICATE_WINDOW_MS / 1000} s: not created twice.`,
       );
-      return new ResponseModel<Bug>(request.transactionId).withResponse(
-        duplicate,
-      );
+      return new ResponseModel<Bug>(transactionId).withResponse(duplicate);
     }
 
     // The file is written only once the request is valid, and removed again
@@ -201,51 +216,13 @@ export class BugSubmissionUseCase {
     }
 
     return this.submitOrRemoveFile({
-      transactionId: request.transactionId,
+      transactionId,
       data,
       reporterEmail: reporter.email,
       resolvedCreatedById: reporter.createdById,
       resolvedFile,
       mayPublish: reporter.mayPublish,
     });
-  }
-
-  /** Why the submission is refused, in the order the form shows it. */
-  private refusalOf(
-    data: BugSubmissionData,
-    fileType: AllowedFileType | null,
-  ): string | null {
-    if (!data.title || !data.description || !data.category) {
-      return "Title, description and category are required.";
-    }
-    try {
-      Bug.builder()
-        .setTitle(data.title)
-        .setDescription(data.description)
-        .setPriority(data.priority)
-        .setComponent(data.component)
-        // A guest's own address; an account's comes from the account
-        .setReporterEmail(data.createdById ? undefined : data.reporterEmail)
-        .build();
-    } catch (error) {
-      return errorMessage(error);
-    }
-    if (!ALLOWED_CATEGORIES.includes(data.category)) {
-      return `Invalid category selected. Allowed: ${ALLOWED_CATEGORIES.join(", ")}`;
-    }
-    if (
-      data.githubRepo &&
-      !isManagedRepository(this.githubConfig, data.githubRepo)
-    ) {
-      return UNMANAGED_REPOSITORY_MESSAGE;
-    }
-    if (data.file && !fileType) {
-      return `Unsupported file type. Allowed: ${ALLOWED_FILE_TYPES_LABEL}.`;
-    }
-    if (!data.createdById && !data.reporterEmail) {
-      return "An email address is required for guest bug submissions.";
-    }
-    return null;
   }
 
   /**
@@ -257,6 +234,7 @@ export class BugSubmissionUseCase {
   private async recentDuplicateOf(
     transactionId: string | undefined,
     report: Omit<BugDuplicateQuery, "since">,
+    withFile: boolean,
   ): Promise<Bug | undefined> {
     const found = await this.bugRepository.findRecentDuplicate(
       new RequestModel(transactionId, {
@@ -268,7 +246,11 @@ export class BugSubmissionUseCase {
         since: new Date(Date.now() - DUPLICATE_WINDOW_MS),
       }),
     );
-    return (!found.errorCode && found.data) || undefined;
+    const duplicate = (!found.errorCode && found.data) || undefined;
+    // A second send that brings the file the first lacked is not the same
+    // report: its file would be lost (EV-145, MET-20)
+    if (withFile && !duplicate?.attachments?.length) return undefined;
+    return duplicate;
   }
 
   /**
@@ -315,7 +297,7 @@ export class BugSubmissionUseCase {
     try {
       const response = await this.submitBug(submission);
       if (response.errorCode && resolvedFile) {
-        await this.storageService.deleteFile(resolvedFile.filePath);
+        await this.removeUnrecorded(resolvedFile.filePath);
       }
       if (!response.errorCode) {
         // Ids and status only: never the description or the reporter's address
@@ -329,9 +311,21 @@ export class BugSubmissionUseCase {
       return response;
     } catch (error) {
       if (resolvedFile) {
-        await this.storageService.deleteFile(resolvedFile.filePath);
+        await this.removeUnrecorded(resolvedFile.filePath);
       }
       throw error;
+    }
+  }
+
+  // A file no bug records: its removal failing is only logged, the answer
+  // stays the one of the submission
+  private async removeUnrecorded(filePath: string): Promise<void> {
+    try {
+      await this.storageService.deleteFile(filePath);
+    } catch (error) {
+      this.logger.err(
+        `Stored file ${filePath} kept without its bug: ${errorMessage(error)}`,
+      );
     }
   }
 

@@ -38,6 +38,7 @@ import { anonymousVisitsMigration } from "./0032-anonymous-visits.js";
 import { knownDevices } from "./0033-known-devices.js";
 import { bugOriginalReport } from "./0034-bug-original-report.js";
 import { protectedRoles } from "./0035-protected-roles.js";
+import { bugNoteKind } from "./0036-bug-note-kind.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 
 // Applied in order at start-up, each one once; append new migrations here
@@ -77,6 +78,7 @@ export const ADMIN_MIGRATIONS: SchemaMigration[] = [
   knownDevices,
   bugOriginalReport,
   protectedRoles,
+  bugNoteKind,
 ];
 
 // The schema is shared with other services: a name of our own

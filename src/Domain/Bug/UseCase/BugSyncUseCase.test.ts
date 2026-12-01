@@ -432,6 +432,13 @@ describe("BugSyncUseCase", () => {
         labels: [{ name: "unknown-label" }, { name: "other-label" }],
         expectedPriority: "medium",
       },
+      // Whole words only (EV-145, MET-15)
+      ...["workflow", "follow-up", "slow", "highlight", "p10", "blockers"].map(
+        (name) => ({ labels: [{ name }], expectedPriority: "medium" }),
+      ),
+      { labels: [{ name: "priority: high" }], expectedPriority: "high" },
+      { labels: [{ name: "priority/low" }], expectedPriority: "low" },
+      { labels: [{ name: "Urgent" }], expectedPriority: "high" },
     ];
 
     mockIssueTracker.getIssues.mockResolvedValue(

@@ -181,8 +181,9 @@ export class BugLifecycleUseCase {
             component,
             githubRepo: data.githubRepo,
           },
+          // Only the approval, not a bug reopened later (EV-145, MET-09)
           note:
-            data.status === "open"
+            previousStatus === "pending" && data.status === "open"
               ? approvalNoteOf(modifiedFields, data.comment)
               : undefined,
         };

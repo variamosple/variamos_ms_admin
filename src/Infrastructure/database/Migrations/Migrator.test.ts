@@ -526,6 +526,7 @@ describe("createMigrator", () => {
       "0033-known-devices",
       "0034-bug-original-report",
       "0035-protected-roles",
+      "0036-bug-note-kind",
     ]);
   });
 });

@@ -1,4 +1,4 @@
-import type { RequestHandler } from "express";
+import type { Request, RequestHandler } from "express";
 import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import type { BugAssignmentUseCase } from "#src/Domain/Bug/UseCase/BugAssignmentUseCase.js";
 import type { BugAttachmentUseCase } from "#src/Domain/Bug/UseCase/BugAttachmentUseCase.js";
@@ -28,6 +28,8 @@ export interface BugRouterDependencies {
  */
 export interface MulterUpload {
   single(fieldName: string): RequestHandler;
+  /** Reads the text fields only, and fails on a file. */
+  none(): RequestHandler;
 }
 
 const FILE_FIELD = "file";
@@ -75,6 +77,60 @@ export function acceptSingleFile(
             tooLarge
               ? `The file exceeds the ${MAX_ATTACHMENT_SIZE_MB} MB limit.`
               : `Only one file can be attached, in the "${FILE_FIELD}" field.`,
+          ),
+        );
+    });
+  };
+}
+
+/** A file sent without any session, user or guest. */
+const FILE_WITHOUT_SESSION_MESSAGE =
+  "Sign in, or continue as a guest, to attach a file.";
+
+/**
+ * A route open to visitors that takes a file only with a session: the
+ * session is read first, and a request without one has its text fields read
+ * and any file refused (401) before it is held in memory (EV-145, MET-24).
+ * The account found is kept in res.locals.sessionAccountId.
+ */
+export function acceptFileWithSession(
+  upload: MulterUpload,
+  transactionId: string,
+  sessionOf: (req: Request) => Promise<string | undefined>,
+): RequestHandler {
+  const withFile = acceptSingleFile(upload, transactionId);
+  const withoutFile = upload.none();
+  return async (req, res, next) => {
+    const accountId = await sessionOf(req);
+    res.locals.sessionAccountId = accountId;
+    if (accountId) {
+      withFile(req, res, next);
+      return;
+    }
+    withoutFile(req, res, (error?: unknown) => {
+      if (!error) {
+        next();
+        return;
+      }
+      if (!isMulterError(error)) {
+        next(error);
+        return;
+      }
+      const withAFile = error.code === "LIMIT_UNEXPECTED_FILE";
+      res
+        .status(
+          withAFile
+            ? HttpStatusCodes.UNAUTHORIZED
+            : HttpStatusCodes.BAD_REQUEST,
+        )
+        .json(
+          new ResponseModel(transactionId).withError(
+            withAFile
+              ? DomainErrorCodes.UNAUTHORIZED_ACCESS
+              : DomainErrorCodes.INVALID_INPUT,
+            withAFile
+              ? FILE_WITHOUT_SESSION_MESSAGE
+              : "The form could not be read.",
           ),
         );
     });

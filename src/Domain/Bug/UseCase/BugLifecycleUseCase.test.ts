@@ -77,6 +77,7 @@ describe("BugLifecycleUseCase", () => {
           new RequestModel(request.transactionId, {
             bugId: change.update.id,
             body: change.note,
+            kind: "audit",
           }),
         );
       }
@@ -385,6 +386,31 @@ describe("BugLifecycleUseCase", () => {
 
       expect(written).toHaveBeenCalledTimes(2);
       expect(logger.err).toHaveBeenCalledWith("Bug bug-1 not purged: db down");
+    });
+
+    it("keeps a bug rejected, and its file recorded, when the file cannot be deleted (EV-145, MET-10)", async () => {
+      const expiredBug = createMockBug("bug-1", "Old", "rejected");
+      expiredBug.attachments = [
+        {
+          id: 1,
+          bugId: "bug-1",
+          filePath: "/uploads/kept.png",
+          fileType: "image/png",
+        },
+      ];
+      mockBugRepository.findExpiredRejectedBugs.mockResolvedValue(
+        new ResponseModel<Bug[]>("tx-id").withResponse([expiredBug]),
+      );
+      mockStorageService.deleteFile.mockRejectedValue(
+        new Error("EROFS: read-only file system"),
+      );
+
+      await expect(useCase.purgeExpiredRejectedBugs()).rejects.toThrow(
+        "1 of 1 expired rejected bugs not purged",
+      );
+
+      expect(mockBugRepository.updateAttachmentPath).not.toHaveBeenCalled();
+      expect(written).not.toHaveBeenCalled();
     });
 
     it("fails when the expired bugs cannot be read", async () => {
@@ -908,6 +934,34 @@ describe("BugLifecycleUseCase", () => {
         500,
         "token",
       );
+    });
+
+    it("writes no approval note when a closed bug is reopened (EV-145, MET-09)", async () => {
+      const bug = createMockBug("bug-123", "Title", "closed");
+      bug.gitIssueNumber = 500;
+      mockBugRepository.findById.mockResolvedValue(
+        new ResponseModel<Bug>("tx-1").withResponse(bug),
+      );
+      mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
+      mockIssueTracker.reopenIssue.mockResolvedValue(true);
+      mockIssueTracker.removeLabel.mockResolvedValue(true);
+      mockIssueTracker.addLabels.mockResolvedValue(true);
+
+      const res = await useCase.updateStatus(
+        new RequestModel("tx-1", {
+          id: "bug-123",
+          status: "open",
+          adminId: "admin-123",
+        }),
+      );
+
+      expect(res.errorCode).toBeUndefined();
+      expect(written).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ id: "bug-123", status: "open" }),
+        }),
+      );
+      expect(mockBugRepository.createNote).not.toHaveBeenCalled();
     });
 
     it("should fail update if request data is missing", async () => {

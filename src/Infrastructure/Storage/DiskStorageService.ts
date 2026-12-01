@@ -33,21 +33,34 @@ export class DiskStorageService implements IStorageService {
     return `${UPLOADS_ROUTE}/${fileName}`;
   }
 
+  /**
+   * Deletes a stored file. A file already gone is not an error; any other
+   * failure rejects, so that nothing records a deletion that did not happen
+   * (EV-145, MET-10). A path that leads out of the uploads folder deletes
+   * nothing (INF-12): it comes from the database.
+   */
   public async deleteFile(filePath: string): Promise<void> {
-    // Resolve relative database storage paths against the public assets directory
-    const absolutePath = path.join(this.publicDir, filePath);
-    return await new Promise((resolve) => {
-      fs.unlink(absolutePath, (err) => {
-        if (err) {
-          logger.err(
-            `Failed to delete physical file: ${absolutePath}. ${err.message}`,
-          );
-        } else {
-          logger.info(`Successfully deleted physical file: ${absolutePath}`);
-        }
-        resolve();
-      });
-    });
+    const uploadsDir = path.resolve(path.join(this.publicDir, UPLOADS_ROUTE));
+    // join folds the ".." segments; what leaves the uploads folder stays
+    const absolutePath = path.resolve(path.join(this.publicDir, filePath));
+    if (!absolutePath.startsWith(uploadsDir + path.sep)) {
+      logger.warn(`Not deleted, outside the uploads folder: ${filePath}`);
+      return;
+    }
+    try {
+      await fs.promises.unlink(absolutePath);
+      logger.info(`Deleted stored file ${filePath}`);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "ENOENT"
+      ) {
+        logger.warn(`Stored file already gone: ${filePath}`);
+        return;
+      }
+      throw error;
+    }
   }
 }
 

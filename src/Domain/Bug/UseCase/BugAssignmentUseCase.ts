@@ -137,6 +137,7 @@ export class BugAssignmentUseCase {
           bugId: bug.id,
           body: `[Audit] Assigned to: ${namesOf(assigned)} (was: ${namesOf(previous)}).`,
           authorId: actorId,
+          kind: "audit",
         }),
       );
       if (note.errorCode) {

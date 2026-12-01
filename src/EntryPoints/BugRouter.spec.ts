@@ -1199,7 +1199,7 @@ describe("BugRouter HTTP Integration Tests", () => {
           .post("/bugs/local-1/notes")
           .send({ body: "Hello note" });
 
-        expect(res.status).toBe(200);
+        expect(res.status).toBe(201);
         expect(res.body.data.id).toBe(10);
         expect(mockBugAttachmentUseCase.createNote).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -1276,6 +1276,18 @@ describe("BugRouter upload limits and anonymous files", () => {
     storage: multer.memoryStorage(),
     limits: { fileSize: MAX_ATTACHMENT_SIZE_BYTES, files: 1 },
   });
+  // Each request whose file the upload reads into memory
+  const fileReads = vi.fn();
+  const spiedUpload = {
+    single: (field: string): RequestHandler => {
+      const read = limitedUpload.single(field);
+      return (req, res, next) => {
+        fileReads();
+        read(req, res, next);
+      };
+    },
+    none: () => limitedUpload.none(),
+  };
   let limitedApp: express.Application;
 
   beforeEach(() => {
@@ -1291,7 +1303,7 @@ describe("BugRouter upload limits and anonymous files", () => {
         bugSyncUseCase: mockBugSyncUseCase,
         bugQueryUseCase: mockBugQueryUseCase,
         bugAttachmentUseCase: mockBugAttachmentUseCase,
-        upload: limitedUpload,
+        upload: spiedUpload,
         authMiddleware: mockAuth,
         bugAssignmentUseCase: mockBugAssignmentUseCase,
       }),
@@ -1392,6 +1404,38 @@ describe("BugRouter upload limits and anonymous files", () => {
     expect(res.status).toBe(401);
     expect(res.body.errorCode).toBe(DomainErrorCodes.UNAUTHORIZED_ACCESS);
     expect(mockBugSubmissionUseCase.createBug).not.toHaveBeenCalled();
+  });
+
+  it("reads no file from a visitor without session, whatever its size (EV-145, MET-24)", async () => {
+    const res = await bugFields(
+      request(limitedApp)
+        .post("/bugs")
+        .attach(
+          "file",
+          Buffer.alloc(MAX_ATTACHMENT_SIZE_BYTES + 1024, 1),
+          "big.png",
+        ),
+    );
+
+    // Refused for the session before any size is known: no 413
+    expect(res.status).toBe(401);
+    expect(fileReads).not.toHaveBeenCalled();
+    expect(mockBugSubmissionUseCase.createBug).not.toHaveBeenCalled();
+  });
+
+  it("reads the file once the session is known", async () => {
+    mockValidateSession.mockResolvedValue({ data: { sub: "user-1" } });
+
+    const res = await bugFields(
+      request(limitedApp)
+        .post("/bugs")
+        .set("Authorization", "Bearer token")
+        .attach("file", PNG_BYTES, "a.png"),
+    );
+
+    expect(res.status).toBe(201);
+    expect(fileReads).toHaveBeenCalledTimes(1);
+    expect(mockValidateSession).toHaveBeenCalledTimes(1);
   });
 
   it("should refuse a file when the session token is invalid", async () => {
