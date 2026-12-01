@@ -1,4 +1,5 @@
 import { mock } from "vitest-mock-extended";
+import type { ProtectedRoles } from "#src/Domain/AccessControl/ProtectedRoles.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { AccessEntry } from "./AccessEntry.js";
 import type { ActivityEntry } from "./ActivityEntry.js";
@@ -45,6 +46,7 @@ const operation = (overrides: Partial<ActivityEntry> = {}): ActivityEntry => ({
 function setup(
   policy = SecurityAlertPolicy.DEFAULT,
   newDevices?: INewDeviceWatcher,
+  protectedRoles?: () => Promise<ProtectedRoles>,
 ) {
   let now = Date.parse("2026-10-26T10:00:00Z");
   const recipients = mock<ISecurityAlertRecipients>();
@@ -59,6 +61,7 @@ function setup(
     journal,
     logger,
     newDevices,
+    protectedRoles,
     now: () => now,
   });
   const advance = (ms: number) => {
@@ -213,6 +216,197 @@ describe("SecurityAlertDetector, mass operations", () => {
     }
 
     expect(notifier.notify).not.toHaveBeenCalled();
+  });
+});
+
+// EV-144 lot 2: each change of what accounts can do warns the top, at once
+describe("SecurityAlertDetector, sensitive changes", () => {
+  const PROTECTED = async () => ({ guestRoleId: 6, signUpRoleIds: [2, 3] });
+  const sensitive = () =>
+    setup(SecurityAlertPolicy.DEFAULT, undefined, PROTECTED);
+
+  it.each([
+    [
+      operation({
+        action: "permission.update",
+        entityType: "permission",
+        entityId: "12",
+        before: { name: "users::query" },
+        after: { name: "users::delete" },
+      }),
+      "permission:12",
+      "Permission renamed",
+      "Administrator admin-1 renamed the permission users::query to users::delete.",
+    ],
+    [
+      operation({
+        action: "permission.delete",
+        entityType: "permission",
+        entityId: "12",
+        before: { name: "users::query" },
+      }),
+      "permission:12",
+      "Permission deleted",
+      "Administrator admin-1 deleted the permission users::query.",
+    ],
+    [
+      operation({
+        action: "configuration.update",
+        entityType: "configuration",
+        entityId: "security.lockout.max_attempts",
+      }),
+      "setting:security.lockout.max_attempts",
+      "Security setting changed",
+      "Administrator admin-1 changed the security setting security.lockout.max_attempts.",
+    ],
+    [
+      operation({
+        action: "configuration.create",
+        entityType: "configuration",
+        entityId: "security.extra",
+      }),
+      "setting:security.extra",
+      "Security setting changed",
+      "Administrator admin-1 changed the security setting security.extra.",
+    ],
+    [
+      operation({
+        actorId: null,
+        action: "configuration.schedule.apply",
+        entityType: "scheduled_configuration_change",
+        entityId: "7",
+        after: { key: "security.alerts.new_device.scope", value: "off" },
+      }),
+      "setting:security.alerts.new_device.scope",
+      "Security setting changed",
+      "The system changed the security setting security.alerts.new_device.scope.",
+    ],
+    [
+      operation({
+        action: "role.permission.assign",
+        entityType: "role",
+        entityId: "6",
+        after: { permissionId: 11 },
+      }),
+      "role:6",
+      "Permission added to a protected role",
+      "Administrator admin-1 added the permission 11 to the role 6, given to guests or to new accounts.",
+    ],
+    [
+      operation({
+        action: "role.permission.assign",
+        entityType: "role",
+        entityId: "3",
+        after: { permissionId: 11 },
+      }),
+      "role:3",
+      "Permission added to a protected role",
+      "Administrator admin-1 added the permission 11 to the role 3, given to guests or to new accounts.",
+    ],
+  ])("alerts on %j", async (entry, target, title, body) => {
+    const { detector, rules, journal } = sensitive();
+
+    await detector.observeActivity(entry);
+
+    expect(rules()).toEqual([
+      { rule: "sensitive-change", target, title, body },
+    ]);
+    expect(journal.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "security.alert", entityId: target }),
+    );
+  });
+
+  it.each([
+    operation({ action: "configuration.update", entityId: "site.name" }),
+    operation({
+      actorId: null,
+      action: "configuration.schedule.apply",
+      entityId: "7",
+      after: { key: "site.name" },
+    }),
+    operation({
+      action: "configuration.schedule",
+      entityId: "security.lockout.max_attempts",
+    }),
+    operation({
+      action: "role.permission.assign",
+      entityId: "4",
+      after: { permissionId: 11 },
+    }),
+    operation({ action: "role.permission.remove", entityId: "6" }),
+    operation({ action: "permission.create", entityId: "12" }),
+    operation({ action: "permission.update", outcome: "failed" }),
+    operation({
+      action: "configuration.update",
+      entityId: "security.lockout.max_attempts",
+      outcome: "failed",
+    }),
+  ])("does not alert on %j", async (entry) => {
+    const { detector, notifier } = sensitive();
+
+    await detector.observeActivity(entry);
+
+    expect(notifier.notify).not.toHaveBeenCalled();
+  });
+
+  it("alerts on each one, without cooldown", async () => {
+    const { detector, notifier } = sensitive();
+    const rename = operation({ action: "permission.update", entityId: "12" });
+
+    await detector.observeActivity(rename);
+    await detector.observeActivity(rename);
+
+    expect(notifier.notify).toHaveBeenCalledTimes(2);
+  });
+
+  it("names an unknown permission name with a question mark", async () => {
+    const { detector, rules } = sensitive();
+
+    await detector.observeActivity(
+      operation({ action: "permission.delete", entityId: "12" }),
+    );
+
+    expect(rules()[0]?.body).toBe(
+      "Administrator admin-1 deleted the permission ?.",
+    );
+  });
+
+  it("does not alert on a role addition when the roles are not known", async () => {
+    const { detector, notifier } = setup();
+
+    await detector.observeActivity(
+      operation({ action: "role.permission.assign", entityId: "6" }),
+    );
+
+    expect(notifier.notify).not.toHaveBeenCalled();
+  });
+
+  it("still counts the operation for the mass operations rule", async () => {
+    const { detector, rules } = sensitive();
+    const rename = operation({ action: "permission.update", entityId: "12" });
+
+    for (let i = 0; i < 20; i++) await detector.observeActivity(rename);
+
+    expect(
+      rules().filter(({ rule }) => rule === "mass-operations"),
+    ).toHaveLength(1);
+  });
+
+  it("logs a failure to read the protected roles, without throwing", async () => {
+    const { detector, logger, notifier } = setup(
+      SecurityAlertPolicy.DEFAULT,
+      undefined,
+      async () => {
+        throw new Error("database down");
+      },
+    );
+
+    await detector.observeActivity(
+      operation({ action: "role.permission.assign", entityId: "6" }),
+    );
+
+    expect(notifier.notify).not.toHaveBeenCalled();
+    expect(logger.err).toHaveBeenCalledWith(new Error("database down"));
   });
 });
 

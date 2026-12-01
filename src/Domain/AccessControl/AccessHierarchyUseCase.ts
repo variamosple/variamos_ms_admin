@@ -2,6 +2,7 @@ import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { AccessCheck } from "./AccessCheck.js";
 import type { IAccessHierarchyRepository } from "./IAccessHierarchyRepository.js";
+import { isProtectedRole, isSecuritySetting } from "./ProtectedRoles.js";
 
 /**
  * Holders of this permission are at the top of the hierarchy: whoever can
@@ -21,6 +22,13 @@ const MESSAGES = {
   noAccount: "This account does not exist.",
   noRole: "This role does not exist.",
   noPermission: "This permission does not exist.",
+  noScheduledChange: "This planned change does not exist.",
+  protectedRole:
+    "This role is given to guests or to new accounts: it cannot be renamed or deleted.",
+  protectedRolePermission:
+    "Only accounts that can create permissions can add a permission to a role given to guests or to new accounts.",
+  setting:
+    "Only accounts that can create permissions can change a security setting.",
 } as const;
 
 type Removal = { userId?: string; roleId?: number };
@@ -61,8 +69,10 @@ const notFound = (message: string): Reason => ({
  * top (TOP_PERMISSION) manages everything. Nobody acts on their own account,
  * and the last active top account cannot lose its access. Only the top
  * renames or deletes a permission, and never the top permission itself
- * (EV-144 lot 1, AUTH-03). Permissions are read from the database, not from
- * the session token, which may be old.
+ * (EV-144 lot 1, AUTH-03). The roles given to guests and new accounts are
+ * never renamed or deleted, and only the top adds a permission to them; only
+ * the top changes a security setting (EV-144 lot 2). Permissions are read
+ * from the database, not from the session token, which may be old.
  */
 export class AccessHierarchyUseCase {
   public constructor(private readonly repository: IAccessHierarchyRepository) {}
@@ -106,6 +116,9 @@ export class AccessHierarchyUseCase {
       case "update-permission":
       case "delete-permission":
         return this.permissionRefusal(operator, check);
+      case "change-setting":
+      case "change-scheduled-setting":
+        return this.settingRefusal(operator, check);
       default:
         return this.accountRefusal(operator, check);
     }
@@ -149,6 +162,14 @@ export class AccessHierarchyUseCase {
     if (!operator.includes([...rolePermissions, name])) {
       return forbidden(MESSAGES.role);
     }
+    // What a guest or a new account holds, anyone holds (AUTH-05, AUTH-21)
+    if (
+      check.kind === "add-permission" &&
+      !operator.isTop &&
+      (await this.isProtected(check.roleId))
+    ) {
+      return forbidden(MESSAGES.protectedRolePermission);
+    }
     if (
       check.kind === "remove-permission" &&
       name === TOP_PERMISSION &&
@@ -167,6 +188,11 @@ export class AccessHierarchyUseCase {
       check.roleId,
     );
     if (!rolePermissions) return notFound(MESSAGES.noRole);
+    // Without them, guests lose their access and every sign-up fails on the
+    // trigger that gives them: the top is refused too (AUTH-21)
+    if (await this.isProtected(check.roleId)) {
+      return forbidden(MESSAGES.protectedRole);
+    }
     if (!operator.includes(rolePermissions)) return forbidden(MESSAGES.role);
     if (
       check.kind === "delete-role" &&
@@ -189,6 +215,26 @@ export class AccessHierarchyUseCase {
     if (name === null) return notFound(MESSAGES.noPermission);
     if (name === TOP_PERMISSION) return forbidden(MESSAGES.topPermission);
     return null;
+  }
+
+  // A planned change is checked by the key it will change (AUTH-22)
+  private async settingRefusal(
+    operator: Operator,
+    check: CheckOf<"change-setting" | "change-scheduled-setting">,
+  ): Promise<Refusal> {
+    const key =
+      check.kind === "change-setting"
+        ? check.key
+        : await this.repository.getScheduledChangeKey(check.changeId);
+    if (key === null) return notFound(MESSAGES.noScheduledChange);
+    if (isSecuritySetting(key) && !operator.isTop) {
+      return forbidden(MESSAGES.setting);
+    }
+    return null;
+  }
+
+  private async isProtected(roleId: number): Promise<boolean> {
+    return isProtectedRole(await this.repository.getProtectedRoles(), roleId);
   }
 
   private async accountRefusal(

@@ -11,6 +11,7 @@ import {
   ServiceAlertsInstance,
 } from "./CompositionAlerts.js";
 import {
+  AccessHierarchyRepositoryInstance,
   AccountPasswordServiceInstance,
   BugRepositoriesInstance,
   ConfigEventPublisherInstance,
@@ -28,7 +29,6 @@ import {
   WatchedAccessJournal,
   WatchedActivityJournal,
 } from "./CompositionRepositories.js";
-import { AccessHierarchyRepositoryImpl } from "./DataProviders/AccessControl/AccessHierarchyRepository.js";
 import { JournalReaderRepositoryImpl } from "./DataProviders/Activity/JournalReaderRepository.js";
 import { ScheduledConfigurationChangeRepositoryImpl } from "./DataProviders/Configuration/ScheduledConfigurationChangeRepository.js";
 import { TrustedDeviceRepositoryImpl } from "./DataProviders/Mfa/TrustedDeviceRepository.js";
@@ -310,7 +310,7 @@ const productionRolePermissionUseCase = new RolePermissionUseCase(
 );
 
 const productionAccessHierarchyUseCase = new AccessHierarchyUseCase(
-  new AccessHierarchyRepositoryImpl(),
+  AccessHierarchyRepositoryInstance,
 );
 
 const productionMetricsQueryUseCase = new MetricsQueryUseCase(

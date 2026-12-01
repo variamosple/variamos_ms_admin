@@ -16,6 +16,7 @@ import {
   type ConfigurationResponseDto,
   createConfigurationRouter,
 } from "./ConfigurationRouter.js";
+import type { AccessGuard } from "./requireAccess.js";
 
 interface MenuApiResponse {
   data: Menu;
@@ -38,6 +39,10 @@ import type { IConfigEventPublisher } from "#src/Domain/Configuration/Event/ICon
 
 // The activity journal is checked by its own tests (T-24)
 const activityJournal = { record: vi.fn().mockResolvedValue(undefined) };
+// The hierarchy is tested on its own; here, every operation is allowed
+const allowAll: AccessGuard = {
+  authorize: async () => new ResponseModel<void>("authorizeAccess"),
+};
 
 describe("ConfigurationRouter Integration Tests", () => {
   let app: express.Application;
@@ -60,7 +65,7 @@ describe("ConfigurationRouter Integration Tests", () => {
     development = false;
     app.use(
       "/v1/configurations",
-      createConfigurationRouter(mockUseCase, () => development),
+      createConfigurationRouter(mockUseCase, () => development, allowAll),
     );
   });
 
@@ -552,5 +557,56 @@ describe("ConfigurationRouter Integration Tests", () => {
         expect.stringContaining("Error: Unexpected error"),
       );
     });
+  });
+});
+
+// EV-144 lot 2 (AUTH-22): configurations::update alone let any account
+// change the lockout, password and alert settings
+describe("ConfigurationRouter security settings (EV-144 lot 2)", () => {
+  const useCase = mock<ConfigurationUseCase>();
+  const refused = new ResponseModel<void>("authorizeAccess").withError(
+    DomainErrorCodes.FORBIDDEN,
+    "Only accounts that can create permissions can change a security setting.",
+  );
+  const guard = { authorize: vi.fn(async () => refused) } satisfies AccessGuard;
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { id: "operator-1" } as never;
+    next();
+  });
+  app.use(
+    "/v1/configurations",
+    createConfigurationRouter(useCase, () => false, guard),
+  );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("asks the hierarchy for the key and stops at its refusal", async () => {
+    const response = await supertest(app)
+      .put("/v1/configurations/security.lockout.max_attempts")
+      .send({ value: 100 });
+
+    expect(response.status).toBe(HttpStatusCodes.FORBIDDEN);
+    expect(guard.authorize).toHaveBeenCalledExactlyOnceWith("operator-1", {
+      kind: "change-setting",
+      key: "security.lockout.max_attempts",
+    });
+    expect(useCase.updateConfiguration).not.toHaveBeenCalled();
+  });
+
+  it("asks the hierarchy for the key a creation names", async () => {
+    const response = await supertest(app)
+      .post("/v1/configurations")
+      .send({ key: "security.extra", value: 1, type: "number" });
+
+    expect(response.status).toBe(HttpStatusCodes.FORBIDDEN);
+    expect(guard.authorize).toHaveBeenCalledExactlyOnceWith("operator-1", {
+      kind: "change-setting",
+      key: "security.extra",
+    });
+    expect(useCase.createConfiguration).not.toHaveBeenCalled();
   });
 });

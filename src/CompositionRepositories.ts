@@ -4,6 +4,7 @@ import {
   MailServiceInstance,
   NotificationClientInstance,
 } from "./CompositionAdapters.js";
+import { AccessHierarchyRepositoryImpl } from "./DataProviders/AccessControl/AccessHierarchyRepository.js";
 import { SecurityAlertRecipientRepository } from "./DataProviders/AccessControl/SecurityAlertRecipientRepository.js";
 import { AccessJournalRepositoryImpl } from "./DataProviders/Activity/AccessJournalRepository.js";
 import { ActivityJournalRepositoryImpl } from "./DataProviders/Activity/ActivityJournalRepository.js";
@@ -98,7 +99,12 @@ export const MicroServiceRepositoriesInstance = {
   }),
 } satisfies MicroServiceRepositories;
 
-export const RoleRepositoryInstance = new RoleRepositoryImpl();
+// Also names the roles given to guests and new accounts (EV-144 lot 2)
+export const AccessHierarchyRepositoryInstance =
+  new AccessHierarchyRepositoryImpl();
+export const RoleRepositoryInstance = new RoleRepositoryImpl(
+  AccessHierarchyRepositoryInstance,
+);
 export const RolePermissionRepositoryInstance =
   new RolePermissionRepositoryImpl();
 export const UserRoleRepositoryInstance = new UserRoleRepositoryImpl();
@@ -176,6 +182,7 @@ const SecurityAlertDetectorInstance = new SecurityAlertDetector({
   ),
   journal: ActivityJournalInstance,
   logger: JetLogger,
+  protectedRoles: () => AccessHierarchyRepositoryInstance.getProtectedRoles(),
   newDevices: new NewDeviceAlerts({
     devices: KnownDeviceInstance,
     addresses: AccessJournalInstance,

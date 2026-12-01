@@ -308,7 +308,9 @@ app.use(
 );
 app.use(
   CONFIGURATION_V1_ROUTE,
-  createConfigurationRouter(configurationUseCase, () => false),
+  createConfigurationRouter(configurationUseCase, () => false, {
+    authorize: async () => new ResponseModel<void>("authorizeAccess"),
+  }),
 );
 
 describe("Service and configuration routes keep the shape VariaMosAdmin reads", () => {

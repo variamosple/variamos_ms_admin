@@ -11,6 +11,8 @@ import { BaseRepository } from "../BaseRepository.js";
 import { RolePermissionModel } from "../Role/RolePermission.js";
 import { type PermissionAttributes, PermissionModel } from "./Permission.js";
 
+const TAKEN = "A permission of this name already exists.";
+
 export class PermissionRepositoryImpl
   extends BaseRepository
   implements IPermissionRepository
@@ -93,6 +95,10 @@ export class PermissionRepositoryImpl
         return response;
       }
 
+      if (await this.isTaken(data.name)) {
+        return response.withError(DomainErrorCodes.DUPLICATE_ENTITY, TAKEN);
+      }
+
       const newPermission = await PermissionModel.create({
         name: data.name,
       });
@@ -165,7 +171,7 @@ export class PermissionRepositoryImpl
     try {
       const { data } = request;
 
-      if (!data || data.id === undefined) {
+      if (!data || data.id === undefined || data.id === null) {
         response.withError(
           DomainErrorCodes.INVALID_INPUT,
           "Permission data and ID are required.",
@@ -173,12 +179,20 @@ export class PermissionRepositoryImpl
         return response;
       }
 
-      await PermissionModel.update(
-        {
-          name: data.name,
-        },
-        { where: { id: data.id ?? undefined } },
+      if (await this.isTaken(data.name, data.id)) {
+        return response.withError(DomainErrorCodes.DUPLICATE_ENTITY, TAKEN);
+      }
+
+      const [changed] = await PermissionModel.update(
+        { name: data.name },
+        { where: { id: data.id } },
       );
+      if (changed === 0) {
+        return response.withError(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          "This permission does not exist.",
+        );
+      }
 
       response.data = data;
     } catch (error) {
@@ -191,5 +205,15 @@ export class PermissionRepositoryImpl
     }
 
     return response;
+  }
+
+  // Roles and accounts are checked by permission names: two permissions of
+  // one name would be one for the hierarchy (AUTH-03, ADM-N24)
+  private async isTaken(name: string, id?: number | null): Promise<boolean> {
+    const other = await PermissionModel.findOne({
+      where: id ? { name, id: { [Op.ne]: id } } : { name },
+      attributes: ["id"],
+    });
+    return other !== null;
   }
 }

@@ -23,6 +23,7 @@ import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import { queryText } from "./queryText.js";
 import { checkedBody, validBody } from "./requestBody.js";
+import { type AccessGuard, requireAccess } from "./requireAccess.js";
 
 export const CONFIGURATION_V1_ROUTE = "/v1/configurations";
 
@@ -305,9 +306,14 @@ const menuFor = (referer: string, isDevelopment: boolean): Menu => {
   return menu;
 };
 
+// Only the top changes a security setting (EV-144 lot 2, AUTH-22)
+const settingCheck = (key: unknown) =>
+  ({ kind: "change-setting", key: String(key ?? "") }) as const;
+
 export function createConfigurationRouter(
   configurationUseCase: ConfigurationUseCase,
   isDevelopment: () => boolean,
+  accessGuard: AccessGuard,
 ): Router {
   const configurationV1Router = Router();
 
@@ -373,6 +379,7 @@ export function createConfigurationRouter(
     "/",
     hasPermissions(["configurations::create"]),
     validBody(configurationCreateBody, "createConfiguration"),
+    requireAccess(accessGuard, (req) => settingCheck(req.body?.key)),
     createConfigurationHandler(configurationUseCase),
   );
 
@@ -381,6 +388,7 @@ export function createConfigurationRouter(
     "/:key",
     hasPermissions(["configurations::update"]),
     validBody(configurationUpdateBody, "updateConfiguration"),
+    requireAccess(accessGuard, (req) => settingCheck(req.params.key)),
     async (req: Request<{ key: string }>, res) => {
       const transactionId = "updateConfiguration";
       const key = req.params.key;

@@ -6,6 +6,7 @@ import type { ScheduledConfigurationChange } from "#src/Domain/Configuration/Ent
 import type { ScheduledConfigurationChangeUseCase } from "#src/Domain/Configuration/UseCase/ScheduledConfigurationChangeUseCase.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
+import type { AccessGuard } from "./requireAccess.js";
 import { createScheduledConfigurationChangeRouter } from "./ScheduledConfigurationChangeRouter.js";
 
 vi.mock("@variamosple/variamos-security", () => ({
@@ -36,6 +37,11 @@ const CHANGE: ScheduledConfigurationChange = {
   resolvedAt: null,
 };
 
+// The hierarchy is tested on its own; here, every operation is allowed
+const allowAll: AccessGuard = {
+  authorize: async () => new ResponseModel<void>("authorizeAccess"),
+};
+
 const answer = (change = CHANGE) =>
   new ResponseModel<ScheduledConfigurationChange>("t").withResponse(change);
 
@@ -47,7 +53,10 @@ describe("ScheduledConfigurationChangeRouter (EV-115 lot B)", () => {
     req.user = { id: "admin-1" } as never;
     next();
   });
-  app.use("/changes", createScheduledConfigurationChangeRouter(useCase));
+  app.use(
+    "/changes",
+    createScheduledConfigurationChangeRouter(useCase, allowAll),
+  );
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -207,5 +216,67 @@ describe("ScheduledConfigurationChangeRouter (EV-115 lot B)", () => {
     const response = await supertest(app).get("/changes");
 
     expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
+  });
+});
+
+// EV-144 lot 2 (AUTH-22): planning a security setting, or changing a plan,
+// went around the check of the setting itself
+describe("ScheduledConfigurationChangeRouter security settings (EV-144 lot 2)", () => {
+  const useCase = mock<ScheduledConfigurationChangeUseCase>();
+  const refused = new ResponseModel<void>("authorizeAccess").withError(
+    DomainErrorCodes.FORBIDDEN,
+    "Only accounts that can create permissions can change a security setting.",
+  );
+  const guard = { authorize: vi.fn(async () => refused) } satisfies AccessGuard;
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { id: "admin-1" } as never;
+    next();
+  });
+  app.use("/changes", createScheduledConfigurationChangeRouter(useCase, guard));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("asks the hierarchy for the key of a new plan and stops at its refusal", async () => {
+    const response = await supertest(app).post("/changes").send({
+      key: "security.alerts.new_device.scope",
+      value: "off",
+      dueAt: "2026-12-24T08:00:00Z",
+    });
+
+    expect(response.status).toBe(HttpStatusCodes.FORBIDDEN);
+    expect(guard.authorize).toHaveBeenCalledExactlyOnceWith("admin-1", {
+      kind: "change-setting",
+      key: "security.alerts.new_device.scope",
+    });
+    expect(useCase.schedule).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["put", "/changes/7"],
+    ["post", "/changes/7/cancel"],
+  ] as const)(
+    "%s %s asks the hierarchy for the planned change",
+    async (method, path) => {
+      const response = await supertest(app)[method](path).send({ value: 5 });
+
+      expect(response.status).toBe(HttpStatusCodes.FORBIDDEN);
+      expect(guard.authorize).toHaveBeenCalledExactlyOnceWith("admin-1", {
+        kind: "change-scheduled-setting",
+        changeId: 7,
+      });
+      expect(useCase.reschedule).not.toHaveBeenCalled();
+      expect(useCase.cancel).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses an id the handler would read otherwise", async () => {
+    const response = await supertest(app).put("/changes/3.5").send({});
+
+    expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+    expect(guard.authorize).not.toHaveBeenCalled();
   });
 });
