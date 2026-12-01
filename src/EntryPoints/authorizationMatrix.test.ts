@@ -158,6 +158,8 @@ const HIERARCHY: Record<
   "PUT /v1/users/:userId/disable": { kind: "disable-account" },
   "PUT /v1/users/:userId/enable": { kind: "enable-account" },
   "DELETE /v1/users/:userId": { kind: "delete-account" },
+  // EV-144 lot 3 (AUTH-12): reading follows the hierarchy too
+  "GET /v1/users/:userId/mfa": { kind: "reset-mfa" },
   "DELETE /v1/users/:userId/mfa": { kind: "reset-mfa" },
   "POST /v1/users/:userId/roles": {
     kind: "assign-role",

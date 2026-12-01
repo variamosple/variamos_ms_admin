@@ -1,3 +1,6 @@
+import { TOP_PERMISSION } from "#src/Domain/AccessControl/AccessHierarchyUseCase.js";
+import type { IAccessHierarchyRepository } from "#src/Domain/AccessControl/IAccessHierarchyRepository.js";
+import { isSecuritySetting } from "#src/Domain/AccessControl/ProtectedRoles.js";
 import type { IActivityJournal } from "#src/Domain/Activity/IActivityJournal.js";
 import { withJournal } from "#src/Domain/Activity/withJournal.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
@@ -55,6 +58,10 @@ const TRANSIENT_ERRORS: ReadonlySet<string> = new Set([
 
 const NO_LONGER_PLANNED = "This change is no longer planned.";
 
+/** The permission the planned change routes ask for. */
+const SETTINGS_PERMISSION = "configurations::update";
+const AUTHOR_REFUSED = "The author can no longer change settings.";
+
 const journalValues = (change: ScheduledConfigurationChange) => ({
   key: change.key,
   value: change.newValue,
@@ -70,6 +77,8 @@ export interface ScheduledConfigurationChangeUseCaseDependencies {
   >;
   journal: IActivityJournal;
   notifier: IScheduledChangeNotifier;
+  /** The rights of the author, read again when the change is due. */
+  authors: Pick<IAccessHierarchyRepository, "getAccountPermissions">;
   now?: () => Date;
 }
 
@@ -87,6 +96,10 @@ export class ScheduledConfigurationChangeUseCase {
   >;
   private readonly journal: IActivityJournal;
   private readonly notifier: IScheduledChangeNotifier;
+  private readonly authors: Pick<
+    IAccessHierarchyRepository,
+    "getAccountPermissions"
+  >;
   private readonly now: () => Date;
 
   public constructor(
@@ -97,12 +110,14 @@ export class ScheduledConfigurationChangeUseCase {
       configurations,
       journal,
       notifier,
+      authors,
       now = () => new Date(),
     } = dependencies;
     this.changes = changes;
     this.configurations = configurations;
     this.journal = journal;
     this.notifier = notifier;
+    this.authors = authors;
     this.now = now;
   }
 
@@ -278,7 +293,10 @@ export class ScheduledConfigurationChangeUseCase {
       throw new Error(current.message || "The setting could not be read.");
     } else {
       const decision = decisionAtDueDate(change, current.data);
-      outcome = decision === "apply" ? await this.apply(change) : decision;
+      if (decision !== "apply") outcome = decision;
+      else
+        outcome =
+          (await this.authorRefusal(change)) ?? (await this.apply(change));
     }
 
     await this.journal.record({
@@ -303,6 +321,30 @@ export class ScheduledConfigurationChangeUseCase {
       }
     }
     return outcome;
+  }
+
+  /**
+   * FEB-23: a change is applied under the name of its author, maybe weeks
+   * after it was planned. The author, and whoever moved it since, must
+   * still be able to make it: an open account with the permission of the
+   * routes, and the top level for a security setting (AUTH-22).
+   */
+  private async authorRefusal(
+    change: ScheduledConfigurationChange,
+  ): Promise<ScheduledChangeOutcome | null> {
+    const authors = new Set([change.createdBy, change.updatedBy ?? ""]);
+    authors.delete("");
+    for (const id of authors) {
+      const account = await this.authors.getAccountPermissions(id);
+      const holds = (permission: string) =>
+        account?.permissions.includes(permission) ?? false;
+      const allowed =
+        account?.isActive === true &&
+        holds(SETTINGS_PERMISSION) &&
+        (!isSecuritySetting(change.key) || holds(TOP_PERMISSION));
+      if (!allowed) return { status: "refused", reason: AUTHOR_REFUSED };
+    }
+    return null;
   }
 
   private async apply(

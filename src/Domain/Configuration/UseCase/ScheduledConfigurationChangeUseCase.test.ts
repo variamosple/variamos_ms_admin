@@ -132,6 +132,9 @@ describe("ScheduledConfigurationChangeUseCase (EV-115 lot B)", () => {
   };
   const notifier = { notifyNotApplied: vi.fn() };
   let useCase: ScheduledConfigurationChangeUseCase;
+  /** The accounts as the hierarchy reads them; both authors are at the top. */
+  const TOP = ["configurations::update", "permissions::create"];
+  let accounts: Record<string, { isActive: boolean; permissions: string[] }>;
 
   beforeEach(() => {
     changes = new InMemoryChanges();
@@ -156,8 +159,13 @@ describe("ScheduledConfigurationChangeUseCase (EV-115 lot B)", () => {
       configurations,
       journal: { record: async (entry) => void journal.push(entry) },
       notifier,
+      authors: { getAccountPermissions: async (id) => accounts[id] ?? null },
       now: () => NOW,
     });
+    accounts = {
+      "admin-1": { isActive: true, permissions: TOP },
+      "admin-2": { isActive: true, permissions: TOP },
+    };
   });
 
   const schedule = (
@@ -468,6 +476,74 @@ describe("ScheduledConfigurationChangeUseCase (EV-115 lot B)", () => {
         "The setting could not be read.",
       );
       expect(changes.first().status).toBe("scheduled");
+    });
+
+    // EV-144 lot 3 (FEB-23): the change was applied under the name of its
+    // author whatever became of the account since
+    describe("an author who can no longer change settings", () => {
+      const AUTHOR_REFUSED = "The author can no longer change settings.";
+      /** What the pass saved, recorded and told. */
+      const atDueDate = async () => {
+        await useCase.applyDue();
+        return {
+          saved: configurations.updateConfiguration.mock.calls.length,
+          row: changes.rows[0],
+          told: notifier.notifyNotApplied.mock.calls.map(
+            ([, reason]) => reason,
+          ),
+        };
+      };
+      const REFUSED = {
+        saved: 0,
+        row: expect.objectContaining({
+          status: "refused",
+          reason: AUTHOR_REFUSED,
+        }),
+        told: [AUTHOR_REFUSED],
+      };
+
+      beforeEach(async () => {
+        await schedule();
+        changes.first().dueAt = NOW;
+      });
+
+      it.each([
+        ["closed", { isActive: false, permissions: TOP }],
+        ["without the permission", { isActive: true, permissions: [] }],
+        // AUTH-22: a security setting is for the top level only
+        [
+          "below the top, for a security setting",
+          { isActive: true, permissions: ["configurations::update"] },
+        ],
+      ])("refuses the change of an author %s", async (_case, account) => {
+        accounts["admin-1"] = account;
+        expect(await atDueDate()).toEqual(REFUSED);
+      });
+
+      it("refuses the change of a deleted author", async () => {
+        accounts = { "admin-2": { isActive: true, permissions: TOP } };
+        expect(await atDueDate()).toEqual(REFUSED);
+      });
+
+      it("refuses the change when whoever moved it lost the right", async () => {
+        changes.first().updatedBy = "admin-2";
+        accounts["admin-2"] = { isActive: false, permissions: TOP };
+        expect(await atDueDate()).toEqual(REFUSED);
+      });
+
+      it("applies another setting for an author below the top", async () => {
+        accounts["admin-1"] = {
+          isActive: true,
+          permissions: ["configurations::update"],
+        };
+        changes.first().key = "bugs.sync_interval_minutes";
+
+        await useCase.applyDue();
+
+        expect(changes.rows[0]).toEqual(
+          expect.objectContaining({ status: "applied" }),
+        );
+      });
     });
 
     it("records the outcome even when the author cannot be told", async () => {

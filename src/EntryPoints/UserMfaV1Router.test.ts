@@ -61,10 +61,15 @@ describe("UserMfaV1Router", () => {
   it("tells whether the account has a second factor", async () => {
     useCase.status.mockResolvedValue(ok({ enabled: true }));
 
-    const response = await request(appWith().app)
+    const { app, checks } = appWith();
+
+    const response = await request(app)
       .get(path("2a4c6e8f-1b3d-4f5a-9c7e-0d2f4b6a8c1e"))
       .expect(200);
 
+    expect(checks).toEqual([
+      { kind: "reset-mfa", userId: "2a4c6e8f-1b3d-4f5a-9c7e-0d2f4b6a8c1e" },
+    ]);
     expect(response.body.data).toEqual({ enabled: true });
     expect(useCase.status).toHaveBeenCalledWith(
       "getAccountMfaStatus",
@@ -101,6 +106,28 @@ describe("UserMfaV1Router", () => {
       .expect(403);
 
     expect(useCase.reset).not.toHaveBeenCalled();
+  });
+
+  // AUTH-12: the status of a superior's factor was readable without the guard
+  it("refuses reading when the hierarchy refuses", async () => {
+    const { app } = appWith(
+      failed(DomainErrorCodes.FORBIDDEN, "You cannot manage this account."),
+    );
+
+    await request(app)
+      .get(path("2a4c6e8f-1b3d-4f5a-9c7e-0d2f4b6a8c1e"))
+      .expect(403);
+
+    expect(useCase.status).not.toHaveBeenCalled();
+  });
+
+  it("refuses an id that is not a uuid before the hierarchy", async () => {
+    const { app, checks } = appWith();
+
+    await request(app).get(path("u-1")).expect(400);
+
+    expect(checks).toEqual([]);
+    expect(useCase.status).not.toHaveBeenCalled();
   });
 
   it("answers 404 when the account has no second factor", async () => {

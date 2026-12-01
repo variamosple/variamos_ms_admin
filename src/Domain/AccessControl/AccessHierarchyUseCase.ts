@@ -10,6 +10,12 @@ import { isProtectedRole, isSecuritySetting } from "./ProtectedRoles.js";
  */
 export const TOP_PERMISSION = "permissions::create";
 
+/**
+ * What lets an account manage the roles: removed from one's own role, or
+ * lost with it, the account can no longer undo it (FEB-19).
+ */
+const OWN_ACCESS: readonly string[] = ["roles::update", "roles::delete"];
+
 const MESSAGES = {
   noOperator: "Your session does not allow this action.",
   self: "You cannot perform this action on your own account.",
@@ -29,6 +35,8 @@ const MESSAGES = {
     "Only accounts that can create permissions can add a permission to a role given to guests or to new accounts.",
   setting:
     "Only accounts that can create permissions can change a security setting.",
+  ownAccess:
+    "You would lose a permission you need to manage roles: another account must do it.",
 } as const;
 
 type Removal = { userId?: string; roleId?: number };
@@ -172,6 +180,12 @@ export class AccessHierarchyUseCase {
     }
     if (
       check.kind === "remove-permission" &&
+      (await this.losesOwnAccess(operator, [name], check.roleId))
+    ) {
+      return forbidden(MESSAGES.ownAccess);
+    }
+    if (
+      check.kind === "remove-permission" &&
       name === TOP_PERMISSION &&
       (await this.leavesNoTop({ roleId: check.roleId }))
     ) {
@@ -194,6 +208,12 @@ export class AccessHierarchyUseCase {
       return forbidden(MESSAGES.protectedRole);
     }
     if (!operator.includes(rolePermissions)) return forbidden(MESSAGES.role);
+    if (
+      check.kind === "delete-role" &&
+      (await this.losesOwnAccess(operator, rolePermissions, check.roleId))
+    ) {
+      return forbidden(MESSAGES.ownAccess);
+    }
     if (
       check.kind === "delete-role" &&
       rolePermissions.includes(TOP_PERMISSION) &&
@@ -249,11 +269,12 @@ export class AccessHierarchyUseCase {
   ): Promise<Refusal> {
     const closes =
       check.kind === "disable-account" || check.kind === "delete-account";
-    // Turning off one's own second factor asks for a code (/auth/mfa)
-    if (
-      check.userId === operator.id &&
-      (closes || check.kind === "reset-mfa")
-    ) {
+    // Turning off one's own second factor asks for a code (/auth/mfa); a
+    // recovery link for oneself would change the password without the
+    // current one (AUTH-16)
+    const sensitive =
+      closes || check.kind === "reset-mfa" || check.kind === "recovery-link";
+    if (check.userId === operator.id && sensitive) {
       return forbidden(MESSAGES.self);
     }
     const target = await this.repository.getAccountPermissions(check.userId);
@@ -269,6 +290,28 @@ export class AccessHierarchyUseCase {
       return forbidden(MESSAGES.lastTop);
     }
     return null;
+  }
+
+  // True when the operator holds one of these role management permissions
+  // through this role only
+  private async losesOwnAccess(
+    operator: Operator,
+    permissions: readonly string[],
+    roleId: number,
+  ): Promise<boolean> {
+    for (const permission of OWN_ACCESS) {
+      if (!permissions.includes(permission)) continue;
+      const own = (await this.repository.listActiveHolders(permission)).filter(
+        (holder) => holder.userId === operator.id,
+      );
+      if (
+        own.some((holder) => holder.roleId === roleId) &&
+        own.every((holder) => holder.roleId === roleId)
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // True when no other active account would hold the top permission

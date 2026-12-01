@@ -125,6 +125,7 @@ export const productionScheduledConfigurationChangeUseCase =
     configurations: productionConfigurationUseCase,
     journal: WatchedActivityJournal,
     notifier: new ScheduledChangeNotifier(NotificationClientInstance),
+    authors: AccessHierarchyRepositoryInstance,
   });
 
 // User Use Case Instantiations
