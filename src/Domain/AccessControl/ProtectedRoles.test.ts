@@ -53,7 +53,7 @@ describe("ProtectedRoles (EV-144 lot 2)", () => {
     ["security.roles.guest_role_id", true],
     ["site.name", false],
     ["monitoring.alerts.recipients", false],
-    ["securityx.key", false],
+    ["security-alerts.key", false],
     ["my.security.key", false],
   ])("judges %s as a security setting: %s", (key, expected) => {
     expect(isSecuritySetting(key)).toBe(expected);
