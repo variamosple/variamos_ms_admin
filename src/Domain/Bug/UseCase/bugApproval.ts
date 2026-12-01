@@ -5,6 +5,7 @@ import {
 } from "#src/Domain/Bug/Entity/BugComponent.js";
 import {
   NO_DESCRIPTION,
+  publicTextOf,
   REPORTED_BY_A_GUEST,
   REPORTED_FROM_VARIAMOS,
 } from "#src/Domain/Bug/Entity/BugIssueBody.js";
@@ -74,7 +75,7 @@ export const approvedIssueOf = (
   bug: Bug,
   comment: string | undefined,
 ): IssueContent => {
-  let body = bug.description || NO_DESCRIPTION;
+  let body = publicTextOf(bug.description || NO_DESCRIPTION);
   body += bug.createdById ? REPORTED_FROM_VARIAMOS : REPORTED_BY_A_GUEST;
   const approvalComment = comment ? ` (Comment: "${comment}")` : "";
   body += `\n*Approved by an administrator${approvalComment}*`;

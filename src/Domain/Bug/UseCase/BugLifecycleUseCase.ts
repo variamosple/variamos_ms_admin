@@ -145,6 +145,18 @@ export class BugLifecycleUseCase {
 
     const invalid = invalidEdit(data, bug);
     if (invalid) return refuse(invalid);
+    // The issue of a published bug stays in its repository: another one
+    // would close, reopen and label the issue of the same number there
+    // (EV-145, MET-03)
+    if (
+      bug.gitIssueNumber &&
+      data.githubRepo &&
+      data.githubRepo !== bug.githubRepo
+    ) {
+      return refuse(
+        "The repository of a bug already published on GitHub cannot change.",
+      );
+    }
 
     // Checked by build() above
     const component =

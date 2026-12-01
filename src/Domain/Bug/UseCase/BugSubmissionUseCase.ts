@@ -9,6 +9,10 @@ import {
   type BugComponentValue,
   isBugComponent,
 } from "#src/Domain/Bug/Entity/BugComponent.js";
+import {
+  NO_DESCRIPTION,
+  publicTextOf,
+} from "#src/Domain/Bug/Entity/BugIssueBody.js";
 import type { BugPriorityValue } from "#src/Domain/Bug/Entity/BugPriority.js";
 import type {
   BugDuplicateQuery,
@@ -33,6 +37,12 @@ import { Email } from "#src/Domain/User/Entity/Email.js";
 import type { IUserRepository } from "#src/Domain/User/IUserRepository.js";
 import { ALLOWED_CATEGORIES } from "./BugQueryUseCase.js";
 import { attachmentsNoteOf } from "./bugApproval.js";
+
+/**
+ * The permission of the moderators of bug reports: only an account that
+ * holds it publishes its own report on GitHub directly (EV-145, MET-02).
+ */
+const PUBLISH_PERMISSION = "bugs::update";
 
 /** A report sent again within this time is the same report (ADM-N39). */
 export const DUPLICATE_WINDOW_MS = 60_000;
@@ -62,6 +72,8 @@ export interface BugSubmission {
   reporterEmail: string;
   resolvedCreatedById: string | undefined;
   resolvedFile: StoredFile | undefined;
+  /** Whether the reporter moderates the reports, read from the database. */
+  mayPublish: boolean;
 }
 
 /** What the submission of a bug reads and writes. */
@@ -87,7 +99,7 @@ const issueBodyOf = (
   component: BugComponentValue | undefined,
   hasAttachment: boolean,
 ) => {
-  let issueBody = data.description || "No description provided.";
+  let issueBody = publicTextOf(data.description || NO_DESCRIPTION);
   issueBody += "\n\n---\n*Reported directly by Admin*";
   if (data.priority) {
     issueBody += `\n*Priority: ${data.priority}*`;
@@ -99,6 +111,13 @@ const issueBodyOf = (
   issueBody += attachmentsNoteOf(hasAttachment ? 1 : 0);
   return issueBody;
 };
+
+/** The reporter of a bug, as the database knows it. */
+interface Reporter {
+  email?: string;
+  createdById?: string;
+  mayPublish: boolean;
+}
 
 /** The log comment of a submission: by an admin, a user or a guest. */
 const submissionComment = (createdById: string | undefined, status: string) => {
@@ -187,6 +206,7 @@ export class BugSubmissionUseCase {
       reporterEmail: reporter.email,
       resolvedCreatedById: reporter.createdById,
       resolvedFile,
+      mayPublish: reporter.mayPublish,
     });
   }
 
@@ -253,13 +273,17 @@ export class BugSubmissionUseCase {
 
   /**
    * The address and account of the reporter: those of the account when it
-   * is open; a closed account reports as a guest would.
+   * is open; a closed account reports as a guest would. The permission to
+   * publish is read with the account, never from the session token, which
+   * may predate its withdrawal.
    */
   private async reporterOf(
     transactionId: string | undefined,
     data: BugSubmissionData,
-  ): Promise<{ email?: string; createdById?: string }> {
-    if (!data.createdById) return { email: data.reporterEmail };
+  ): Promise<Reporter> {
+    if (!data.createdById) {
+      return { email: data.reporterEmail, mayPublish: false };
+    }
     const userResponse = refuseClosedAccount(
       await this.userRepository.findSessionUser(
         new RequestModel(transactionId, data.createdById),
@@ -267,11 +291,19 @@ export class BugSubmissionUseCase {
       DomainErrorCodes.INVALID_INPUT,
     );
     const email = userResponse.data?.email;
-    if (email) return { email, createdById: data.createdById };
+    if (email) {
+      return {
+        email,
+        createdById: data.createdById,
+        mayPublish:
+          userResponse.data?.permissions?.includes(PUBLISH_PERMISSION) ?? false,
+      };
+    }
     // A closed account reports as a guest: its address was not checked
     // with the guest's, and a malformed one would not be read back (EV-47)
     return {
       email: Email.isValid(data.reporterEmail) ? data.reporterEmail : undefined,
+      mayPublish: false,
     };
   }
 
@@ -312,6 +344,7 @@ export class BugSubmissionUseCase {
       reporterEmail,
       resolvedCreatedById,
       resolvedFile,
+      mayPublish,
     } = submission;
     // Checked by build() in createBug
     const component =
@@ -321,11 +354,13 @@ export class BugSubmissionUseCase {
     let status = "pending";
     let issue: PublishedIssue | undefined;
 
-    // Only a session tied to an existing account publishes directly; the
-    // other reports wait for an administrator's approval
-    if (data.githubRepo && resolvedCreatedById) {
+    // Only a moderator publishes directly; the other reports wait for a
+    // moderator's approval, and the repository they name is not kept: the
+    // moderator chooses it on approval (EV-145, MET-02)
+    const githubRepo = mayPublish ? data.githubRepo : undefined;
+    if (githubRepo) {
       const published = await this.publish({
-        repo: data.githubRepo,
+        repo: githubRepo,
         data,
         component,
         resolvedFile,
@@ -347,7 +382,7 @@ export class BugSubmissionUseCase {
         priority: data.priority,
         category: data.category,
         component,
-        githubRepo: data.githubRepo,
+        githubRepo,
         createdById: resolvedCreatedById || "",
         resolvedFile,
         reporterEmail,
