@@ -24,6 +24,9 @@ const ROLES: Record<number, string[]> = {
   // Given to guests (6) and to new accounts (7), as named by the configuration
   6: ["languages::get::public"],
   7: ["languages::query"],
+  // Role managers below the top (FEB-19)
+  8: ["roles::update", "roles::delete", "languages::query"],
+  9: ["roles::update", "roles::delete"],
 };
 const PROTECTED = { guestRoleId: 6, signUpRoleIds: [7] };
 const NO_PROTECTED_ROLES = { guestRoleId: null, signUpRoleIds: [] };
@@ -36,6 +39,7 @@ const PERMISSION_NAMES: Record<number, string> = {
   10: "languages::query",
   11: "users::delete",
   12: "permissions::create",
+  13: "roles::update",
 };
 
 function setup(
@@ -64,8 +68,14 @@ function setup(
       ),
   };
   const useCase = new AccessHierarchyUseCase(repository);
-  return async (operatorId: string | undefined, check: AccessCheck) =>
-    (await useCase.authorize(operatorId, check)).errorCode;
+  const authorize = async (
+    operatorId: string | undefined,
+    check: AccessCheck,
+  ) => (await useCase.authorize(operatorId, check)).errorCode;
+  // The reason of a refusal, where two refusals share a code
+  const reason = async (operatorId: string, check: AccessCheck) =>
+    (await useCase.authorize(operatorId, check)).message;
+  return Object.assign(authorize, { reason });
 }
 
 const FORBIDDEN = DomainErrorCodes.FORBIDDEN;
@@ -208,10 +218,64 @@ describe("AccessHierarchyUseCase", () => {
       "disable-account",
       "delete-account",
       "reset-mfa",
+      // EV-144 lot 3 (AUTH-16)
+      "recovery-link",
     ])("%s on oneself is refused", async (kind) => {
       await expect(
         authorize("admin", { kind, userId: "admin" } as AccessCheck),
       ).resolves.toBe(FORBIDDEN);
+    });
+  });
+
+  // EV-144 lot 3 (FEB-19): an account removed from itself what let it
+  // manage the roles, and could not undo it
+  describe("one's own role management permissions", () => {
+    const OWN_ACCESS_REFUSED =
+      "You would lose a permission you need to manage roles: another account must do it.";
+
+    it.each<[string, AccessCheck]>([
+      [
+        "removing roles::update from the only role that gives it",
+        { kind: "remove-permission", roleId: 8, permissionId: 13 },
+      ],
+      [
+        "deleting the only role that gives it",
+        { kind: "delete-role", roleId: 8 },
+      ],
+    ])("refuses %s", async (_label, check) => {
+      const manager = setup({ manager: { roles: [8] } });
+
+      await expect(manager("manager", check)).resolves.toBe(FORBIDDEN);
+      await expect(manager.reason("manager", check)).resolves.toBe(
+        OWN_ACCESS_REFUSED,
+      );
+    });
+
+    it.each<[string, AccessCheck]>([
+      [
+        "removing roles::update from a role",
+        { kind: "remove-permission", roleId: 8, permissionId: 13 },
+      ],
+      ["deleting a role", { kind: "delete-role", roleId: 8 }],
+    ])("allows %s when another role still gives it", async (_label, check) => {
+      const manager = setup({ manager: { roles: [8, 9] } });
+
+      await expect(manager("manager", check)).resolves.toBeUndefined();
+    });
+
+    it("allows removing it from a role the operator does not hold", async () => {
+      const managers = setup({
+        manager: { roles: [9, 3] },
+        other: { roles: [8] },
+      });
+
+      await expect(
+        managers("manager", {
+          kind: "remove-permission",
+          roleId: 8,
+          permissionId: 13,
+        }),
+      ).resolves.toBeUndefined();
     });
   });
 
@@ -235,8 +299,9 @@ describe("AccessHierarchyUseCase", () => {
     ])(
       "allows %s while another role keeps an active top account",
       async (_label, check) => {
+        // admin keeps the role management permissions through role 9
         const twoTopRoles = setup({
-          admin: { roles: [1] },
+          admin: { roles: [1, 9] },
           keeper: { roles: [5] },
         });
 

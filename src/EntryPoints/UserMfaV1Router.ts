@@ -35,9 +35,17 @@ export function createUserMfaRouter(
     sendError(res, error, transactionId);
   };
 
+  // AUTH-12: reading the second factor of an account follows the same
+  // hierarchy as resetting it (a lower role could see which superiors have none)
+  const guardAccount = requireAccess(accessGuard, (req) => {
+    const userId = toUserId(req.params.userId);
+    return userId ? { kind: "reset-mfa", userId } : null;
+  });
+
   router.get(
     "/",
     requirePermissions([RESET_MFA_PERMISSION]),
+    guardAccount,
     async (req: Request<{ userId: string }>, res) => {
       const transactionId = "getAccountMfaStatus";
       const userId = toUserId(req.params.userId);
@@ -53,10 +61,7 @@ export function createUserMfaRouter(
   router.delete(
     "/",
     requirePermissions([RESET_MFA_PERMISSION]),
-    requireAccess(accessGuard, (req) => {
-      const userId = toUserId(req.params.userId);
-      return userId ? { kind: "reset-mfa", userId } : null;
-    }),
+    guardAccount,
     async (req: Request<{ userId: string }>, res) => {
       const transactionId = "resetAccountMfa";
       const userId = toUserId(req.params.userId);

@@ -124,8 +124,20 @@ export class PermissionRepositoryImpl
     try {
       const { data: id } = request;
 
-      await RolePermissionModel.destroy({ where: { permissionId: id } });
-      await PermissionModel.destroy({ where: { id } });
+      // AUTH-13: all or nothing
+      const deleted = await VARIAMOS_ORM.transaction(async (transaction) => {
+        await RolePermissionModel.destroy({
+          where: { permissionId: id },
+          transaction,
+        });
+        return PermissionModel.destroy({ where: { id }, transaction });
+      });
+      if (deleted === 0) {
+        return response.withError(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          "This permission does not exist.",
+        );
+      }
     } catch (error) {
       logger.err("Error in deletePermission:");
       logger.err(error);

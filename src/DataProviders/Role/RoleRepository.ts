@@ -126,9 +126,25 @@ export class RoleRepositoryImpl
 
       const numericId = Number(id);
 
-      await UserRoleModel.destroy({ where: { roleId: numericId } });
-      await RolePermissionModel.destroy({ where: { roleId: numericId } });
-      await RoleModel.destroy({ where: { id: numericId } });
+      // AUTH-13: all or nothing, so that a failure never leaves a role
+      // without its accounts and permissions
+      const deleted = await VARIAMOS_ORM.transaction(async (transaction) => {
+        await UserRoleModel.destroy({
+          where: { roleId: numericId },
+          transaction,
+        });
+        await RolePermissionModel.destroy({
+          where: { roleId: numericId },
+          transaction,
+        });
+        return RoleModel.destroy({ where: { id: numericId }, transaction });
+      });
+      if (deleted === 0) {
+        return response.withError(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          "This role does not exist.",
+        );
+      }
     } catch (error) {
       logger.err("Error in deleteRole:");
       logger.err(error);
