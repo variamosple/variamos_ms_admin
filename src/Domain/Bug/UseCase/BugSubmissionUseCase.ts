@@ -375,7 +375,7 @@ export class BugSubmissionUseCase {
       issue = published;
     }
 
-    return this.bugRepository.createBug(
+    const response = await this.bugRepository.createBug(
       new RequestModel(transactionId, {
         title: data.title,
         description: data.description,
@@ -392,6 +392,37 @@ export class BugSubmissionUseCase {
         githubHtmlUrl: issue?.githubHtmlUrl,
       }),
     );
+    // No bug records the issue: it is closed, so that the report sent again
+    // opens no second one (EV-145, FEA-22)
+    if (response.errorCode && issue && githubRepo) {
+      await this.closeUnrecorded(githubRepo, issue.gitIssueNumber);
+    }
+    return response;
+  }
+
+  // An issue left open is logged with its number, to be closed by hand
+  private async closeUnrecorded(
+    repo: string,
+    issueNumber: number,
+  ): Promise<void> {
+    let closed = false;
+    try {
+      const token = await this.tokenResolver.resolveGitHubToken(repo);
+      closed =
+        token !== "" &&
+        (await this.issueTrackerService.closeIssue(repo, issueNumber, token));
+    } catch (error) {
+      this.logger.err(`Issue ${repo}#${issueNumber}: ${errorMessage(error)}`);
+    }
+    if (closed) {
+      this.logger.warn(
+        `Bug not saved: its issue ${repo}#${issueNumber} was closed again.`,
+      );
+    } else {
+      this.logger.err(
+        `Bug not saved: its issue ${repo}#${issueNumber} is left open.`,
+      );
+    }
   }
 
   /** Opens the GitHub issue of the bug; a string tells why it failed. */

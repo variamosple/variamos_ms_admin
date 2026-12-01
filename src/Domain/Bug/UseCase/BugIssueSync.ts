@@ -18,6 +18,11 @@ export interface PublishedIssue {
   githubHtmlUrl: string;
 }
 
+/** How to undo the GitHub side of a change whose write failed. */
+export interface Undoing {
+  run?: () => Promise<void>;
+}
+
 /** What the issue side of a bug needs: the managed repositories and their tokens. */
 export interface BugIssueSyncDependencies {
   githubConfig: IBugTrackerConfig;
@@ -60,6 +65,23 @@ export class BugIssueSync {
       gitIssueNumber: issueNum,
       githubHtmlUrl: `https://github.com/${repo}/issues/${issueNum}`,
     };
+  }
+
+  /**
+   * Closes an issue that no bug records (EV-145, FEA-22): the write that
+   * followed its creation failed. A failure is logged, with its number.
+   */
+  public async closeUnrecorded(
+    repo: string,
+    issueNumber: number,
+  ): Promise<void> {
+    const token = await this.tokenResolver.resolveGitHubToken(repo);
+    const closed =
+      token !== "" &&
+      (await this.issueTrackerService.closeIssue(repo, issueNumber, token));
+    if (!closed) {
+      throw new Error(`issue ${repo}#${issueNumber} left open`);
+    }
   }
 
   /** Closes, reopens and labels the issue as the status moves; false on failure. */
@@ -105,5 +127,51 @@ export class BugIssueSync {
       );
     }
     return true;
+  }
+
+  /**
+   * Opens the issue of an approved bug, or moves its issue along the status;
+   * a string tells why GitHub refused. `undoing` receives the way back.
+   */
+  public async changeFor(
+    bug: Bug,
+    change: { from: string; to: string; comment: string | undefined },
+    undoing: Undoing,
+  ): Promise<PublishedIssue | string | undefined> {
+    const { from: previousStatus, to: status, comment } = change;
+    const { githubRepo, gitIssueNumber } = bug;
+    if (!githubRepo) return undefined;
+
+    if (status === "open" && !gitIssueNumber) {
+      const published = await this.publishApproved(bug, githubRepo, comment);
+      if (typeof published !== "string") {
+        undoing.run = () =>
+          this.closeUnrecorded(githubRepo, published.gitIssueNumber);
+      }
+      return published;
+    }
+
+    // The issue follows the status before the database does: when GitHub
+    // refuses, nothing changes, and a synchronization cannot undo the status
+    if (gitIssueNumber) {
+      const synced = await this.applyStatusOnGitHub(
+        githubRepo,
+        gitIssueNumber,
+        previousStatus,
+        status,
+      );
+      if (!synced) {
+        return "The GitHub issue could not be updated; the status was not changed.";
+      }
+      undoing.run = async () => {
+        await this.applyStatusOnGitHub(
+          githubRepo,
+          gitIssueNumber,
+          status,
+          previousStatus,
+        );
+      };
+    }
+    return undefined;
   }
 }

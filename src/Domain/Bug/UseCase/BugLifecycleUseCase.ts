@@ -14,7 +14,7 @@ import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import type { IIssueTrackerService } from "#src/Domain/Core/Service/IIssueTrackerService.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { IStorageService } from "#src/Domain/Core/Service/IStorageService.js";
-import { BugIssueSync, type PublishedIssue } from "./BugIssueSync.js";
+import { BugIssueSync, type Undoing } from "./BugIssueSync.js";
 import {
   applyEdits,
   approvalNoteOf,
@@ -145,19 +145,6 @@ export class BugLifecycleUseCase {
 
     const invalid = invalidEdit(data, bug);
     if (invalid) return refuse(invalid);
-    // The issue of a published bug stays in its repository: another one
-    // would close, reopen and label the issue of the same number there
-    // (EV-145, MET-03)
-    if (
-      bug.gitIssueNumber &&
-      data.githubRepo &&
-      data.githubRepo !== bug.githubRepo
-    ) {
-      return refuse(
-        "The repository of a bug already published on GitHub cannot change.",
-      );
-    }
-
     // Checked by build() above
     const component =
       data.component && isBugComponent(data.component)
@@ -166,58 +153,63 @@ export class BugLifecycleUseCase {
     const modifiedFields = modifiedFieldsOf(data, bug);
     applyEdits(bug, data, component);
 
-    let issue: PublishedIssue | undefined;
-    if (data.status === "open" && !bug.gitIssueNumber && bug.githubRepo) {
-      const published = await this.issues.publishApproved(
-        bug,
-        bug.githubRepo,
-        data.comment,
-      );
-      if (typeof published === "string") return refuse(published);
-      issue = published;
-    }
-
-    // The issue follows the status before the database does: when GitHub
-    // refuses, nothing changes, and a synchronization cannot undo the status
-    if (bug.gitIssueNumber && bug.githubRepo) {
-      const synced = await this.issues.applyStatusOnGitHub(
-        bug.githubRepo,
-        bug.gitIssueNumber,
-        previousStatus,
-        data.status,
-      );
-      if (!synced) {
-        return refuse(
-          "The GitHub issue could not be updated; the status was not changed.",
+    // GitHub, then the database, while the bug stays locked: a concurrent
+    // change waits and gets CONFLICT, so an approval opens one issue only
+    // (EV-145, MET-04, MET-05). A write that fails undoes the GitHub side.
+    const undoing: Undoing = {};
+    const response = await this.repositories.bugs.changeStatus(
+      new RequestModel(transactionId, { id: data.id, from: previousStatus }),
+      async () => {
+        const issue = await this.issues.changeFor(
+          bug,
+          { from: previousStatus, to: data.status, comment: data.comment },
+          undoing,
         );
-      }
-    }
+        if (typeof issue === "string") return issue;
+        return {
+          update: {
+            id: data.id,
+            status: data.status,
+            comment: data.comment,
+            adminId: data.adminId,
+            gitIssueNumber: issue?.gitIssueNumber,
+            githubHtmlUrl: issue?.githubHtmlUrl,
+            title: data.title,
+            description: data.description,
+            priority: data.priority,
+            category: data.category,
+            component,
+            githubRepo: data.githubRepo,
+          },
+          note:
+            data.status === "open"
+              ? approvalNoteOf(modifiedFields, data.comment)
+              : undefined,
+        };
+      },
+    );
 
-    if (data.status === "open") {
-      await this.repositories.notes.createNote(
-        new RequestModel(transactionId, {
-          bugId: bug.id,
-          body: approvalNoteOf(modifiedFields, data.comment),
-        }),
+    if (response.errorCode && undoing.run) {
+      await this.undoOnGitHub(data.id, undoing.run);
+    }
+    return response;
+  }
+
+  // The status was not saved: GitHub goes back to what the database keeps
+  private async undoOnGitHub(
+    bugId: string,
+    run: () => Promise<void>,
+  ): Promise<void> {
+    this.logger.err(
+      `Bug ${bugId}: status not saved after its GitHub change; undoing it.`,
+    );
+    try {
+      await run();
+    } catch (error) {
+      this.logger.err(
+        `Bug ${bugId}: GitHub change not undone: ${errorMessage(error)}`,
       );
     }
-
-    return this.repositories.bugs.updateStatus(
-      new RequestModel(transactionId, {
-        id: data.id,
-        status: data.status,
-        comment: data.comment,
-        adminId: data.adminId,
-        gitIssueNumber: issue?.gitIssueNumber,
-        githubHtmlUrl: issue?.githubHtmlUrl,
-        title: data.title,
-        description: data.description,
-        priority: data.priority,
-        category: data.category,
-        component,
-        githubRepo: data.githubRepo,
-      }),
-    );
   }
 
   public async rejectBug(
@@ -382,29 +374,33 @@ export class BugLifecycleUseCase {
   // The bug is marked purged, its stored files and the text first reported
   // deleted, and the purge logged
   private async purge(bug: Bug, transactionId: string): Promise<void> {
-    const hasAttachments = await this.purgeAttachments(bug, transactionId);
-
-    const updated = await this.repositories.bugs.updateStatus(
-      new RequestModel(transactionId, {
-        id: bug.id,
-        status: "purged",
-        adminId: "",
-        clearOriginalReport: true,
-      }),
+    // Under the lock of the bug: one restored meanwhile keeps its files and
+    // its text (EV-145, MET-04)
+    const updated = await this.repositories.bugs.changeStatus(
+      new RequestModel(transactionId, { id: bug.id, from: "rejected" }),
+      async () => {
+        const hasAttachments = await this.purgeAttachments(bug, transactionId);
+        return {
+          update: {
+            id: bug.id,
+            status: "purged",
+            adminId: "",
+            clearOriginalReport: true,
+            comment: hasAttachments
+              ? "Bug status changed to purged. Physical attachments deleted due to retention policy."
+              : "Bug status changed to purged. No attachments to delete.",
+          },
+          logAction: "purge",
+        };
+      },
     );
+    if (updated.errorCode === DomainErrorCodes.CONFLICT) {
+      this.logger.info(`Bug ${bug.id} no longer rejected: not purged.`);
+      return;
+    }
     if (updated.errorCode) {
       throw new Error(updated.message ?? `error ${updated.errorCode}`);
     }
-
-    await this.repositories.bugs.createLog(
-      new RequestModel(transactionId, {
-        action: "purge",
-        comment: hasAttachments
-          ? "Bug status changed to purged. Physical attachments deleted due to retention policy."
-          : "Bug status changed to purged. No attachments to delete.",
-        bugId: bug.id,
-      }),
-    );
   }
 
   /** Deletes the stored files of the bug; true when it had some. */

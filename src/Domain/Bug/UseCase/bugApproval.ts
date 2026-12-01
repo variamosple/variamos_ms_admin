@@ -12,6 +12,7 @@ import {
 import type { BugPriorityValue } from "#src/Domain/Bug/Entity/BugPriority.js";
 import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import type { IssueContent } from "#src/Domain/Core/Service/IIssueTrackerService.js";
+import { ALLOWED_CATEGORIES } from "./BugQueryUseCase.js";
 
 /** The fields an administrator may correct when approving a bug. */
 export interface BugEdits {
@@ -116,8 +117,30 @@ export const approvalNoteOf = (
     : `[Audit] The bug was approved and sent to GitHub. The fields were not modified by the administrator.${commentLine}`;
 };
 
+const CORRECTED_FIELDS = [
+  "title",
+  "description",
+  "priority",
+  "category",
+  "component",
+  "githubRepo",
+] as const;
+
 // Why the corrected bug is not valid; null when build() accepts it
 export const invalidEdit = (data: StatusChange, bug: Bug): string | null => {
+  // Corrections go to GitHub with the approval only: on any other change,
+  // the next synchronization would put the issue's values back (MET-13),
+  // and the issue of a published bug stays in its repository (MET-03)
+  const isApproval = bug.status === "pending" && data.status === "open";
+  const corrects = CORRECTED_FIELDS.some(
+    (field) => data[field] && data[field] !== bug[field],
+  );
+  if (!isApproval && corrects) {
+    return "Title, description, priority, category, component and repository can only be corrected on approval.";
+  }
+  if (data.category && !ALLOWED_CATEGORIES.includes(data.category)) {
+    return `Invalid category selected. Allowed: ${ALLOWED_CATEGORIES.join(", ")}`;
+  }
   try {
     Bug.builder()
       .setTitle(data.title ?? bug.title)

@@ -6,7 +6,10 @@ import { Bug } from "#src/Domain/Bug/Entity/Bug.js";
 import type { IBugAttachmentRepository } from "#src/Domain/Bug/Repository/IBugAttachmentRepository.js";
 import type { IBugNoteRepository } from "#src/Domain/Bug/Repository/IBugNoteRepository.js";
 import type { IBugQueryRepository } from "#src/Domain/Bug/Repository/IBugQueryRepository.js";
-import type { IBugRepository } from "#src/Domain/Bug/Repository/IBugRepository.js";
+import type {
+  BugStatusUpdate,
+  IBugRepository,
+} from "#src/Domain/Bug/Repository/IBugRepository.js";
 import type { IGitHubTokenProvider } from "#src/Domain/Bug/Service/IGitHubTokenProvider.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
@@ -31,6 +34,14 @@ describe("BugLifecycleUseCase", () => {
   let mockTokenResolver: MockProxy<IGitHubTokenProvider>;
   let mockJournal: MockProxy<IActivityJournal>;
   let retentionDays = 7;
+  // The write of a locked status change (EV-145): its update, as the
+  // repository receives it once the GitHub side is done
+  let written: ReturnType<
+    typeof vi.fn<
+      (request: RequestModel<BugStatusUpdate>) => Promise<ResponseModel<Bug>>
+    >
+  >;
+  let writtenLogAction: string | undefined;
 
   beforeEach(() => {
     logger = mock<ILogger>();
@@ -48,6 +59,29 @@ describe("BugLifecycleUseCase", () => {
     ]);
     mockTokenResolver = mock<IGitHubTokenProvider>();
     mockJournal = mock<IActivityJournal>();
+    written = vi.fn(async () => new ResponseModel<Bug>("tx"));
+    writtenLogAction = undefined;
+    // The repository runs the work while the bug is locked, then writes the
+    // status, its log line and the note together
+    mockBugRepository.changeStatus.mockImplementation(async (request, work) => {
+      const change = await work();
+      if (typeof change === "string") {
+        return new ResponseModel<Bug>(request.transactionId).withError(
+          DomainErrorCodes.INVALID_INPUT,
+          change,
+        );
+      }
+      writtenLogAction = change.logAction;
+      if (change.note) {
+        await mockBugRepository.createNote(
+          new RequestModel(request.transactionId, {
+            bugId: change.update.id,
+            body: change.note,
+          }),
+        );
+      }
+      return written(new RequestModel(request.transactionId, change.update));
+    });
     useCase = new BugLifecycleUseCase({
       repositories: {
         bugs: mockBugRepository,
@@ -90,7 +124,7 @@ describe("BugLifecycleUseCase", () => {
       const res = await useCase.updateStatus(req);
 
       expect(res.errorCode).toBe(DomainErrorCodes.ENTITY_NOT_FOUND);
-      expect(mockBugRepository.updateStatus).not.toHaveBeenCalled();
+      expect(written).not.toHaveBeenCalled();
     });
 
     it("should successfully update bug status and notify GitHub", async () => {
@@ -101,7 +135,7 @@ describe("BugLifecycleUseCase", () => {
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
       mockIssueTracker.createIssue.mockResolvedValue(100);
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -119,7 +153,7 @@ describe("BugLifecycleUseCase", () => {
         expect.objectContaining({ title: "Approval test" }),
         "token",
       );
-      expect(mockBugRepository.updateStatus).toHaveBeenCalledWith(
+      expect(written).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionId: "tx-1",
           data: expect.objectContaining({
@@ -321,9 +355,7 @@ describe("BugLifecycleUseCase", () => {
 
   describe("purgeExpiredRejectedBugs", () => {
     beforeEach(() => {
-      mockBugRepository.updateStatus.mockResolvedValue(
-        new ResponseModel<Bug>("tx-id"),
-      );
+      written.mockResolvedValue(new ResponseModel<Bug>("tx-id"));
     });
 
     afterEach(() => {
@@ -338,7 +370,7 @@ describe("BugLifecycleUseCase", () => {
           createMockBug("bug-2", "Second", "rejected"),
         ]),
       );
-      mockBugRepository.updateStatus
+      written
         .mockResolvedValueOnce(
           new ResponseModel<Bug>("tx-id").withError(
             DomainErrorCodes.SYSTEM_ERROR,
@@ -351,8 +383,7 @@ describe("BugLifecycleUseCase", () => {
         "1 of 2 expired rejected bugs not purged",
       );
 
-      expect(mockBugRepository.updateStatus).toHaveBeenCalledTimes(2);
-      expect(mockBugRepository.createLog).toHaveBeenCalledOnce();
+      expect(written).toHaveBeenCalledTimes(2);
       expect(logger.err).toHaveBeenCalledWith("Bug bug-1 not purged: db down");
     });
 
@@ -367,7 +398,7 @@ describe("BugLifecycleUseCase", () => {
       await expect(useCase.purgeExpiredRejectedBugs()).rejects.toThrow(
         "Expired rejected bugs not read: Internal server error",
       );
-      expect(mockBugRepository.updateStatus).not.toHaveBeenCalled();
+      expect(written).not.toHaveBeenCalled();
     });
 
     it("purges the rejected bugs older than the configured retention", async () => {
@@ -448,7 +479,7 @@ describe("BugLifecycleUseCase", () => {
           data: expect.objectContaining({ id: 3 }),
         }),
       );
-      expect(mockBugRepository.updateStatus).toHaveBeenCalledWith(
+      expect(written).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionId: "purgeExpiredBugs",
           data: {
@@ -457,20 +488,13 @@ describe("BugLifecycleUseCase", () => {
             adminId: "",
             // MET-27: the text first reported goes with the purge
             clearOriginalReport: true,
-          },
-        }),
-      );
-      expect(mockBugRepository.createLog).toHaveBeenCalledWith(
-        expect.objectContaining({
-          transactionId: "purgeExpiredBugs",
-          data: {
-            action: "purge",
             comment:
               "Bug status changed to purged. Physical attachments deleted due to retention policy.",
-            bugId: "999",
           },
         }),
       );
+      // Logged as a purge, with the status, in its transaction
+      expect(writtenLogAction).toBe("purge");
     });
 
     it("should process purge for expired bugs with no attachments", async () => {
@@ -485,7 +509,7 @@ describe("BugLifecycleUseCase", () => {
 
       expect(mockStorageService.deleteFile).not.toHaveBeenCalled();
       expect(mockBugRepository.updateAttachmentPath).not.toHaveBeenCalled();
-      expect(mockBugRepository.updateStatus).toHaveBeenCalledWith(
+      expect(written).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionId: "purgeExpiredBugs",
           data: {
@@ -494,18 +518,12 @@ describe("BugLifecycleUseCase", () => {
             adminId: "",
             // MET-27: the text first reported goes with the purge
             clearOriginalReport: true,
-          },
-        }),
-      );
-      expect(mockBugRepository.createLog).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: {
-            action: "purge",
             comment: "Bug status changed to purged. No attachments to delete.",
-            bugId: "999",
           },
         }),
       );
+      // Logged as a purge, with the status, in its transaction
+      expect(writtenLogAction).toBe("purge");
     });
 
     it("should process purge for expired bugs with undefined attachments", async () => {
@@ -519,7 +537,7 @@ describe("BugLifecycleUseCase", () => {
       await useCase.purgeExpiredRejectedBugs();
 
       expect(mockStorageService.deleteFile).not.toHaveBeenCalled();
-      expect(mockBugRepository.updateStatus).toHaveBeenCalledWith(
+      expect(written).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionId: "purgeExpiredBugs",
           data: {
@@ -528,18 +546,12 @@ describe("BugLifecycleUseCase", () => {
             adminId: "",
             // MET-27: the text first reported goes with the purge
             clearOriginalReport: true,
-          },
-        }),
-      );
-      expect(mockBugRepository.createLog).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: {
-            action: "purge",
             comment: "Bug status changed to purged. No attachments to delete.",
-            bugId: "999",
           },
         }),
       );
+      // Logged as a purge, with the status, in its transaction
+      expect(writtenLogAction).toBe("purge");
     });
 
     it("should process purge for expired bugs with non-array attachments and not throw loop exceptions", async () => {
@@ -557,7 +569,7 @@ describe("BugLifecycleUseCase", () => {
       await useCase.purgeExpiredRejectedBugs();
 
       expect(mockStorageService.deleteFile).not.toHaveBeenCalled();
-      expect(mockBugRepository.updateStatus).toHaveBeenCalledWith(
+      expect(written).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionId: "purgeExpiredBugs",
           data: {
@@ -566,6 +578,7 @@ describe("BugLifecycleUseCase", () => {
             adminId: "",
             // MET-27: the text first reported goes with the purge
             clearOriginalReport: true,
+            comment: "Bug status changed to purged. No attachments to delete.",
           },
         }),
       );
@@ -579,7 +592,7 @@ describe("BugLifecycleUseCase", () => {
       await useCase.purgeExpiredRejectedBugs();
 
       expect(logger.info).not.toHaveBeenCalled();
-      expect(mockBugRepository.updateStatus).not.toHaveBeenCalled();
+      expect(written).not.toHaveBeenCalled();
     });
 
     it("should log audit comment with modified description, category, priority, and target repo", async () => {
@@ -595,7 +608,7 @@ describe("BugLifecycleUseCase", () => {
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
       mockIssueTracker.createIssue.mockResolvedValue(101);
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -646,7 +659,7 @@ describe("BugLifecycleUseCase", () => {
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
       mockIssueTracker.createIssue.mockResolvedValue(101);
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -670,7 +683,7 @@ describe("BugLifecycleUseCase", () => {
       expect(issue?.body).toContain("\n*Priority: critical*");
       expect(issue?.body).toContain("\n*Component: Microservice*");
       expect(issue?.labels).toContain("critical");
-      expect(mockBugRepository.updateStatus).toHaveBeenCalledWith(
+      expect(written).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             priority: "critical",
@@ -698,7 +711,7 @@ describe("BugLifecycleUseCase", () => {
 
       expect(res.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
       expect(mockIssueTracker.createIssue).not.toHaveBeenCalled();
-      expect(mockBugRepository.updateStatus).not.toHaveBeenCalled();
+      expect(written).not.toHaveBeenCalled();
     });
 
     it("should log audit comment with default fallback values when category or priority are initially missing", async () => {
@@ -711,7 +724,7 @@ describe("BugLifecycleUseCase", () => {
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
       mockIssueTracker.createIssue.mockResolvedValue(101);
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -719,7 +732,7 @@ describe("BugLifecycleUseCase", () => {
         id: "bug-123",
         status: "open",
         adminId: "admin-123",
-        category: "NewCategory",
+        category: "Model",
         priority: "high" as const,
       });
 
@@ -727,9 +740,7 @@ describe("BugLifecycleUseCase", () => {
 
       const noteCall = mockBugRepository.createNote.mock.calls[0]?.[0];
       assert.isDefined(noteCall);
-      expect(noteCall.data?.body).toContain(
-        '* Category: "None" -> "NewCategory"',
-      );
+      expect(noteCall.data?.body).toContain('* Category: "None" -> "Model"');
       expect(noteCall.data?.body).toContain('* Priority: "medium" -> "high"');
     });
 
@@ -753,7 +764,7 @@ describe("BugLifecycleUseCase", () => {
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
       mockIssueTracker.createIssue.mockResolvedValue(102);
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -795,7 +806,7 @@ describe("BugLifecycleUseCase", () => {
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
       mockIssueTracker.createIssue.mockResolvedValue(102);
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -854,7 +865,7 @@ describe("BugLifecycleUseCase", () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
@@ -880,7 +891,7 @@ describe("BugLifecycleUseCase", () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
@@ -975,7 +986,7 @@ describe("BugLifecycleUseCase", () => {
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
       mockIssueTracker.createIssue.mockResolvedValue(100);
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -1018,7 +1029,7 @@ describe("BugLifecycleUseCase", () => {
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
       mockIssueTracker.createIssue.mockResolvedValue(100);
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -1052,7 +1063,7 @@ describe("BugLifecycleUseCase", () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
@@ -1074,7 +1085,7 @@ describe("BugLifecycleUseCase", () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
@@ -1101,7 +1112,7 @@ describe("BugLifecycleUseCase", () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -1126,7 +1137,7 @@ describe("BugLifecycleUseCase", () => {
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
       mockIssueTracker.createIssue.mockResolvedValue(105);
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -1177,7 +1188,7 @@ describe("BugLifecycleUseCase", () => {
       expect(res.message).toBe("This repository is not managed by VariaMos.");
       expect(mockTokenResolver.resolveGitHubToken).not.toHaveBeenCalled();
       expect(mockIssueTracker.createIssue).not.toHaveBeenCalled();
-      expect(mockBugRepository.updateStatus).not.toHaveBeenCalled();
+      expect(written).not.toHaveBeenCalled();
     });
 
     it("refuses an approval that moves the bug to a repository outside the list", async () => {
@@ -1209,7 +1220,7 @@ describe("BugLifecycleUseCase", () => {
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
       mockIssueTracker.createIssue.mockResolvedValue(106);
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -1237,7 +1248,7 @@ describe("BugLifecycleUseCase", () => {
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
       mockIssueTracker.createIssue.mockResolvedValue(100);
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -1261,7 +1272,7 @@ describe("BugLifecycleUseCase", () => {
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
       mockIssueTracker.createIssue.mockResolvedValue(777);
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -1273,7 +1284,7 @@ describe("BugLifecycleUseCase", () => {
 
       await useCase.updateStatus(req);
 
-      expect(mockBugRepository.updateStatus).toHaveBeenCalledWith(
+      expect(written).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             gitIssueNumber: 777,
@@ -1291,7 +1302,7 @@ describe("BugLifecycleUseCase", () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
@@ -1324,7 +1335,7 @@ describe("BugLifecycleUseCase", () => {
 
       const result = await useCase.updateStatus(req);
       expect(result.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
-      expect(mockBugRepository.updateStatus).not.toHaveBeenCalled();
+      expect(written).not.toHaveBeenCalled();
     });
 
     it("should not invoke closeIssue or reopenIssue if bug githubRepo is missing", async () => {
@@ -1335,7 +1346,7 @@ describe("BugLifecycleUseCase", () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -1356,7 +1367,7 @@ describe("BugLifecycleUseCase", () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
@@ -1379,7 +1390,7 @@ describe("BugLifecycleUseCase", () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
@@ -1408,8 +1419,7 @@ describe("BugLifecycleUseCase", () => {
         mockIssueTracker.closeIssue.mock.invocationCallOrder[0],
       ).toBeLessThan(
         // NaN fails the comparison when the status was never updated
-        mockBugRepository.updateStatus.mock.invocationCallOrder[0] ??
-          Number.NaN,
+        written.mock.invocationCallOrder[0] ?? Number.NaN,
       );
     });
 
@@ -1437,11 +1447,61 @@ describe("BugLifecycleUseCase", () => {
 
       expect(res.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
       expect(res.message).toBe(
-        "The repository of a bug already published on GitHub cannot change.",
+        "Title, description, priority, category, component and repository can only be corrected on approval.",
       );
       expect(mockTokenResolver.resolveGitHubToken).not.toHaveBeenCalled();
       expect(mockIssueTracker.closeIssue).not.toHaveBeenCalled();
-      expect(mockBugRepository.updateStatus).not.toHaveBeenCalled();
+      expect(written).not.toHaveBeenCalled();
+    });
+
+    // EV-145, MET-13: a correction outside the approval was saved, then put
+    // back by the next synchronization
+    it.each([
+      ["title", { title: "Reworded" }],
+      ["priority", { priority: "high" as const }],
+      ["category", { category: "Model" }],
+    ])("refuses a %s correction outside the approval", async (_field, edit) => {
+      const bug = createMockBug("bug-123", "Title", "open");
+      bug.gitIssueNumber = 12;
+      mockBugRepository.findById.mockResolvedValue(
+        new ResponseModel<Bug>("tx-1").withResponse(bug),
+      );
+      // GitHub would accept the change: only the correction is refused
+      mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
+      mockIssueTracker.addLabels.mockResolvedValue(true);
+
+      const res = await useCase.updateStatus(
+        new RequestModel("tx-1", {
+          id: "bug-123",
+          status: "in_progress",
+          adminId: "admin-123",
+          ...edit,
+        }),
+      );
+
+      expect(res.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+      expect(res.message).toMatch(/can only be corrected on approval\.$/);
+      expect(mockIssueTracker.addLabels).not.toHaveBeenCalled();
+      expect(mockBugRepository.changeStatus).not.toHaveBeenCalled();
+    });
+
+    it("refuses a category outside the list on approval", async () => {
+      mockBugRepository.findById.mockResolvedValue(
+        new ResponseModel<Bug>("tx-1").withResponse(createMockBug("bug-123")),
+      );
+
+      const res = await useCase.updateStatus(
+        new RequestModel("tx-1", {
+          id: "bug-123",
+          status: "open",
+          adminId: "admin-123",
+          category: "Spam",
+        }),
+      );
+
+      expect(res.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+      expect(res.message).toMatch(/^Invalid category selected/);
+      expect(mockIssueTracker.createIssue).not.toHaveBeenCalled();
     });
 
     it("accepts the repository a published bug already has", async () => {
@@ -1450,7 +1510,7 @@ describe("BugLifecycleUseCase", () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
@@ -1480,7 +1540,7 @@ describe("BugLifecycleUseCase", () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
@@ -1501,7 +1561,7 @@ describe("BugLifecycleUseCase", () => {
       );
       expect(mockIssueTracker.closeIssue).not.toHaveBeenCalled();
       expect(mockIssueTracker.reopenIssue).not.toHaveBeenCalled();
-      expect(mockBugRepository.updateStatus).toHaveBeenCalledWith(
+      expect(written).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionId: "tx-1",
           data: expect.objectContaining({
@@ -1520,7 +1580,7 @@ describe("BugLifecycleUseCase", () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
@@ -1567,7 +1627,7 @@ describe("BugLifecycleUseCase", () => {
       expect(result.message).toBe(
         'A bug cannot go from "closed" to "in_progress".',
       );
-      expect(mockBugRepository.updateStatus).not.toHaveBeenCalled();
+      expect(written).not.toHaveBeenCalled();
       expect(mockTokenResolver.resolveGitHubToken).not.toHaveBeenCalled();
       expect(mockJournal.record).not.toHaveBeenCalled();
     });
@@ -1579,7 +1639,7 @@ describe("BugLifecycleUseCase", () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
@@ -1612,7 +1672,7 @@ describe("BugLifecycleUseCase", () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -1633,7 +1693,7 @@ describe("BugLifecycleUseCase", () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
@@ -1658,7 +1718,7 @@ describe("BugLifecycleUseCase", () => {
       );
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
       mockIssueTracker.createIssue.mockResolvedValue(100);
-      mockBugRepository.updateStatus.mockResolvedValue(
+      written.mockResolvedValue(
         new ResponseModel<Bug>("tx-1").withResponse(bug),
       );
 
@@ -1715,6 +1775,181 @@ describe("BugLifecycleUseCase", () => {
 
       await expect(useCase.purgeExpiredRejectedBugs()).rejects.toThrow(
         "Purge Failed",
+      );
+    });
+  });
+
+  // EV-145, MET-04 and MET-05: GitHub, then the database, while the bug
+  // stays locked; a write that fails undoes the GitHub side
+  describe("a status change under the lock of the bug", () => {
+    const approve = (adminId: string) =>
+      useCase.updateStatus(
+        new RequestModel("tx", { id: "bug-1", status: "open", adminId }),
+      );
+
+    beforeEach(() => {
+      mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
+    });
+
+    it("opens one issue when two administrators approve at once", async () => {
+      // Each request read the bug pending before the other wrote
+      mockBugRepository.findById.mockImplementation(async () =>
+        new ResponseModel<Bug>("tx").withResponse(createMockBug("bug-1")),
+      );
+      let issueNumber = 40;
+      mockIssueTracker.createIssue.mockImplementation(async () => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 5);
+        });
+        issueNumber += 1;
+        return issueNumber;
+      });
+      // The database: one stored status, one lock for the row
+      let stored = "pending";
+      let lock: Promise<unknown> = Promise.resolve();
+      mockBugRepository.changeStatus.mockImplementation((request, work) => {
+        const run = lock.then(async () => {
+          const response = new ResponseModel<Bug>(request.transactionId);
+          if (stored !== request.data?.from) {
+            return response.withError(DomainErrorCodes.CONFLICT, "changed");
+          }
+          const change = await work();
+          if (typeof change === "string") {
+            return response.withError(DomainErrorCodes.INVALID_INPUT, change);
+          }
+          stored = change.update.status;
+          return response;
+        });
+        lock = run;
+        return run;
+      });
+
+      const results = await Promise.all([approve("a1"), approve("a2")]);
+
+      expect(mockIssueTracker.createIssue).toHaveBeenCalledOnce();
+      expect(results.map((res) => res.errorCode)).toEqual([
+        undefined,
+        DomainErrorCodes.CONFLICT,
+      ]);
+      expect(stored).toBe("open");
+    });
+
+    it("closes the new issue when the approval is not saved", async () => {
+      mockBugRepository.findById.mockResolvedValue(
+        new ResponseModel<Bug>("tx").withResponse(createMockBug("bug-1")),
+      );
+      mockIssueTracker.createIssue.mockResolvedValue(41);
+      mockIssueTracker.closeIssue.mockResolvedValue(true);
+      written.mockResolvedValue(
+        new ResponseModel<Bug>("tx").withError(
+          DomainErrorCodes.SYSTEM_ERROR,
+          "Internal server error",
+        ),
+      );
+
+      const res = await approve("a1");
+
+      expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+      expect(mockIssueTracker.closeIssue).toHaveBeenCalledWith(
+        "VariaMos/VariaMosAdmin",
+        41,
+        "token",
+      );
+    });
+
+    it("logs the issue left open when it cannot be closed again", async () => {
+      mockBugRepository.findById.mockResolvedValue(
+        new ResponseModel<Bug>("tx").withResponse(createMockBug("bug-1")),
+      );
+      mockIssueTracker.createIssue.mockResolvedValue(41);
+      mockIssueTracker.closeIssue.mockResolvedValue(false);
+      written.mockResolvedValue(
+        new ResponseModel<Bug>("tx").withError(
+          DomainErrorCodes.SYSTEM_ERROR,
+          "Internal server error",
+        ),
+      );
+
+      const res = await approve("a1");
+
+      expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+      expect(logger.err).toHaveBeenCalledWith(
+        "Bug bug-1: GitHub change not undone: issue VariaMos/VariaMosAdmin#41 left open",
+      );
+    });
+
+    it("reopens the issue when the closing of the bug is not saved", async () => {
+      const bug = createMockBug("bug-1", "Title", "in_progress");
+      bug.gitIssueNumber = 500;
+      mockBugRepository.findById.mockResolvedValue(
+        new ResponseModel<Bug>("tx").withResponse(bug),
+      );
+      mockIssueTracker.closeIssue.mockResolvedValue(true);
+      mockIssueTracker.reopenIssue.mockResolvedValue(true);
+      written.mockResolvedValue(
+        new ResponseModel<Bug>("tx").withError(
+          DomainErrorCodes.SYSTEM_ERROR,
+          "Internal server error",
+        ),
+      );
+
+      await useCase.updateStatus(
+        new RequestModel("tx", { id: "bug-1", status: "closed", adminId: "a" }),
+      );
+
+      expect(mockIssueTracker.reopenIssue).toHaveBeenCalledWith(
+        "VariaMos/VariaMosAdmin",
+        500,
+        "token",
+      );
+      // Back in progress: the label goes back on the issue
+      expect(mockIssueTracker.addLabels).toHaveBeenCalledWith(
+        "VariaMos/VariaMosAdmin",
+        500,
+        ["in progress"],
+        "token",
+      );
+    });
+
+    it("touches GitHub only after the status was checked under the lock", async () => {
+      mockBugRepository.findById.mockResolvedValue(
+        new ResponseModel<Bug>("tx").withResponse(createMockBug("bug-1")),
+      );
+      // A rejection got the lock first
+      mockBugRepository.changeStatus.mockResolvedValue(
+        new ResponseModel<Bug>("tx").withError(
+          DomainErrorCodes.CONFLICT,
+          "changed",
+        ),
+      );
+
+      const res = await approve("a1");
+
+      expect(res.errorCode).toBe(DomainErrorCodes.CONFLICT);
+      expect(mockIssueTracker.createIssue).not.toHaveBeenCalled();
+      expect(mockIssueTracker.closeIssue).not.toHaveBeenCalled();
+    });
+
+    it("leaves a bug restored during the purge", async () => {
+      const bug = createMockBug("bug-1", "Title", "rejected");
+      bug.attachments = [
+        { id: 1, filePath: "/files/a.png", fileType: "png", bugId: "bug-1" },
+      ];
+      mockBugRepository.findExpiredRejectedBugs.mockResolvedValue(
+        new ResponseModel<Bug[]>("tx").withResponse([bug]),
+      );
+      mockBugRepository.changeStatus.mockResolvedValue(
+        new ResponseModel<Bug>("tx").withError(
+          DomainErrorCodes.CONFLICT,
+          "changed",
+        ),
+      );
+
+      await useCase.purgeExpiredRejectedBugs();
+
+      expect(mockStorageService.deleteFile).not.toHaveBeenCalled();
+      expect(logger.info).toHaveBeenCalledWith(
+        "Bug bug-1 no longer rejected: not purged.",
       );
     });
   });

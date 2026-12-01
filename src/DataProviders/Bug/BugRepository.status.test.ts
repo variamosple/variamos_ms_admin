@@ -5,12 +5,13 @@ import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { UserModel } from "../User/User.js";
 import { BugModel } from "./Bug.js";
 import { BugLogModel } from "./BugLog.js";
+import { BugNoteModel } from "./BugNote.js";
 import { BugRepositoryImpl } from "./BugRepository.js";
 
 /** Rejecting and restoring a bug: its status and its log line, in one transaction. */
 describe("BugRepositoryImpl status changes", () => {
   const repository = new BugRepositoryImpl();
-  const transaction = {} as Transaction;
+  const transaction = { LOCK: { UPDATE: "UPDATE" } } as Transaction;
   let save: ReturnType<typeof vi.fn>;
   let createLog: ReturnType<typeof vi.spyOn>;
 
@@ -79,19 +80,128 @@ describe("BugRepositoryImpl status changes", () => {
       bugWith("rejected") as never,
     );
 
-    const res = await repository.updateStatus(
-      new RequestModel("purgeExpiredBugs", {
-        id: "b1",
-        status: "purged",
-        adminId: "",
+    const res = await repository.changeStatus(
+      new RequestModel("purgeExpiredBugs", { id: "b1", from: "rejected" }),
+      async () => ({
+        update: { id: "b1", status: "purged", adminId: "", comment: "Gone." },
+        logAction: "purge",
       }),
     );
 
     expect(res.errorCode).toBeUndefined();
     expect(createLog).toHaveBeenCalledWith(
-      expect.objectContaining({ action: "purged", operatorId: undefined }),
+      { action: "purge", comment: "Gone.", bugId: "b1", operatorId: undefined },
       { transaction },
     );
+  });
+
+  // EV-145, MET-04 and MET-05: a second change of the same bug waits for the
+  // first one's lock, then finds the status it wrote
+  describe("a status changed in the meantime", () => {
+    it("reads the bug under a row lock", async () => {
+      const findByPk = vi
+        .spyOn(BugModel, "findByPk")
+        .mockResolvedValue(bugWith("pending") as never);
+
+      await repository.changeStatus(
+        new RequestModel("tx", { id: "b1", from: "pending" }),
+        async () => ({ update: { id: "b1", status: "open", adminId: "a" } }),
+      );
+      await repository.rejectBug(new RequestModel("tx", input));
+
+      for (const call of findByPk.mock.calls) {
+        expect(call[1]).toEqual({ transaction, lock: "UPDATE" });
+      }
+      expect(findByPk).toHaveBeenCalledTimes(2);
+    });
+
+    it("answers CONFLICT before the work runs, and writes nothing", async () => {
+      vi.spyOn(BugModel, "findByPk").mockResolvedValue(
+        bugWith("open") as never,
+      );
+      const work = vi.fn();
+
+      const res = await repository.changeStatus(
+        new RequestModel("tx", { id: "b1", from: "pending" }),
+        work,
+      );
+
+      expect(res.errorCode).toBe(DomainErrorCodes.CONFLICT);
+      expect(work).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+      expect(createLog).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["rejectBug", "open"],
+      ["restoreBug", "pending"],
+    ] as const)("%s leaves a bug already %s", async (method, status) => {
+      vi.spyOn(BugModel, "findByPk").mockResolvedValue(
+        bugWith(status) as never,
+      );
+
+      const res = await repository[method](new RequestModel("tx", input));
+
+      expect(res.errorCode).toBe(DomainErrorCodes.CONFLICT);
+      expect(save).not.toHaveBeenCalled();
+      expect(createLog).not.toHaveBeenCalled();
+    });
+
+    it("writes nothing when the work refuses the change", async () => {
+      vi.spyOn(BugModel, "findByPk").mockResolvedValue(
+        bugWith("pending") as never,
+      );
+
+      const res = await repository.changeStatus(
+        new RequestModel("tx", { id: "b1", from: "pending" }),
+        async () => "GitHub refused.",
+      );
+
+      expect(res.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+      expect(res.message).toBe("GitHub refused.");
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it("writes the status, its log line and the note in one transaction", async () => {
+      vi.spyOn(BugModel, "findByPk").mockResolvedValue(
+        bugWith("pending") as never,
+      );
+      const createNote = vi
+        .spyOn(BugNoteModel, "create")
+        .mockResolvedValue({} as never);
+
+      const res = await repository.changeStatus(
+        new RequestModel("tx", { id: "b1", from: "pending" }),
+        async () => ({
+          update: { id: "b1", status: "open", adminId: "admin-1" },
+          note: "[Audit] Approved.",
+        }),
+      );
+
+      expect(res.data?.status).toBe("open");
+      expect(save).toHaveBeenCalledWith({ transaction });
+      expect(createLog).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "open", bugId: "b1" }),
+        { transaction },
+      );
+      expect(createNote).toHaveBeenCalledWith(
+        { bugId: "b1", body: "[Audit] Approved." },
+        { transaction },
+      );
+    });
+
+    it("answers a system error when the write fails after the work", async () => {
+      const bug = bugWith("pending");
+      bug.save.mockRejectedValue(new Error("connection lost"));
+      vi.spyOn(BugModel, "findByPk").mockResolvedValue(bug as never);
+
+      const res = await repository.changeStatus(
+        new RequestModel("tx", { id: "b1", from: "pending" }),
+        async () => ({ update: { id: "b1", status: "open", adminId: "a" } }),
+      );
+
+      expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+    });
   });
 
   it("answers not found and logs nothing for an unknown bug", async () => {

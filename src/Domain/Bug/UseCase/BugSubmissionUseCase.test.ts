@@ -990,5 +990,46 @@ describe("BugSubmissionUseCase", () => {
         }),
       );
     });
+
+    // EV-145, FEA-22: the issue is opened before the bug is written
+    describe("an issue no bug records", () => {
+      beforeEach(() => {
+        mockUserRepository.findSessionUser.mockResolvedValue(
+          new ResponseModel<User>("tx-1").withResponse(
+            moderator().setId("mod-1").setEmail("mod@test.com").build(),
+          ),
+        );
+        mockBugRepository.createBug.mockResolvedValue(
+          new ResponseModel<Bug>("tx-1").withError(
+            DomainErrorCodes.SYSTEM_ERROR,
+            "Internal server error",
+          ),
+        );
+      });
+
+      it("is closed again when the bug is not saved", async () => {
+        mockIssueTracker.closeIssue.mockResolvedValue(true);
+
+        const res = await useCase.createBug(report("mod-1"));
+
+        expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+        expect(mockIssueTracker.closeIssue).toHaveBeenCalledWith(
+          "VariaMos/VariaMosAdmin",
+          7,
+          expect.any(String),
+        );
+      });
+
+      it("is logged with its number when it stays open", async () => {
+        mockIssueTracker.closeIssue.mockResolvedValue(false);
+
+        const res = await useCase.createBug(report("mod-1"));
+
+        expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+        expect(logger.err).toHaveBeenCalledWith(
+          "Bug not saved: its issue VariaMos/VariaMosAdmin#7 is left open.",
+        );
+      });
+    });
   });
 });
