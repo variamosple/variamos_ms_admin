@@ -1,7 +1,6 @@
 export interface BugStatusLogUser {
   id: string;
   name: string;
-  email: string;
 }
 
 export class BugStatusLog {

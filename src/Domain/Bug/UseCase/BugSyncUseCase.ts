@@ -43,14 +43,23 @@ const SKIPPED: Readonly<SyncCounts> = {
 // downgraded at every sync
 const PRIORITY_LABELS: readonly [BugPriorityValue, readonly string[]][] = [
   ["critical", ["critical", "p0", "blocker"]],
-  ["high", ["high", "p1", "urg", "important"]],
+  ["high", ["high", "p1", "urg", "urgent", "important"]],
   ["low", ["low", "p3", "minor"]],
 ];
 
-const priorityOf = (labels: string[]): BugPriorityValue =>
-  PRIORITY_LABELS.find(([, words]) =>
-    labels.some((label) => words.some((word) => label.includes(word))),
-  )?.[0] ?? "medium";
+// The words of a label, so that "priority: high" is high but "workflow" is
+// not low, nor "highlight" high (EV-145, MET-15)
+const wordsOf = (label: string): string[] =>
+  label.toLowerCase().split(/[^a-z0-9]+/);
+
+const priorityOf = (labels: string[]): BugPriorityValue => {
+  const words = new Set(labels.flatMap(wordsOf));
+  return (
+    PRIORITY_LABELS.find(([, names]) =>
+      names.some((name) => words.has(name)),
+    )?.[0] ?? "medium"
+  );
+};
 
 // The first label that names a known category
 const categoryOf = (labels: string[]): string | undefined => {

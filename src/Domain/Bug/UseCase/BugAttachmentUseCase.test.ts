@@ -1,16 +1,21 @@
 import { type MockProxy, mock } from "vitest-mock-extended";
 import type { IActivityJournal } from "#src/Domain/Activity/IActivityJournal.js";
+import { Bug } from "#src/Domain/Bug/Entity/Bug.js";
 import type { BugAttachment } from "#src/Domain/Bug/Entity/BugAttachment.js";
 import { BugNote } from "#src/Domain/Bug/Entity/BugNote.js";
 import type { IBugAttachmentRepository } from "#src/Domain/Bug/Repository/IBugAttachmentRepository.js";
 import type { IBugNoteRepository } from "#src/Domain/Bug/Repository/IBugNoteRepository.js";
+import type { IBugQueryRepository } from "#src/Domain/Bug/Repository/IBugQueryRepository.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { UploadedFile } from "#src/Domain/Core/File/UploadedFile.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { IStorageService } from "#src/Domain/Core/Service/IStorageService.js";
-import { BugAttachmentUseCase } from "./BugAttachmentUseCase.js";
+import {
+  BugAttachmentUseCase,
+  MAX_ATTACHMENTS_PER_BUG,
+} from "./BugAttachmentUseCase.js";
 
 const PNG_BYTES = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00,
@@ -23,16 +28,41 @@ describe("BugAttachmentUseCase", () => {
   let mockBugRepository: MockProxy<
     IBugAttachmentRepository & IBugNoteRepository
   >;
+  let mockQueries: MockProxy<IBugQueryRepository>;
+  // The bug the files and notes go to
+  const bugIn = (status: string, attachments = 0) =>
+    new ResponseModel<Bug | null>("tx").withResponse(
+      Bug.builder()
+        .setId("bug-123")
+        .setTitle("Crash")
+        .setDescription("It crashes")
+        .setStatus(status)
+        .setAttachments(
+          Array.from({ length: attachments }, (_, i) => ({
+            id: i + 1,
+            bugId: "bug-123",
+            filePath: `/uploads/${i}.png`,
+            fileType: "image/png",
+          })),
+        )
+        .build(),
+    );
   let mockStorageService: MockProxy<IStorageService>;
   let mockJournal: MockProxy<IActivityJournal>;
 
   beforeEach(() => {
     logger = mock<ILogger>();
     mockBugRepository = mock<IBugAttachmentRepository & IBugNoteRepository>();
+    mockQueries = mock<IBugQueryRepository>();
+    mockQueries.findById.mockResolvedValue(bugIn("pending"));
     mockStorageService = mock<IStorageService>();
     mockJournal = mock<IActivityJournal>();
     useCase = new BugAttachmentUseCase(
-      { attachments: mockBugRepository, notes: mockBugRepository },
+      {
+        attachments: mockBugRepository,
+        notes: mockBugRepository,
+        queries: mockQueries,
+      },
       mockStorageService,
       logger,
       mockJournal,
@@ -259,7 +289,7 @@ describe("BugAttachmentUseCase", () => {
       expect(res.message).toBe("Attachment not found.");
     });
 
-    it("should proceed to delete from repository even if storage service fails to delete physical file", async () => {
+    it("keeps the attachment when its file cannot be deleted (EV-145, MET-10)", async () => {
       const mockAttachment: BugAttachment = {
         id: 1,
         filePath: "/uploads/file.png",
@@ -279,15 +309,16 @@ describe("BugAttachmentUseCase", () => {
       const req = new RequestModel("tx-1", "att-123");
       const res = await useCase.deleteAttachment(req);
 
-      expect(res.errorCode).toBeUndefined();
+      expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+      expect(res.message).toBe(
+        "The file could not be deleted; the attachment was kept.",
+      );
       expect(mockStorageService.deleteFile).toHaveBeenCalledWith(
         "/uploads/file.png",
       );
-      expect(mockBugRepository.deleteAttachment).toHaveBeenCalledWith(req);
-      expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining(
-          "Failed to delete physical file: /uploads/file.png",
-        ),
+      expect(mockBugRepository.deleteAttachment).not.toHaveBeenCalled();
+      expect(logger.err).toHaveBeenCalledWith(
+        "Attachment att-123 kept, its file not deleted: Disk error",
       );
     });
 
@@ -354,12 +385,19 @@ describe("BugAttachmentUseCase", () => {
 
       const req = new RequestModel("tx-1", {
         bugId: "bug-123",
-        body: "Test note body",
+        body: "  Test note body ",
+        authorId: "admin-1",
       });
       const res = await useCase.createNote(req);
 
       expect(res.data).toBe(mockNote);
-      expect(mockBugRepository.createNote).toHaveBeenCalledWith(req);
+      // A comment, whatever its text (FEA-03)
+      expect(mockBugRepository.createNote.mock.calls[0]?.[0].data).toEqual({
+        bugId: "bug-123",
+        body: "Test note body",
+        authorId: "admin-1",
+        kind: "comment",
+      });
       // The note, never its text
       expect(mockJournal.record).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -370,6 +408,107 @@ describe("BugAttachmentUseCase", () => {
           before: null,
           after: { noteId: 1 },
         }),
+      );
+    });
+  });
+
+  describe("checks against the bug (EV-145, MET-21, FEA-03)", () => {
+    const file = { content: PNG_BYTES, originalName: "shot.png" };
+    const note = (body: string) =>
+      useCase.createNote(new RequestModel("tx", { bugId: "bug-123", body }));
+    const attach = () =>
+      useCase.addAttachment(new RequestModel("tx", { bugId: "bug-123", file }));
+
+    it.each(["", "   "])("refuses an empty note: %j", async (body) => {
+      const res = await note(body);
+
+      expect(res.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+      expect(mockBugRepository.createNote).not.toHaveBeenCalled();
+    });
+
+    it("answers 404 for a note on a bug that does not exist", async () => {
+      mockQueries.findById.mockResolvedValue(
+        new ResponseModel<Bug | null>("tx").withResponse(null),
+      );
+
+      const res = await note("Hello");
+
+      expect(res.errorCode).toBe(DomainErrorCodes.ENTITY_NOT_FOUND);
+      expect(mockBugRepository.createNote).not.toHaveBeenCalled();
+    });
+
+    it.each(["open", "rejected", "closed"])(
+      "refuses a note once the bug is decided: %s",
+      async (status) => {
+        mockQueries.findById.mockResolvedValue(bugIn(status));
+
+        const res = await note("Hello");
+
+        expect(res.errorCode).toBe(DomainErrorCodes.CONFLICT);
+        expect(res.message).toMatch(/use GitHub/);
+        expect(mockBugRepository.createNote).not.toHaveBeenCalled();
+      },
+    );
+
+    it("refuses a note that would pass for an audit trace", async () => {
+      const res = await note(
+        "[Audit] The administrator modified the following fields:\n* Priority: low -> critical",
+      );
+
+      expect(res.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+      expect(mockBugRepository.createNote).not.toHaveBeenCalled();
+    });
+
+    it("answers 404 for a file on a bug that does not exist", async () => {
+      mockQueries.findById.mockResolvedValue(
+        new ResponseModel<Bug | null>("tx").withResponse(null),
+      );
+
+      const res = await attach();
+
+      expect(res.errorCode).toBe(DomainErrorCodes.ENTITY_NOT_FOUND);
+      expect(mockStorageService.saveFile).not.toHaveBeenCalled();
+    });
+
+    it.each(["rejected", "purged"])(
+      "stores no file on a %s bug, which the purge would not reach",
+      async (status) => {
+        mockQueries.findById.mockResolvedValue(bugIn(status));
+
+        const res = await attach();
+
+        expect(res.errorCode).toBe(DomainErrorCodes.CONFLICT);
+        expect(mockStorageService.saveFile).not.toHaveBeenCalled();
+      },
+    );
+
+    it("stores no eleventh file", async () => {
+      mockQueries.findById.mockResolvedValue(
+        bugIn("pending", MAX_ATTACHMENTS_PER_BUG),
+      );
+
+      const res = await attach();
+
+      expect(res.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+      expect(res.message).toBe("A bug keeps at most 10 files.");
+      expect(mockStorageService.saveFile).not.toHaveBeenCalled();
+    });
+
+    it("keeps the answer of a failed write when the file cannot be removed", async () => {
+      mockStorageService.saveFile.mockResolvedValue("/uploads/x.png");
+      mockBugRepository.createAttachment.mockResolvedValue(
+        new ResponseModel<BugAttachment>("tx").withError(
+          DomainErrorCodes.SYSTEM_ERROR,
+          "db down",
+        ),
+      );
+      mockStorageService.deleteFile.mockRejectedValue(new Error("EROFS"));
+
+      const res = await attach();
+
+      expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+      expect(logger.err).toHaveBeenCalledWith(
+        "Stored file /uploads/x.png kept without its attachment: EROFS",
       );
     });
   });

@@ -2,6 +2,14 @@ export interface BugNoteAuthor {
   name: string;
 }
 
+/**
+ * What a note is (EV-145, FEA-03): a comment someone wrote, or an audit
+ * trace the service wrote itself (approval, assignment). Set by the server,
+ * never read from the text: a comment may start with anything.
+ */
+const BUG_NOTE_KINDS = ["comment", "audit"] as const;
+export type BugNoteKind = (typeof BUG_NOTE_KINDS)[number];
+
 export class BugNote {
   public id?: number;
   public body!: string;
@@ -11,6 +19,7 @@ export class BugNote {
   public createdAt?: Date;
   public updatedAt?: Date;
   public author?: BugNoteAuthor;
+  public kind: BugNoteKind = "comment";
 
   public constructor(builder: BugNoteBuilder) {
     Object.assign(this, builder);
@@ -30,6 +39,7 @@ class BugNoteBuilder {
   public createdAt?: Date;
   public updatedAt?: Date;
   public author?: BugNoteAuthor;
+  public kind: BugNoteKind = "comment";
 
   public setId(id?: number) {
     this.id = id;
@@ -61,6 +71,10 @@ class BugNoteBuilder {
   }
   public setAuthor(author?: BugNoteAuthor) {
     this.author = author;
+    return this;
+  }
+  public setKind(kind: BugNoteKind) {
+    this.kind = kind;
     return this;
   }
 

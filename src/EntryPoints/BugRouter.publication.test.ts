@@ -89,7 +89,7 @@ function createApp(tokenPermissions: string[], storedPermissions: string[]) {
       bugSyncUseCase: mock<BugSyncUseCase>(),
       bugQueryUseCase: mock<BugQueryUseCase>(),
       bugAttachmentUseCase: mock<BugAttachmentUseCase>(),
-      upload: { single: () => passThrough } as never,
+      upload: { single: () => passThrough, none: () => passThrough },
       authMiddleware: passThrough,
       bugAssignmentUseCase: mock<BugAssignmentUseCase>(),
     }),

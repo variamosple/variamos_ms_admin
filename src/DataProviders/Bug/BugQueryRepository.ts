@@ -213,7 +213,9 @@ export class BugQueryRepositoryImpl implements IBugQueryRepository {
           {
             model: UserModel,
             as: "changedBy",
-            attributes: ["id", "name", "email"],
+            // The name only: the history is read with bugs::query, and the
+            // log line of a report names its reporter (EV-145, MET-11)
+            attributes: ["id", "name"],
           },
         ],
         order: [["createdAt", "ASC"]],
@@ -232,7 +234,6 @@ export class BugQueryRepositoryImpl implements IBugQueryRepository {
               ? {
                   id: l.changedBy.id ?? "",
                   name: l.changedBy.name,
-                  email: l.changedBy.email,
                 }
               : undefined,
           )

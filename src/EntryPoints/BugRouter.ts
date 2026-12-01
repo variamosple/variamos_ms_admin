@@ -23,7 +23,7 @@ import { actorOf } from "./actor.js";
 import { bugCreateBody } from "./adminRequestBodies.js";
 import { addBugFollowUpRoutes } from "./BugFollowUpRoutes.js";
 import {
-  acceptSingleFile,
+  acceptFileWithSession,
   type BugRouterDependencies,
   toUploadedFile,
 } from "./bugRouteSupport.js";
@@ -254,22 +254,9 @@ const createBug =
       githubRepo,
       reporterEmail,
     } = checkedBody(bugCreateBody, req);
-    // The reporter: the signed-in user, else the one a session token names
-    const adminId = await sessionAccountIdOf(req, "POST /bugs");
-
-    // Without any session (user or guest), a bug can be reported but no
-    // file can be attached.
-    if (req.file && !adminId) {
-      res
-        .status(HttpStatusCodes.UNAUTHORIZED)
-        .json(
-          new ResponseModel(transactionId).withError(
-            DomainErrorCodes.UNAUTHORIZED_ACCESS,
-            "Sign in, or continue as a guest, to attach a file.",
-          ),
-        );
-      return;
-    }
+    // The reporter: the signed-in user, else the one a session token names,
+    // read before the file (acceptFileWithSession), which it alone may send
+    const adminId: string | undefined = res.locals.sessionAccountId;
 
     try {
       const resolvedPriority: BugPriorityValue =
@@ -357,7 +344,9 @@ function addBugListRoutes(
   // Create a new bug
   router.post(
     "/",
-    acceptSingleFile(upload, "createBug"),
+    acceptFileWithSession(upload, "createBug", (req) =>
+      sessionAccountIdOf(req, "POST /bugs"),
+    ),
     validBody(bugCreateBody, "createBug"),
     createBug(bugSubmissionUseCase),
   );

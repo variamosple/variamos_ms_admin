@@ -50,6 +50,7 @@ import {
   BUG_ORIGINAL_COLUMNS,
   bugOriginalReport,
 } from "./0034-bug-original-report.js";
+import { bugNoteKind } from "./0036-bug-note-kind.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 import {
   ADMIN_MIGRATIONS,
@@ -266,19 +267,22 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     // 0016 gives the reset tokens absolute instants, tested on their own
     const before = await structureOf("t07_prod", [
       "bugs",
+      "bug_notes",
       "password_reset_tokens",
       ...healthTables,
     ]);
     const bugColumns = await columnsOf("t07_prod", "bugs");
+    const noteColumns = await columnsOf("t07_prod", "bug_notes");
 
     expect(await migrate("t07_prod")).toEqual(ALL_MIGRATIONS);
 
     // The tables added after the baseline are new; bugs only gains its
-    // component (0008) and its original report (0034); the others are
-    // unchanged
+    // component (0008) and its original report (0034), bug_notes its kind
+    // (0036); the others are unchanged
     expect(
       await structureOf("t07_prod", [
         "bugs",
+        "bug_notes",
         "password_reset_tokens",
         ...healthTables,
         ...USER_MFA_TABLES,
@@ -296,6 +300,9 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
       [...bugColumns, "component", ...BUG_ORIGINAL_COLUMNS].sort((a, b) =>
         a.localeCompare(b),
       ),
+    );
+    expect(await columnsOf("t07_prod", "bug_notes")).toEqual(
+      [...noteColumns, "kind"].sort((a, b) => a.localeCompare(b)),
     );
     expect(
       await sequelize.query(
@@ -1035,6 +1042,70 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
       { title: "Published", original_title: null },
       { title: "Reworded", original_title: "First" },
       { title: "Second", original_title: "Second" },
+    ]);
+  });
+
+  it("tells the audit notes from the comments, and goes back (0036)", async () => {
+    const S = "t36_bug_note_kind";
+    await createSchema(S);
+    const at = ADMIN_MIGRATIONS.indexOf(bugNoteKind);
+    expect(await migrate(S, ADMIN_MIGRATIONS.slice(0, at))).toEqual(
+      ALL_MIGRATIONS.slice(0, at),
+    );
+    const [bug] = await sequelize.query<{ id: string }>(
+      `INSERT INTO "${S}".bugs ("title", "description", "status")
+       VALUES ('Crash', 'It crashes', 'pending') RETURNING "id"`,
+      { type: QueryTypes.SELECT },
+    );
+    await sequelize.query(
+      `INSERT INTO "${S}".bug_notes ("bug_id", "body", "created_at")
+       VALUES (:id, '[Audit] Assigned to: Ana (was: nobody).', now()),
+              (:id, 'Can you attach a screenshot?', now())`,
+      { replacements: { id: bug?.id } },
+    );
+    const kinds = () =>
+      sequelize.query(
+        `SELECT "body", "kind" FROM "${S}".bug_notes ORDER BY "id"`,
+        { type: QueryTypes.SELECT },
+      );
+
+    expect(await migrate(S, ADMIN_MIGRATIONS.slice(0, at + 1))).toEqual([
+      bugNoteKind.name,
+    ]);
+    expect(await kinds()).toEqual([
+      { body: "[Audit] Assigned to: Ana (was: nobody).", kind: "audit" },
+      { body: "Can you attach a screenshot?", kind: "comment" },
+    ]);
+    // A note written without its kind is a comment; no third kind
+    await sequelize.query(
+      `INSERT INTO "${S}".bug_notes ("bug_id", "body", "created_at")
+       VALUES (:id, 'Later', now())`,
+      { replacements: { id: bug?.id } },
+    );
+    await expect(
+      sequelize.query(
+        `UPDATE "${S}".bug_notes SET "kind" = 'system' WHERE "body" = 'Later'`,
+      ),
+    ).rejects.toThrow(/bug_notes_kind_check/);
+
+    // Going back takes the column only; up again keeps what was set
+    await bugNoteKind.down?.({
+      name: bugNoteKind.name,
+      context: { sequelize, schema: S },
+    });
+    expect(await columnsOf(S, "bug_notes")).not.toContain("kind");
+    await bugNoteKind.up({
+      name: bugNoteKind.name,
+      context: { sequelize, schema: S },
+    });
+    await bugNoteKind.up({
+      name: bugNoteKind.name,
+      context: { sequelize, schema: S },
+    });
+    expect(await kinds()).toEqual([
+      { body: "[Audit] Assigned to: Ana (was: nobody).", kind: "audit" },
+      { body: "Can you attach a screenshot?", kind: "comment" },
+      { body: "Later", kind: "comment" },
     ]);
   });
 

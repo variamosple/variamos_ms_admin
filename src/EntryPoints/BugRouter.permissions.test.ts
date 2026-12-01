@@ -73,7 +73,7 @@ function createApp(permissions: string[]) {
       bugSyncUseCase: sync,
       bugQueryUseCase: query,
       bugAttachmentUseCase: attachment,
-      upload: { single: () => passThrough } as never,
+      upload: { single: () => passThrough, none: () => passThrough },
       authMiddleware: passThrough,
       bugAssignmentUseCase: assignment,
     }),

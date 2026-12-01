@@ -224,7 +224,9 @@ const createBugNote =
       const payload = { bugId: id, body: body || "", authorId };
       const request = new RequestModel(transactionId, payload, authorId);
       const response = await bugAttachmentUseCase.createNote(request);
-      const code = mapDomainErrorToHttpStatus(response.errorCode);
+      const code = response.errorCode
+        ? mapDomainErrorToHttpStatus(response.errorCode)
+        : HttpStatusCodes.CREATED;
       res.status(code).json(response);
     } catch (error) {
       sendError(res, error, transactionId);

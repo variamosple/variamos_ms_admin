@@ -119,6 +119,7 @@ describe("BugAssignmentUseCase", () => {
           bugId: "b1",
           body: "[Audit] Assigned to: Ana, Ben (was: Ana).",
           authorId: "actor-1",
+          kind: "audit",
         },
       }),
     );
