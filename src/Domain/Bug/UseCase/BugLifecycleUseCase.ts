@@ -329,7 +329,9 @@ export class BugLifecycleUseCase {
   /**
    * Purges the rejected bugs kept longer than the configured retention. A
    * bug that cannot be purged stops none of the others, and the pass fails
-   * at its end, so that the background task counts it (ADM-N52).
+   * at its end, so that the background task counts it (ADM-N52). A
+   * retention that cannot be read fails the pass before any deletion
+   * (MET-14).
    */
   public async purgeExpiredRejectedBugs(): Promise<void> {
     const thresholdDate = new Date();
