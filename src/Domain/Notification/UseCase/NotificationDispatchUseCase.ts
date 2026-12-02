@@ -5,6 +5,13 @@ import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import {
+  type RecipientPage,
+  type RecipientRole,
+  type RecipientSearch,
+  type RecipientUser,
+  recipientUserOf,
+} from "../Entity/RecipientChoice.js";
+import {
   type INotificationDispatcher,
   NotificationRefusedError,
 } from "../INotificationDispatcher.js";
@@ -64,6 +71,33 @@ export class NotificationDispatchUseCase {
       );
     }
     return response.withResponse({ count: recipients.ids.length });
+  }
+
+  /**
+   * The active accounts a sender can choose, their address masked (FEA-11):
+   * the page needs only the permission to send, not users::query.
+   */
+  public async searchRecipientUsers(
+    request: RequestModel<RecipientSearch>,
+  ): Promise<ResponseModel<RecipientUser[]>> {
+    const response = new ResponseModel<RecipientUser[]>(request.transactionId);
+    const search = request.data ?? {
+      search: null,
+      pageNumber: 1,
+      pageSize: 20,
+    };
+    const { rows, total } = await this.recipients.searchActiveUsers(search);
+    return response.withResponse(rows.map(recipientUserOf), total);
+  }
+
+  /** The roles a sender can choose (FEA-11), without roles::query. */
+  public async recipientRoles(
+    request: RequestModel<RecipientPage>,
+  ): Promise<ResponseModel<RecipientRole[]>> {
+    const response = new ResponseModel<RecipientRole[]>(request.transactionId);
+    const page = request.data ?? { pageNumber: 1, pageSize: 100 };
+    const { rows, total } = await this.recipients.roles(page);
+    return response.withResponse(rows, total);
   }
 
   public async dispatch(
