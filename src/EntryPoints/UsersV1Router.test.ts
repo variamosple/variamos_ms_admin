@@ -170,6 +170,30 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
       expect(body.data[0]?.id).toBe("1");
     });
 
+    it("lists the first 10 accounts when no page is asked (INF-01)", async () => {
+      (UserQueryUseCase.prototype.queryList as Mock).mockResolvedValue(
+        new ResponseModel("queryUsers").withResponse([]),
+      );
+
+      const response = await supertest(app).get("/v1/users");
+
+      expect(response.status).toBe(HttpStatusCodes.OK);
+      expect(UserQueryUseCase.prototype.queryList).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ pageNumber: 1, pageSize: 10 }),
+        }),
+      );
+    });
+
+    it("answers 400 to a page of 100,000 accounts (INF-01)", async () => {
+      const response = await supertest(app)
+        .get("/v1/users")
+        .query({ pageSize: 100_000 });
+
+      expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+      expect(UserQueryUseCase.prototype.queryList).not.toHaveBeenCalled();
+    });
+
     it("passes the sort of a list column to the query (EV-95)", async () => {
       (UserQueryUseCase.prototype.queryList as Mock).mockResolvedValue(
         new ResponseModel("queryUsers").withResponse([]),

@@ -6,6 +6,7 @@ import { NotificationRecipientDirectory } from "#src/DataProviders/Notification/
 import { RoleModel } from "#src/DataProviders/Role/Role.js";
 import { UserModel } from "#src/DataProviders/User/User.js";
 import type { INotificationDispatcher } from "#src/Domain/Notification/INotificationDispatcher.js";
+import { NotificationRefusedError } from "#src/Domain/Notification/INotificationDispatcher.js";
 import { NotificationDispatchUseCase } from "#src/Domain/Notification/UseCase/NotificationDispatchUseCase.js";
 import { createAdminNotificationsRouter } from "./AdminNotificationsRouter.js";
 import { RATE_LIMITS } from "./RateLimits.js";
@@ -211,6 +212,9 @@ describe("AdminNotificationsRouter Integration Tests", () => {
     });
 
     it("should dispatch to specified userIds when audience is users", async () => {
+      vi.mocked(UserModel.findAll).mockResolvedValue([
+        { id: "user-1" },
+      ] as UserModel[]);
       vi.mocked(
         NotificationClientInstance.dispatchNotification,
       ).mockResolvedValue(undefined);
@@ -239,6 +243,117 @@ describe("AdminNotificationsRouter Integration Tests", () => {
         actorId: "admin-user-id",
       });
       expect(response.body.errorCode).toBeUndefined();
+    });
+
+    it("sends only to the active accounts of the list (NOT-04)", async () => {
+      vi.mocked(UserModel.findAll).mockResolvedValue([
+        { id: "user-1" },
+      ] as UserModel[]);
+      vi.mocked(
+        NotificationClientInstance.dispatchNotification,
+      ).mockResolvedValue(undefined);
+
+      await supertest(app)
+        .post("/v1/admin/notifications/dispatch")
+        .send({
+          audience: "users",
+          title: "T",
+          body: "B",
+          userIds: ["user-1", "user-gone", "user-1"],
+        });
+
+      expect(UserModel.findAll).toHaveBeenCalledWith({
+        attributes: ["id"],
+        where: {
+          id: ["user-1", "user-gone"],
+          isDeleted: false,
+          isEnabled: true,
+        },
+      });
+      expect(
+        vi.mocked(NotificationClientInstance.dispatchNotification).mock
+          .calls[0]?.[0].recipients,
+      ).toEqual({ userIds: ["user-1"] });
+    });
+
+    it("answers 400 to an audience without any active account, and sends nothing", async () => {
+      vi.mocked(UserModel.findAll).mockResolvedValue([]);
+
+      const response = await supertest(app)
+        .post("/v1/admin/notifications/dispatch")
+        .send({ audience: "broadcast", title: "T", body: "B" });
+
+      expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+      expect(response.body.message).toBe("No active account in this audience.");
+      expect(
+        NotificationClientInstance.dispatchNotification,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("sends a large audience in batches under the same key (NOT-04)", async () => {
+      const ids = Array.from({ length: 1_201 }, (_, i) => `user-${i}`);
+      vi.mocked(UserModel.findAll).mockResolvedValue(
+        ids.map((id) => ({ id })) as UserModel[],
+      );
+      vi.mocked(
+        NotificationClientInstance.dispatchNotification,
+      ).mockResolvedValue(undefined);
+
+      const response = await supertest(app)
+        .post("/v1/admin/notifications/dispatch")
+        .send({
+          audience: "broadcast",
+          title: "T",
+          body: "B",
+          eventId: "5f0c2d4e-8a1b-4c3d-9e2f-1a2b3c4d5e6f",
+        });
+
+      expect(response.status).toBe(HttpStatusCodes.OK);
+      const calls = vi.mocked(NotificationClientInstance.dispatchNotification)
+        .mock.calls;
+      expect(calls.map(([p]) => p.recipients.userIds?.length)).toEqual([
+        500, 500, 201,
+      ]);
+      expect(calls.flatMap(([p]) => p.recipients.userIds)).toEqual(ids);
+      expect(new Set(calls.map(([p]) => p.eventId))).toEqual(
+        new Set(["admin-dispatch:5f0c2d4e-8a1b-4c3d-9e2f-1a2b3c4d5e6f"]),
+      );
+    });
+
+    it("answers 400 when the notification service refuses the message", async () => {
+      vi.mocked(UserModel.findAll).mockResolvedValue([
+        { id: "user-1" },
+      ] as UserModel[]);
+      vi.mocked(
+        NotificationClientInstance.dispatchNotification,
+      ).mockRejectedValue(new NotificationRefusedError("refused"));
+
+      const response = await supertest(app)
+        .post("/v1/admin/notifications/dispatch")
+        .send({ audience: "broadcast", title: "T", body: "B" });
+
+      expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+      expect(response.body.message).toBe(
+        "The notification service refused this message.",
+      );
+    });
+
+    it.each([
+      ["a body over 10,000 characters", { body: "x".repeat(10_001) }],
+      ["an empty account id", { audience: "users", userIds: [" "] }],
+      [
+        "an account id over 100 characters",
+        { audience: "users", userIds: ["u".repeat(101)] },
+      ],
+    ])("answers 400 to %s, as the service would", async (_name, extra) => {
+      const response = await supertest(app)
+        .post("/v1/admin/notifications/dispatch")
+        .send({ audience: "broadcast", title: "T", body: "B", ...extra });
+
+      expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+      expect(
+        NotificationClientInstance.dispatchNotification,
+      ).not.toHaveBeenCalled();
     });
 
     it("passes the key of the message, prefixed, to the notification service (EV-99)", async () => {
@@ -284,6 +399,10 @@ describe("AdminNotificationsRouter Integration Tests", () => {
     });
 
     it("journals the dispatch without the body of the message (T-24)", async () => {
+      vi.mocked(UserModel.findAll).mockResolvedValue([
+        { id: "user-1" },
+        { id: "user-2" },
+      ] as UserModel[]);
       vi.mocked(
         NotificationClientInstance.dispatchNotification,
       ).mockResolvedValue(undefined);

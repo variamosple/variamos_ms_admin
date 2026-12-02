@@ -13,6 +13,7 @@ import { actorOf } from "./actor.js";
 import { nameBody } from "./adminRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
+import { pageOf, sendInvalidPage } from "./pagination.js";
 import { queryText } from "./queryText.js";
 import { ROLE_PERMISSIONS_V1_ROUTE } from "./RolePermissionsV1Router.js";
 import { checkedBody, validBody } from "./requestBody.js";
@@ -21,16 +22,21 @@ import { refuseId, toId } from "./routeIds.js";
 
 export const ROLES_V1_ROUTE = "/v1/roles";
 
+// Rows of a page when the query string names no size (INF-01)
+const ROLES_PAGE_SIZE = 10;
+
 const queryRoles =
   (roleQueryUseCase: RoleQueryUseCase): RequestHandler =>
   async (req, res) => {
     const transactionId = "queryRoles";
-    const { pageNumber, pageSize, name = null, sortBy, sortOrder } = req.query;
+    const { name = null, sortBy, sortOrder } = req.query;
+    const page = pageOf(req.query, ROLES_PAGE_SIZE);
+    if (!page) return sendInvalidPage(res, transactionId);
     try {
       const filter: RoleFilter = RoleFilter.builder()
         .setName(queryText(name))
-        .setPageNumber(Number(pageNumber))
-        .setPageSize(Number(pageSize))
+        .setPageNumber(page.pageNumber)
+        .setPageSize(page.pageSize)
         .setSort(sortBy, sortOrder)
         .build();
 

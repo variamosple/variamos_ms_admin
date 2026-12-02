@@ -279,17 +279,21 @@ describe("BugRouter HTTP Integration Tests", () => {
     });
 
     it.each([
-      [{}],
-      [{ userIds: "admin-7" }],
-      [{ userIds: ["admin-7", 3] }],
-      [{ userIds: [""] }],
-    ])("refuses %j without calling the use case", async (body) => {
-      const res = await request(app).put("/bugs/b1/assignees").send(body);
+      [{}, "userIds"],
+      [{ userIds: "admin-7" }, "userIds"],
+      [{ userIds: ["admin-7", 3] }, "userIds.1"],
+      [{ userIds: [""] }, "userIds.0"],
+      [{ userIds: Array.from({ length: 101 }, (_, i) => `a-${i}`) }, "userIds"],
+    ])(
+      "refuses %j without calling the use case (DOC-26)",
+      async (body, field) => {
+        const res = await request(app).put("/bugs/b1/assignees").send(body);
 
-      expect(res.status).toBe(400);
-      expect(res.body.message).toBe("userIds must be a list of account ids.");
-      expect(mockBugAssignmentUseCase.setAssignees).not.toHaveBeenCalled();
-    });
+        expect(res.status).toBe(400);
+        expect(res.body.message).toBe(`The field "${field}" is invalid.`);
+        expect(mockBugAssignmentUseCase.setAssignees).not.toHaveBeenCalled();
+      },
+    );
 
     it("answers the error of the use case", async () => {
       mockBugAssignmentUseCase.setAssignees.mockResolvedValue(

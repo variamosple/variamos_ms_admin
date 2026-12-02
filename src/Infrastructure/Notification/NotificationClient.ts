@@ -1,8 +1,9 @@
 import axios from "axios";
 import logger from "#src/common/logger.js";
-import type {
-  INotificationDispatcher,
-  NotificationPayload,
+import {
+  type INotificationDispatcher,
+  type NotificationPayload,
+  NotificationRefusedError,
 } from "#src/Domain/Notification/INotificationDispatcher.js";
 import { httpFailure } from "#src/Infrastructure/Http/httpFailure.js";
 
@@ -49,6 +50,15 @@ export class NotificationClient implements INotificationDispatcher {
     } catch (error: unknown) {
       logger.err("Failed to dispatch notification via NotificationClient:");
       logger.err(httpFailure(error));
+      const status = axios.isAxiosError(error)
+        ? error.response?.status
+        : undefined;
+      if (status === 400 || status === 413) {
+        throw new NotificationRefusedError(
+          "The notification service refused the notification.",
+          { cause: error },
+        );
+      }
       throw new Error(
         "Failed to dispatch notification to the notification service.",
         { cause: error },

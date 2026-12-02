@@ -12,6 +12,7 @@ import type { IRoleRepository } from "#src/Domain/Role/Repository/IRoleRepositor
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { AccessHierarchyRepositoryImpl } from "../AccessControl/AccessHierarchyRepository.js";
 import { BaseRepository } from "../BaseRepository.js";
+import { likeOf } from "../likeOf.js";
 import { PermissionModel } from "../Permission/Permission.js";
 import { UserRoleModel } from "../User/UserRole.js";
 import { type RoleAttributes, RoleModel } from "./Role.js";
@@ -38,13 +39,16 @@ export class RoleRepositoryImpl
     try {
       const { data: filter = new RoleFilter() } = request;
 
-      const replacements = super.initializeReplacements(filter);
+      const replacements = {
+        ...super.initializeReplacements(filter),
+        nameLike: filter.name ? likeOf(filter.name) : null,
+      };
 
       response.totalCount = await VARIAMOS_ORM.query<{ count: string }>(
         `
             SELECT COUNT(1) AS count
             FROM ${DB_SCHEMA}.role
-            WHERE (:name IS NULL OR name ILIKE '%' || :name || '%');   
+            WHERE (:name IS NULL OR name ILIKE :nameLike);   
         `,
         { type: QueryTypes.SELECT, replacements },
       ).then((result) => Number(result[0]?.count) || 0);
@@ -52,7 +56,7 @@ export class RoleRepositoryImpl
       const where: WhereOptions<RoleAttributes> = {};
 
       if (filter.name) {
-        where.name = { [Op.iLike]: `%${String(replacements.name)}%` };
+        where.name = { [Op.iLike]: likeOf(filter.name) };
       }
 
       const pageSize = filter.pageSize ?? 10;

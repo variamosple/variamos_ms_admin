@@ -9,11 +9,15 @@ import { actorOf } from "./actor.js";
 import { rolePermissionBody } from "./adminRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
+import { pageOf, sendInvalidPage } from "./pagination.js";
 import { checkedBody, validBody } from "./requestBody.js";
 import { type AccessGuard, requireAccess } from "./requireAccess.js";
 import { refuseId, toId } from "./routeIds.js";
 
 export const ROLE_PERMISSIONS_V1_ROUTE = "/:roleId/permissions";
+
+// Rows of a page when the query string names no size (INF-01)
+const ROLE_PERMISSIONS_PAGE_SIZE = 10;
 
 const queryRolePermissions =
   (
@@ -21,14 +25,16 @@ const queryRolePermissions =
   ): RequestHandler<{ roleId: string }> =>
   async (req: Request<{ roleId: string }>, res) => {
     const transactionId = "queryRolePermissions";
-    const { pageNumber, pageSize, search } = req.query;
+    const { search } = req.query;
+    const page = pageOf(req.query, ROLE_PERMISSIONS_PAGE_SIZE);
+    if (!page) return sendInvalidPage(res, transactionId);
     const roleId = toId(req.params.roleId);
     if (roleId === null) return refuseId(res, transactionId, "roleId");
     try {
       const filter: RolePermissionFilter = RolePermissionFilter.builder()
         .setRoleId(roleId)
-        .setPageNumber(Number(pageNumber))
-        .setPageSize(Number(pageSize))
+        .setPageNumber(page.pageNumber)
+        .setPageSize(page.pageSize)
         .setSearch(typeof search === "string" && search ? search : null)
         .build();
 

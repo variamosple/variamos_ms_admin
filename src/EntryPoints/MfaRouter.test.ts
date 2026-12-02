@@ -122,6 +122,51 @@ describe("MfaRouter", () => {
     expect(useCase.disable).not.toHaveBeenCalled();
   });
 
+  it("names the refused field, as the other routes do (DOC-26)", async () => {
+    const res = await request(appWith(ANA).app)
+      .post(`${MFA_ROUTE}/enrollment`)
+      .send({ password: 1 });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe('The field "password" is invalid.');
+  });
+
+  it("keeps the password as typed, spaces included", async () => {
+    useCase.startEnrollment.mockResolvedValue(
+      ok({ otpauthUri: "otpauth://totp/x", secret: "ABC" }),
+    );
+
+    await request(appWith(ANA).app)
+      .post(`${MFA_ROUTE}/enrollment`)
+      .send({ password: " Right-pass-1 " })
+      .expect(200);
+
+    expect(useCase.startEnrollment).toHaveBeenCalledWith(
+      "startMfaEnrollment",
+      "user-1",
+      expect.anything(),
+      " Right-pass-1 ",
+    );
+  });
+
+  it("counts a refused body as a failure of the account", async () => {
+    const { app } = appWith(ANA);
+    const { limit } = RATE_LIMITS.mfaFailuresPerAccount;
+    for (let i = 0; i < limit; i++) {
+      await request(app)
+        .post(`${MFA_ROUTE}/enrollment/confirm`)
+        .send({ code: "" })
+        .expect(400);
+    }
+
+    const refused = await request(app)
+      .post(`${MFA_ROUTE}/enrollment/confirm`)
+      .send({ code: "123456" });
+
+    expect(refused.status).toBe(429);
+    expect(useCase.confirmEnrollment).not.toHaveBeenCalled();
+  });
+
   it("confirms and turns off with the session user", async () => {
     useCase.confirmEnrollment.mockResolvedValue(
       ok({ recoveryCodes: ["aaaaa-bbbbb"] }),

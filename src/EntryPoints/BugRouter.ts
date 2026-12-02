@@ -12,15 +12,13 @@ import {
   type BugPriorityValue,
   isBugPriority,
 } from "#src/Domain/Bug/Entity/BugPriority.js";
+import { isBugStatus } from "#src/Domain/Bug/Entity/BugStatus.js";
 import type { BugAssignmentUseCase } from "#src/Domain/Bug/UseCase/BugAssignmentUseCase.js";
 import type { BugQueryUseCase } from "#src/Domain/Bug/UseCase/BugQueryUseCase.js";
 import type { BugSubmissionUseCase } from "#src/Domain/Bug/UseCase/BugSubmissionUseCase.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
-import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
-import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
-import { fieldOf } from "#src/Domain/Core/Value/fieldOf.js";
 import { actorOf } from "./actor.js";
-import { bugCreateBody } from "./adminRequestBodies.js";
+import { bugAssigneesBody, bugCreateBody } from "./adminRequestBodies.js";
 import { addBugFollowUpRoutes } from "./BugFollowUpRoutes.js";
 import {
   acceptFileWithSession,
@@ -29,15 +27,12 @@ import {
 } from "./bugRouteSupport.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
+import { pageOf, sendInvalidPage, sendInvalidQuery } from "./pagination.js";
 import { queryText } from "./queryText.js";
-import { checkedBody, validBody } from "./requestBody.js";
+import { checkedBody, readBody, validBody } from "./requestBody.js";
 import { sessionAccountIdOf } from "./sessionAccount.js";
 
 /** A list of account ids, each a non-empty string. */
-const isAccountIdList = (value: unknown): value is string[] =>
-  Array.isArray(value) &&
-  value.every((id) => typeof id === "string" && id.length > 0);
-
 /**
  * Only moderators (bugs::update) see the personal data of a report in the
  * lists: the reporter e-mails (SEC-BE-10; the name stays), and the title and
@@ -68,55 +63,44 @@ function maskReporterData(
 
 const DEFAULT_PAGE_SIZE = 20;
 
-const MAX_PAGE_SIZE = 100;
-
-/** The page of a bug list, or null when the query string asks for none valid. */
-function pageOf(
+/**
+ * The status and priority a bug list filters on: a value outside the lists
+ * is refused rather than sent to the database (INF-07). Null when one is not
+ * valid.
+ */
+function filterValuesOf(
   query: Request["query"],
-): { pageNumber: number; pageSize: number } | null {
-  const read = (value: unknown, fallback: number, max: number) => {
-    if (value === undefined || value === "") return fallback;
-    const parsed = Number(value);
-    return typeof value === "string" &&
-      Number.isInteger(parsed) &&
-      parsed >= 1 &&
-      parsed <= max
-      ? parsed
-      : null;
-  };
-  const pageNumber = read(query.pageNumber, 1, Number.MAX_SAFE_INTEGER);
-  const pageSize = read(query.pageSize, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
-  return pageNumber === null || pageSize === null
-    ? null
-    : { pageNumber, pageSize };
+): { status?: string; priority?: string } | null {
+  const status = queryText(query.status);
+  const priority = queryText(query.priority);
+  if (status !== undefined && !isBugStatus(status)) return null;
+  if (priority !== undefined && !isBugPriority(priority)) return null;
+  return { status, priority };
 }
 
-function sendInvalidPage(res: Response, transactionId: string): void {
-  res
-    .status(HttpStatusCodes.BAD_REQUEST)
-    .json(
-      new ResponseModel(transactionId).withError(
-        DomainErrorCodes.INVALID_INPUT,
-        `pageNumber and pageSize are whole numbers from 1, pageSize at most ${MAX_PAGE_SIZE}.`,
-      ),
-    );
-}
+const INVALID_FILTER =
+  "status and priority are values of their lists (see the bug statuses and priorities).";
 
 const queryBugs =
   (bugQueryUseCase: BugQueryUseCase): RequestHandler =>
   async (req: Request, res: Response) => {
     const transactionId = "queryBugs";
-    const page = pageOf(req.query);
+    const page = pageOf(req.query, DEFAULT_PAGE_SIZE);
     if (!page) {
       sendInvalidPage(res, transactionId);
       return;
     }
-    const { repo, status, priority, search, assignee, component } = req.query;
+    const values = filterValuesOf(req.query);
+    if (!values) {
+      sendInvalidQuery(res, transactionId, INVALID_FILTER);
+      return;
+    }
+    const { repo, search, assignee, component } = req.query;
     try {
       const filter = new BugFilter({
         repo: queryText(repo),
-        status: queryText(status),
-        priority: queryText(priority),
+        status: values.status,
+        priority: values.priority,
         search: queryText(search),
         assigneeId:
           typeof assignee === "string" && assignee ? assignee : undefined,
@@ -139,17 +123,22 @@ const queryLocalBugs =
   (bugQueryUseCase: BugQueryUseCase): RequestHandler =>
   async (req: Request, res: Response) => {
     const transactionId = "queryLocalBugs";
-    const page = pageOf(req.query);
+    const page = pageOf(req.query, DEFAULT_PAGE_SIZE);
     if (!page) {
       sendInvalidPage(res, transactionId);
       return;
     }
-    const { repo, status, priority, search, component } = req.query;
+    const values = filterValuesOf(req.query);
+    if (!values) {
+      sendInvalidQuery(res, transactionId, INVALID_FILTER);
+      return;
+    }
+    const { repo, search, component } = req.query;
     try {
       const filter = new BugFilter({
         repo: queryText(repo),
-        status: queryText(status),
-        priority: queryText(priority),
+        status: values.status,
+        priority: values.priority,
         search: queryText(search),
         component: queryText(component),
         pageNumber: page.pageNumber,
@@ -187,15 +176,9 @@ const setBugAssignees =
   ): RequestHandler<{ id: string }> =>
   async (req: Request<{ id: string }>, res: Response) => {
     const transactionId = "setBugAssignees";
-    const userIds: unknown = fieldOf(req.body, "userIds");
-    if (!isAccountIdList(userIds)) {
-      const response = new ResponseModel(transactionId).withError(
-        DomainErrorCodes.INVALID_INPUT,
-        "userIds must be a list of account ids.",
-      );
-      res.status(mapDomainErrorToHttpStatus(response.errorCode)).json(response);
-      return;
-    }
+    const body = readBody(bugAssigneesBody, req, res, transactionId);
+    if (body === undefined) return;
+    const { userIds } = body;
     try {
       const response = await bugAssignmentUseCase.setAssignees(
         new RequestModel(

@@ -9,10 +9,9 @@ import type {
   JournalPage,
 } from "#src/Domain/Activity/JournalQuery.js";
 
-type Replacements = Record<string, unknown>;
+import { likeOf } from "../likeOf.js";
 
-// A typed text is matched literally, never as a LIKE pattern
-const likeOf = (value: string) => `%${value.replace(/[\\%_]/g, "\\$&")}%`;
+type Replacements = Record<string, unknown>;
 
 interface AccountColumns {
   account_name: string | null;

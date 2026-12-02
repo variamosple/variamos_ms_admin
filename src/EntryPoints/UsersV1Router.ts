@@ -8,6 +8,7 @@ import type { UserQueryUseCase } from "#src/Domain/User/UseCase/UserQueryUseCase
 import { actorOf, signedInUser } from "./actor.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
+import { pageOf, sendInvalidPage } from "./pagination.js";
 import { queryText } from "./queryText.js";
 import { accountLimiter } from "./RateLimits.js";
 import { type AccessGuard, requireAccess } from "./requireAccess.js";
@@ -25,24 +26,22 @@ export interface UsersRouterDependencies {
 
 export const USERS_V1_ROUTE = "/v1/users";
 
+// Rows of a page when the query string names no size (INF-01)
+const USERS_PAGE_SIZE = 10;
+
 const queryUsers =
   (userQueryUseCase: UserQueryUseCase): RequestHandler =>
   async (req, res) => {
     const transactionId = "queryUsers";
-    const {
-      pageNumber,
-      pageSize,
-      name = null,
-      search = null,
-      sortBy,
-      sortOrder,
-    } = req.query;
+    const { name = null, search = null, sortBy, sortOrder } = req.query;
+    const page = pageOf(req.query, USERS_PAGE_SIZE);
+    if (!page) return sendInvalidPage(res, transactionId);
     try {
       const filter: UserFilter = UserFilter.builder()
         .setSearch(queryText(search))
         .setName(queryText(name))
-        .setPageNumber(Number(pageNumber))
-        .setPageSize(Number(pageSize))
+        .setPageNumber(page.pageNumber)
+        .setPageSize(page.pageSize)
         .setSort(sortBy, sortOrder)
         .build();
 

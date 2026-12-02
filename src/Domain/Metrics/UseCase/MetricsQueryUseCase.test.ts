@@ -92,8 +92,32 @@ describe("MetricsQueryUseCase - Unit Tests", () => {
     });
 
     test.each([
+      ["2026-09-01", "2026-09-30"],
+      ["2026-09-01T00:00:00Z", "2026-09-30T23:59:59.999Z"],
+      ["2026-09-01T00:00", "2026-09-30T05:00:00-05:00"],
+    ])("reads the period from %s to %s", async (startDate, endDate) => {
+      vi.mocked(mockMetricsRepository.getMetrics).mockResolvedValue(
+        new ResponseModel("tx-ok"),
+      );
+
+      await useCase.getMetrics(
+        new RequestModel("tx-ok", { startDate, endDate }),
+      );
+
+      // Sent as received: a day stays a day of the requested time zone
+      expect(mockMetricsRepository.getMetrics).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { startDate, endDate } }),
+      );
+    });
+
+    test.each([
       [{ startDate: "2026-09-01", endDate: "" }, "required"],
       [{ startDate: "2026-09-01", endDate: "soon" }, "must be dates"],
+      // JavaScript reads them as dates, PostgreSQL does not (MET-16)
+      [{ startDate: "2026", endDate: "2026-09-01" }, "must be dates"],
+      [{ startDate: "1", endDate: "2026-09-01" }, "must be dates"],
+      [{ startDate: "2026-09-01", endDate: "Sep 30 2026" }, "must be dates"],
+      [{ startDate: "2026-02-30", endDate: "2026-03-01" }, "must be dates"],
       [{ startDate: "2026-09-30", endDate: "2026-09-01" }, "less than"],
       [{ startDate: "2023-01-01", endDate: "2026-01-01" }, "2 years"],
     ])(
