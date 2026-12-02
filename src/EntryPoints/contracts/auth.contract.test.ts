@@ -247,6 +247,18 @@ describe("Sign-in and own-account routes keep the shape VariaMosAdmin reads", ()
     });
   });
 
+  it("GET /auth/sign-in/mfa", async () => {
+    mfaSignIn.pendingUser.mockReturnValue("user-1");
+    mfaSignIn.trustedDeviceDays.mockResolvedValue(14);
+
+    const res = await request(app)
+      .get("/auth/sign-in/mfa")
+      .set("Cookie", `${MFA_PENDING_COOKIE}=pending-token`);
+
+    expect(res.status).toBe(200);
+    expectContract(envelope(mfaRequiredSchema), res.body);
+  });
+
   it("POST /auth/sign-in/mfa", async () => {
     mfaSignIn.pendingUser.mockReturnValue("user-1");
     mfaSignIn.complete.mockResolvedValue(

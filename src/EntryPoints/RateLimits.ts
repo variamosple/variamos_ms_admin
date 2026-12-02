@@ -252,6 +252,16 @@ export function applyRateLimits(
     `${AUTH_ROUTE}/sign-in/mfa`,
     limiter("signInMfa", RATE_LIMITS.signInMfaPerAddress, countFailuresOnly),
   );
+  // The step of the code, read by the page (FRS-14): same limit, refusals
+  // only, so that the pending tokens cannot be tried in numbers
+  router.get(
+    `${AUTH_ROUTE}/sign-in/mfa`,
+    limiter(
+      "pendingSignInMfa",
+      RATE_LIMITS.signInMfaPerAddress,
+      countFailuresOnly,
+    ),
+  );
   router.post(
     `${AUTH_ROUTE}/forgot-password`,
     limiter("forgotPassword", RATE_LIMITS.forgotPasswordPerAddress),

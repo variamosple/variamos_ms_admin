@@ -413,6 +413,101 @@ describe("sign-in with a second factor", () => {
   });
 });
 
+// The page of the code reads the step from the server, not from its
+// address (FRS-14)
+describe("step of the code, read by the page (FRS-14)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(createJwt).mockResolvedValue("session-jwt");
+  });
+
+  const readStep = (app: express.Express, cookie?: string) => {
+    const request = supertest(app).get("/auth/sign-in/mfa");
+    return cookie ? request.set("Cookie", cookie) : request;
+  };
+
+  it("gives the days of the server after the password", async () => {
+    const { app } = setUp(true, 30);
+    const pending = pendingCookieOf(await signIn(app));
+
+    const response = await readStep(app, pending).expect(200);
+
+    expect(response.body).toEqual({
+      transactionId: "pendingSignInMfa",
+      data: { mfaRequired: true, trustedDeviceDays: 30 },
+    });
+    expect(createJwt).not.toHaveBeenCalled();
+  });
+
+  it("gives the days after a Google sign-in, whatever its address says", async () => {
+    const { app } = setUp(true, 30);
+    const google = await supertest(app)
+      .post("/auth/google/callback")
+      .set("Cookie", [googleCsrfCookie])
+      .send({ credential: "google-token", g_csrf_token: GOOGLE_CSRF })
+      .expect(302);
+
+    const response = await readStep(app, pendingCookieOf(google)).expect(200);
+
+    expect(response.body.data).toEqual({
+      mfaRequired: true,
+      trustedDeviceDays: 30,
+    });
+  });
+
+  it("gives 0 when the option is off", async () => {
+    const { app } = setUp(true, 0);
+    const pending = pendingCookieOf(await signIn(app));
+
+    const response = await readStep(app, pending).expect(200);
+
+    expect(response.body.data.trustedDeviceDays).toBe(0);
+  });
+
+  it("keeps the sign-in pending: the code is still taken", async () => {
+    const { app } = setUp(true);
+    const pending = pendingCookieOf(await signIn(app));
+
+    await readStep(app, pending).expect(200);
+    const response = await supertest(app)
+      .post("/auth/sign-in/mfa")
+      .set("Cookie", pending)
+      .send({ code: RIGHT_CODE })
+      .expect(200);
+
+    expect(cookieNamed(response, "authToken")).toContain("session-jwt");
+  });
+
+  it.each([
+    ["without a pending sign-in", undefined],
+    ["with an unknown token", `${MFA_PENDING_COOKIE}=forged`],
+  ])("answers 401 %s", async (_case, cookie) => {
+    const { app } = setUp(true);
+
+    const response = await readStep(app, cookie).expect(401);
+
+    expect(response.body).toEqual({
+      transactionId: "pendingSignInMfa",
+      errorCode: "UNAUTHORIZED_ACCESS",
+      message: "No sign-in waits for a code.",
+    });
+  });
+
+  it("answers 401 once the code has opened the session", async () => {
+    const { app } = setUp(true);
+    const pending = pendingCookieOf(await signIn(app));
+    await supertest(app)
+      .post("/auth/sign-in/mfa")
+      .set("Cookie", pending)
+      .send({ code: RIGHT_CODE })
+      .expect(200);
+
+    const response = await readStep(app, pending);
+
+    expect(response.status).toBe(401);
+  });
+});
+
 describe("browsers where the code is not asked (lot 6)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
