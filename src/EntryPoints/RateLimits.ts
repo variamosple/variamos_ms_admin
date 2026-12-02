@@ -34,6 +34,8 @@ export const RATE_LIMITS = {
   signUpPerEmail: { windowMs: HOUR_MS, limit: 5 },
   resetPasswordPerAddress: { windowMs: HOUR_MS, limit: 20 },
   guestSignInPerAddress: { windowMs: HOUR_MS, limit: 300 },
+  // Each call asks Google for its keys when they are not cached (AUTH-18)
+  googleCallbackPerAddress: { windowMs: HOUR_MS, limit: 300 },
   bugReportPerAddress: { windowMs: HOUR_MS, limit: 20 },
   mfaFailuresPerAccount: { windowMs: 15 * MINUTE_MS, limit: 5 },
   // Wrong current passwords on the password change, as the 2FA (AUTH-09)
@@ -269,6 +271,10 @@ export function applyRateLimits(
   router.post(
     `${AUTH_ROUTE}/guest/sign-in`,
     limiter("guestSignIn", RATE_LIMITS.guestSignInPerAddress),
+  );
+  router.post(
+    `${AUTH_ROUTE}/google/callback`,
+    limiter("loginWithGoogle", RATE_LIMITS.googleCallbackPerAddress),
   );
   router.post(
     BUG_V1_ROUTE,

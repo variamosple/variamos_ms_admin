@@ -83,10 +83,15 @@ const noMfaSignIn = {
 import type { IAccessJournal } from "#src/Domain/Activity/IAccessJournal.js";
 import type { IActivityJournal } from "#src/Domain/Activity/IActivityJournal.js";
 import { webSettingsFromEnv } from "#src/webSettings.js";
+import type { AuthWebSettings } from "./authWeb.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 
 // The settings of the test environment; a test may change one of them
-const web = webSettingsFromEnv().auth;
+// Google sign-in is refused without a client identifier (AUTH-17)
+const web: AuthWebSettings = {
+  ...webSettingsFromEnv().auth,
+  googleClientId: "test-google-client",
+};
 
 // Google posts the same random value as a cookie of our domain and in the
 // body; the callback refuses a sign-in without it (EV-70 lot 5)
@@ -110,6 +115,9 @@ function errorLogOf(spy: { mock: { calls: unknown[][] } }) {
 }
 
 const SAFE_ERROR_LOG = { errorLine: true, withStack: false };
+
+// The page to go back to is set from a page of an allowed origin (FRS-22)
+const REDIRECT_CALLER = "https://allowed-origin.com";
 
 // Mock other dependencies
 vi.mock("#src/Domain/User/UseCase/UserAuthUseCase");
@@ -2134,6 +2142,7 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
 
       const response = await supertest(app)
         .post("/auth/redirects")
+        .set("Origin", REDIRECT_CALLER)
         .send({ url: "http://allowed-origin.com/dashboard" });
 
       expect(response.status).toBe(HttpStatusCodes.OK);
@@ -2148,12 +2157,13 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
     it("should return 200 but ignore cookie set if disallowed origin", async () => {
       const originalOrigins = EnvVars.CORS.AllowedOrigins;
       Object.defineProperty(EnvVars.CORS, "AllowedOrigins", {
-        value: [],
+        value: [REDIRECT_CALLER],
         configurable: true,
       });
 
       const response = await supertest(app)
         .post("/auth/redirects")
+        .set("Origin", REDIRECT_CALLER)
         .send({ url: "http://disallowed-origin.com/dashboard" });
 
       expect(response.status).toBe(HttpStatusCodes.OK);
@@ -2166,15 +2176,21 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
     });
 
     it("should return 200 directly if no url parameter is provided", async () => {
-      const response = await supertest(app).post("/auth/redirects").send({});
+      allowOrigins([REDIRECT_CALLER]);
+      const response = await supertest(app)
+        .post("/auth/redirects")
+        .set("Origin", REDIRECT_CALLER)
+        .send({});
 
       expect(response.status).toBe(HttpStatusCodes.OK);
       expect(response.headers["set-cookie"]).toBeUndefined();
     });
 
     it("should handle invalid url gracefully and return 200 without cookie set", async () => {
+      allowOrigins([REDIRECT_CALLER]);
       const response = await supertest(app)
         .post("/auth/redirects")
+        .set("Origin", REDIRECT_CALLER)
         .send({ url: "not-a-valid-url" });
 
       expect(response.status).toBe(HttpStatusCodes.OK);
@@ -2186,8 +2202,10 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
       "data:text/html,hello",
       "file:///etc/passwd",
     ])("does not keep %s, whose origin reads null", async (url) => {
+      allowOrigins([REDIRECT_CALLER]);
       const response = await supertest(app)
         .post("/auth/redirects")
+        .set("Origin", REDIRECT_CALLER)
         .send({ url });
 
       expect(response.status).toBe(HttpStatusCodes.OK);
@@ -2197,12 +2215,13 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
     it("does not keep a non-web address even when the list names the origin null", async () => {
       const originalOrigins = EnvVars.CORS.AllowedOrigins;
       Object.defineProperty(EnvVars.CORS, "AllowedOrigins", {
-        value: ["null"],
+        value: ["null", REDIRECT_CALLER],
         configurable: true,
       });
 
       const response = await supertest(app)
         .post("/auth/redirects")
+        .set("Origin", REDIRECT_CALLER)
         .send({ url: "javascript:alert(1)" });
 
       expect(response.headers["set-cookie"]).toBeUndefined();
@@ -2211,6 +2230,56 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
         value: originalOrigins,
         configurable: true,
       });
+    });
+  });
+
+  describe("POST /auth/redirects from another site (FRS-22)", () => {
+    it.each([
+      ["no origin", undefined],
+      ["the origin null", "null"],
+      ["an origin not allowed", "https://evil.example"],
+    ])("refuses a request with %s, without cookie", async (_, origin) => {
+      allowOrigins([REDIRECT_CALLER]);
+      const call = supertest(app).post("/auth/redirects");
+      if (origin) call.set("Origin", origin);
+
+      const response = await call.send({
+        url: `${REDIRECT_CALLER}/dashboard`,
+      });
+
+      expect(response.status).toBe(HttpStatusCodes.FORBIDDEN);
+      expect(response.body).toMatchObject({
+        errorCode: DomainErrorCodes.FORBIDDEN,
+      });
+      expect(response.headers["set-cookie"]).toBeUndefined();
+    });
+  });
+
+  describe("POST /auth/google/callback without a client identifier (AUTH-17)", () => {
+    it("sends back to the login page before reading the credential", async () => {
+      const original = web.googleClientId;
+      web.googleClientId = undefined;
+      onTestFinished(() => {
+        web.googleClientId = original;
+      });
+
+      const response = await supertest(app)
+        .post("/auth/google/callback")
+        .set("Cookie", [googleCsrfCookie])
+        .send({ credential: "valid-token", g_csrf_token: GOOGLE_CSRF });
+
+      expect(response.status).toBe(302);
+      expect(response.headers.location).toBe(
+        `${web.loginRedirectUri}?reason=sign-in-failed`,
+      );
+      expect(response.headers["set-cookie"]).toBeUndefined();
+      expect(accessJournal.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: "sign-in.google",
+          outcome: "failed",
+          reason: "google_not_configured",
+        }),
+      );
     });
   });
 
@@ -2641,7 +2710,11 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
         .send({ credential: "invalid-token", g_csrf_token: GOOGLE_CSRF });
 
       expect(response.status).toBe(302);
-      expect(loggerSpy).toHaveBeenCalledWith(expect.any(Error));
+      // The error as text, never the object (AUTH-18)
+      expect(loggerSpy).toHaveBeenCalledWith(
+        expect.stringContaining("Error when validating"),
+      );
+      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
       loggerSpy.mockRestore();
     });
 
@@ -2852,9 +2925,13 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
     });
 
     it("should not execute catch block when url is not provided to /redirects (Line 593)", async () => {
+      allowOrigins([REDIRECT_CALLER]);
       const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
 
-      const response = await supertest(app).post("/auth/redirects").send({});
+      const response = await supertest(app)
+        .post("/auth/redirects")
+        .set("Origin", REDIRECT_CALLER)
+        .send({});
 
       expect(response.status).toBe(HttpStatusCodes.OK);
       expect(loggerSpy).not.toHaveBeenCalled();
@@ -2862,17 +2939,22 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
     });
 
     it("should execute catch block and log error when url is invalid in /redirects (Line 603)", async () => {
+      allowOrigins([REDIRECT_CALLER]);
       const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
 
       const response = await supertest(app)
         .post("/auth/redirects")
+        .set("Origin", REDIRECT_CALLER)
         .send({ url: "not-a-valid-url" });
 
       expect(response.status).toBe(HttpStatusCodes.OK);
       expect(loggerSpy).toHaveBeenCalledWith(
         "POST: /auth/redirects Invalid redirect URL:",
       );
-      expect(loggerSpy.mock.calls[1]?.[0]).toHaveProperty("message");
+      // The error as text, never the object
+      expect(
+        loggerSpy.mock.calls.every(([content]) => typeof content === "string"),
+      ).toBe(true);
       expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
       loggerSpy.mockRestore();
     });
@@ -2886,6 +2968,7 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
 
       const response = await supertest(app)
         .post("/auth/redirects")
+        .set("Origin", REDIRECT_CALLER)
         .send({ url: "http://allowed-origin.com/dashboard" });
 
       expect(response.status).toBe(HttpStatusCodes.OK);
@@ -3232,6 +3315,7 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
 
       const response = await supertest(app)
         .post("/auth/redirects")
+        .set("Origin", REDIRECT_CALLER)
         .send({ url: "https://allowed-origin.com/#/users" });
 
       expect(response.status).toBe(HttpStatusCodes.OK);

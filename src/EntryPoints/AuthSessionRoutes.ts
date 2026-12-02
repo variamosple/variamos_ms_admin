@@ -6,6 +6,7 @@ import {
   validateToken,
 } from "@variamosple/variamos-security";
 import type { RequestHandler, Response, Router } from "express";
+import { isAllowedOrigin } from "#src/common/allowedOrigins.js";
 import { describeError } from "#src/common/describeError.js";
 import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import { isLocalDevOrigin } from "#src/common/localDevOrigins.js";
@@ -173,6 +174,18 @@ const setRedirect =
     if (!body) return;
     const { url } = body;
 
+    // The page to go back to is set by a page of ours only: another site
+    // could otherwise send a visitor elsewhere after sign-in (FRS-22)
+    const origin = request.headers.origin;
+    if (!origin || !isAllowedOrigin(origin)) {
+      res
+        .status(HttpStatusCodes.FORBIDDEN)
+        .json(
+          response.withError(DomainErrorCodes.FORBIDDEN, "Origin not allowed."),
+        );
+      return;
+    }
+
     if (!url) {
       res.status(200).json(response);
       return;
@@ -185,7 +198,6 @@ const setRedirect =
       isAllowed = isAllowedRedirect(redirect);
     } catch (error) {
       logger.err(`POST: ${AUTH_ROUTE}/redirects Invalid redirect URL:`);
-      logger.err(error);
       logger.err(describeError(error));
     }
 

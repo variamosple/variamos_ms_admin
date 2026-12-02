@@ -31,7 +31,11 @@ import {
 } from "./authWeb.js";
 
 // The settings of the test environment; a test may change one of them
-const web = webSettingsFromEnv().auth;
+// Google sign-in is refused without a client identifier (AUTH-17)
+const web = {
+  ...webSettingsFromEnv().auth,
+  googleClientId: "test-google-client",
+};
 
 // Google posts the same random value as a cookie of our domain and in the
 // body; the callback refuses a sign-in without it (EV-70 lot 5)

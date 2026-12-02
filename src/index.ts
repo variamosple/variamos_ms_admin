@@ -18,6 +18,7 @@ import EnvVars from "#src/common/EnvVars.js";
 import { checkLocalDevOrigins } from "#src/common/localDevOrigins.js";
 import { NodeEnvs } from "#src/common/misc.js";
 import { checkSecrets } from "#src/common/requiredSecrets.js";
+import { checkSignInSettings } from "#src/common/signInSettings.js";
 import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import { MailServiceInstance } from "./CompositionAdapters.js";
 import { BackgroundTasks, BackupAlertsInstance } from "./CompositionAlerts.js";
@@ -69,6 +70,18 @@ const secrets = checkSecrets(process.env, EnvVars.NodeEnv);
 for (const warning of secrets.warnings) logger.warn(`[CONFIG] ${warning}`);
 if (secrets.errors.length > 0) {
   for (const error of secrets.errors) {
+    logger.err(`[CONFIG] ${error}, the server does not start`);
+  }
+  process.exit(1);
+}
+
+// The session cookie and the Google sign-in (INF-03, AUTH-17)
+const signInSettings = checkSignInSettings(process.env, EnvVars.NodeEnv);
+for (const warning of signInSettings.warnings) {
+  logger.warn(`[CONFIG] ${warning}`);
+}
+if (signInSettings.errors.length > 0) {
+  for (const error of signInSettings.errors) {
     logger.err(`[CONFIG] ${error}, the server does not start`);
   }
   process.exit(1);

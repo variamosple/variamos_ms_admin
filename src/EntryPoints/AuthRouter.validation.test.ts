@@ -35,7 +35,11 @@ import { webSettingsFromEnv } from "#src/webSettings.js";
 import { AUTH_ROUTE, createAuthRouter } from "./AuthRouter.js";
 
 // The settings of the test environment; a test may change one of them
-const web = webSettingsFromEnv().auth;
+// Google sign-in is refused without a client identifier (AUTH-17)
+const web = {
+  ...webSettingsFromEnv().auth,
+  googleClientId: "test-google-client",
+};
 
 const auth = mock<UserAuthUseCase>();
 const password = mock<UserPasswordUseCase>();

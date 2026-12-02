@@ -28,6 +28,11 @@ import {
   errorResponse,
   hideInternalErrorMessages,
 } from "#src/EntryPoints/errorResponse.js";
+import {
+  formOnlyOnGoogleCallback,
+  GOOGLE_CALLBACK_PATH,
+  nullOriginOnlyOnGoogleCallback,
+} from "#src/EntryPoints/formAndNullOrigin.js";
 import { requestLog } from "#src/EntryPoints/requestLog.js";
 import { createUploadsRouter } from "#src/EntryPoints/UploadsRouter.js";
 
@@ -54,7 +59,9 @@ export function createServer(baseRouter: Router) {
 
   // Basic middleware
   app.use(express.json());
-  app.use(express.urlencoded({ extended: true }));
+  // Google posts its sign-in as a form: the only route that reads one
+  // (AUTH-08); anywhere else a form body is refused below
+  app.use(GOOGLE_CALLBACK_PATH, express.urlencoded({ extended: false }));
   app.use(cookieParser(EnvVars.CookieProps.Secret));
 
   const corsOptions = {
@@ -64,9 +71,9 @@ export function createServer(baseRouter: Router) {
     ) => {
       // Same-origin request, or a client that is not a browser
       if (!origin) return callback(null, true);
-      // Sandboxed frame or data: page: served, but without CORS headers, so
-      // the page cannot read the response (EV-75). A sign-in that comes back
-      // from Google can carry this origin: it must not be refused.
+      // Sandboxed frame, data: page or no referrer: served without CORS
+      // headers, so the page cannot read the response (EV-75). A write is
+      // refused below, but on the Google callback, which can carry it.
       if (origin === "null") return callback(null, false);
 
       if (isAllowedOrigin(origin)) {
@@ -81,6 +88,8 @@ export function createServer(baseRouter: Router) {
   };
 
   app.use(cors(corsOptions));
+  app.use(nullOriginOnlyOnGoogleCallback);
+  app.use(formOnlyOnGoogleCallback);
 
   // Security headers in every environment, so that development and the
   // tests run with what production sends (EV-75 lot 4)
