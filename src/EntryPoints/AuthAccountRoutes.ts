@@ -3,7 +3,10 @@ import type { RequestHandler, Router } from "express";
 import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
-import { PasswordUpdate } from "#src/Domain/User/Entity/PasswordUpdate.js";
+import {
+  PasswordUpdate,
+  WRONG_CURRENT_PASSWORD,
+} from "#src/Domain/User/Entity/PasswordUpdate.js";
 import { PersonalInformationUpdate } from "#src/Domain/User/Entity/PersonalInformationUpdate.js";
 import { signedInUser } from "./actor.js";
 import type { AuthContext } from "./authContext.js";
@@ -17,6 +20,7 @@ import {
 } from "./authRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
+import { passwordChangeLimiter, WRONG_PASSWORD_LOCAL } from "./RateLimits.js";
 import { readBody } from "./requestBody.js";
 
 const signUp =
@@ -127,6 +131,9 @@ const updatePassword =
       const response = await userManagementUseCase.updatePassword(
         new RequestModel(transactionId, passwordUpdate),
       );
+      // Counted by passwordChangeLimiter
+      res.locals[WRONG_PASSWORD_LOCAL] =
+        response.message === WRONG_CURRENT_PASSWORD;
 
       const status = mapDomainErrorToHttpStatus(response.errorCode);
       res.status(status).json(response);
@@ -247,6 +254,7 @@ export function addAccountRoutes(router: Router, ctx: AuthContext): void {
   router.put(
     "/password-update",
     hasPermissions(["my-account::update"]),
+    passwordChangeLimiter(),
     updatePassword(ctx),
   );
   router.get("/password-policy", passwordPolicy(ctx));

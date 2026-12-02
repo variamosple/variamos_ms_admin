@@ -1,5 +1,11 @@
 /** Longest accepted password (NIST SP 800-63B: accept at least 64). */
 export const PASSWORD_MAX_LENGTH = 64;
+/**
+ * bcrypt reads the first 72 bytes only: a longer password would share its
+ * hash with every password that starts the same way (AUTH-14). A letter
+ * outside ASCII takes two to four bytes.
+ */
+export const PASSWORD_MAX_BYTES = 72;
 /** The configured minimum never goes below this. */
 export const PASSWORD_MIN_LENGTH_FLOOR = 8;
 
@@ -86,6 +92,8 @@ export class PasswordPolicy {
     const length = [...password].length;
     if (length < this.minLength || length > this.maxLength)
       broken.push("length");
+    if (new TextEncoder().encode(password).length > PASSWORD_MAX_BYTES)
+      broken.push("bytes");
     if (this.requireLowercase && !/\p{Ll}/u.test(password))
       broken.push("lowercase");
     if (this.requireUppercase && !/\p{Lu}/u.test(password))
@@ -96,6 +104,10 @@ export class PasswordPolicy {
     }
     return broken;
   }
+
+  /** Said after the rule when a password is longer than bcrypt reads. */
+  public static readonly BYTES_NOTE =
+    `Accented letters and symbols count as several characters: at most ${PASSWORD_MAX_BYTES} bytes are accepted.`;
 
   /** The rule in one sentence, as shown to the user. */
   public describe(): string {

@@ -36,12 +36,17 @@ export const isGoogleAuthoritative = (profile: GoogleProfile): boolean =>
 
 export type GoogleAccountMatch =
   | { kind: "linked" }
-  | { kind: "by-email"; hasPassword: boolean }
+  | {
+      kind: "by-email";
+      hasPassword: boolean;
+      /** Whether the account was signed in to since it was made. */
+      signedInSinceCreation: boolean;
+    }
   | { kind: "none" };
 
 export type GoogleSignInDecision =
   | { action: "sign-in" }
-  | { action: "link" }
+  | { action: "link"; dropPassword: boolean }
   | { action: "create" }
   | { action: "refuse"; reason: GoogleSignInRefusal };
 
@@ -55,6 +60,12 @@ export type GoogleSignInDecision =
  *   changed hands does not open someone else's account;
  * - without any account, one is created and linked.
  * An address Google has not verified opens nothing.
+ *
+ * Sign-up does not check the address: anyone may have set the password of
+ * an account found by its address. When Google vouches for the address and
+ * the account was never signed in to, that password is dropped as the
+ * account is linked (AUTH-07); its owner can set one again through the
+ * forgotten password link, which goes to that address.
  */
 export const decideGoogleSignIn = (
   profile: GoogleProfile,
@@ -65,7 +76,31 @@ export const decideGoogleSignIn = (
   }
   if (match.kind === "linked") return { action: "sign-in" };
   if (match.kind === "none") return { action: "create" };
-  return isGoogleAuthoritative(profile) || !match.hasPassword
-    ? { action: "link" }
-    : { action: "refuse", reason: "google_password_account" };
+  if (!match.hasPassword) return { action: "link", dropPassword: false };
+  if (!isGoogleAuthoritative(profile)) {
+    return { action: "refuse", reason: "google_password_account" };
+  }
+  return { action: "link", dropPassword: !match.signedInSinceCreation };
+};
+
+/**
+ * Sign-up stamps the creation and the last sign-in a few milliseconds
+ * apart: a gap below this is no sign-in.
+ */
+export const SIGN_UP_STAMP_MS = 1000;
+
+/**
+ * Whether an account was signed in to after it was made. Unknown dates
+ * answer as follows: no last sign-in is none; a sign-in without a creation
+ * date may be one, so it counts.
+ */
+export const signedInSinceCreation = (account: {
+  createdAt?: Date | null;
+  lastLogin?: Date | null;
+}): boolean => {
+  if (!account.lastLogin) return false;
+  if (!account.createdAt) return true;
+  return (
+    account.lastLogin.getTime() - account.createdAt.getTime() > SIGN_UP_STAMP_MS
+  );
 };

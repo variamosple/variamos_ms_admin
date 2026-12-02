@@ -1,4 +1,4 @@
-import { PasswordPolicy } from "./PasswordPolicy.js";
+import { PASSWORD_MAX_BYTES, PasswordPolicy } from "./PasswordPolicy.js";
 
 describe("PasswordPolicy", () => {
   const policy = (
@@ -55,6 +55,35 @@ describe("PasswordPolicy", () => {
 
   it("counts characters, not UTF-16 units", () => {
     expect(policy({}).violations("Café1!Bar🔒")).toEqual([]);
+  });
+
+  describe("bounds a password to the 72 bytes bcrypt reads (AUTH-14)", () => {
+    // 2 bytes each in UTF-8: 36 of them fill the 72 bytes
+    const accented = (count: number) => `Aa1!${"é".repeat(count - 4)}`;
+
+    it("accepts 72 bytes", () => {
+      const password = `${accented(4)}${"é".repeat(34)}`;
+      expect(new TextEncoder().encode(password).length).toBe(
+        PASSWORD_MAX_BYTES,
+      );
+      expect(policy({}).violations(password)).toEqual([]);
+    });
+
+    it("refuses 73 bytes under 64 characters", () => {
+      const password = `${accented(4)}${"é".repeat(34)}x`;
+      expect([...password].length).toBeLessThanOrEqual(64);
+      expect(policy({}).violations(password)).toEqual(["bytes"]);
+    });
+
+    it("refuses 64 characters of four bytes each", () => {
+      expect(policy({}).violations(`Aa1!${"🔒".repeat(60)}`)).toEqual([
+        "bytes",
+      ]);
+    });
+
+    it("leaves 64 ASCII characters alone", () => {
+      expect(policy({}).violations(`Aa1!${"x".repeat(60)}`)).toEqual([]);
+    });
   });
 
   it("states the configured length", () => {

@@ -1,4 +1,4 @@
-import { QueryTypes } from "sequelize";
+import { QueryTypes, type Transaction } from "sequelize";
 import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
@@ -112,7 +112,12 @@ export class UserSignInRepositoryImpl implements IUserSignInRepository {
       where: "email" in by ? { email: by.email } : { id: by.id },
     });
     return dbUser
-      ? { user: accountOf(dbUser), passwordHash: dbUser.password || null }
+      ? {
+          user: accountOf(dbUser),
+          passwordHash: dbUser.password || null,
+          createdAt: dbUser.createdAt ?? null,
+          lastLogin: dbUser.lastLogin ?? null,
+        }
       : null;
   }
 
@@ -200,13 +205,31 @@ export class UserSignInRepositoryImpl implements IUserSignInRepository {
   public async linkGoogleIdentity(
     userId: string,
     googleSub: string,
+    unusedPasswordHash?: string,
   ): Promise<void> {
     // Two first sign-ins at once both try: the first link stays
-    await VARIAMOS_ORM.query(
-      `INSERT INTO "${DB_SCHEMA}"."user_google_identity" ("google_sub", "user_id")
-       VALUES (:googleSub, :userId)
-       ON CONFLICT DO NOTHING`,
-      { replacements: { googleSub, userId } },
-    );
+    const link = (transaction?: Transaction) =>
+      VARIAMOS_ORM.query(
+        `INSERT INTO "${DB_SCHEMA}"."user_google_identity" ("google_sub", "user_id")
+         VALUES (:googleSub, :userId)
+         ON CONFLICT DO NOTHING`,
+        {
+          replacements: { googleSub, userId },
+          ...(transaction && { transaction }),
+        },
+      );
+    if (!unusedPasswordHash) {
+      await link();
+      return;
+    }
+    await VARIAMOS_ORM.transaction(async (transaction) => {
+      await link(transaction);
+      // Compared as text: user.id is text in production (ADR-0094)
+      await VARIAMOS_ORM.query(
+        `UPDATE "${DB_SCHEMA}"."user" SET "password" = NULL
+         WHERE "id"::text = :userId AND "password" = :unusedPasswordHash`,
+        { replacements: { userId, unusedPasswordHash }, transaction },
+      );
+    });
   }
 }

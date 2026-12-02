@@ -10,6 +10,9 @@ import type { UserRegistration } from "./Entity/UserRegistration.js";
 export interface PasswordAccount {
   user: User;
   passwordHash: string | null;
+  /** When the account was made, and last signed in to (AUTH-07). */
+  createdAt?: Date | null;
+  lastLogin?: Date | null;
 }
 
 /** Sign-up and sign-in, with a password or with Google. */
@@ -29,6 +32,14 @@ export interface IUserSignInRepository {
   findOrCreateUser(request: RequestModel<User>): Promise<ResponseModel<User>>;
   /** The account linked to this Google account, with its state; null if none. */
   findGoogleAccount(googleSub: string): Promise<User | null>;
-  /** Links an account to its Google account; an existing link is kept. */
-  linkGoogleIdentity(userId: string, googleSub: string): Promise<void>;
+  /**
+   * Links an account to its Google account; an existing link is kept. With
+   * `unusedPasswordHash`, the password is removed in the same transaction,
+   * only if it still has that hash: one set meanwhile stays.
+   */
+  linkGoogleIdentity(
+    userId: string,
+    googleSub: string,
+    unusedPasswordHash?: string,
+  ): Promise<void>;
 }

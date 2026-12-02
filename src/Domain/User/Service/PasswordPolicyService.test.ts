@@ -116,4 +116,21 @@ describe("PasswordPolicyService", () => {
       checkNewPassword(service, logger, "LongEnough12!", "Sign-up"),
     ).resolves.toBeNull();
   });
+
+  it("checkNewPassword says why a password too long in bytes is refused (AUTH-14)", async () => {
+    const service = new PasswordPolicyService(repositoryWith({}), logger);
+
+    const refusal = await checkNewPassword(
+      service,
+      logger,
+      `Aa1!${"é".repeat(40)}`,
+      "Sign-up",
+    );
+
+    expect(refusal).toContain("between 8 and 64");
+    expect(refusal).toContain("at most 72 bytes");
+    expect(logger.info).toHaveBeenCalledWith(
+      "[PASSWORD POLICY] Sign-up refused: bytes",
+    );
+  });
 });

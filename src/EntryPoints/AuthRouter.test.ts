@@ -1506,6 +1506,38 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
       expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
     });
 
+    it("counts a wrong current password toward the limit, not a refused new one (AUTH-09)", async () => {
+      const send = () =>
+        supertest(app).put("/auth/password-update").send({
+          currentPassword: "OldPassword123!",
+          newPassword: "NewPassword123!",
+          passwordConfirmation: "NewPassword123!",
+        });
+      const remaining = (response: supertest.Response) =>
+        /r=(\d+)/.exec(String(response.headers.ratelimit))?.[1];
+      const answer = (message: string) =>
+        (
+          UserManagementUseCase.prototype.updatePassword as Mock
+        ).mockResolvedValue(
+          new ResponseModel("passwordUpdate").withError(
+            DomainErrorCodes.INVALID_INPUT,
+            message,
+          ),
+        );
+
+      answer("Current password is incorrect.");
+      const first = await send();
+      answer("Password must be between 8 and 64 characters long.");
+      const second = await send();
+      const third = await send();
+
+      expect(first.status).toBe(HttpStatusCodes.BAD_REQUEST);
+      expect(remaining(first)).toMatch(/^\d+$/);
+      // The wrong password stays counted; the refused new one is given back
+      expect(Number(remaining(third))).toBe(Number(remaining(second)));
+      expect(Number(remaining(second))).toBe(Number(remaining(first)) - 1);
+    });
+
     it("should return 500 when updatePassword throws an exception", async () => {
       (
         UserManagementUseCase.prototype.updatePassword as Mock

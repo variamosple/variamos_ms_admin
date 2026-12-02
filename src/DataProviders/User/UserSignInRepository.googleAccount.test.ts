@@ -51,3 +51,52 @@ describe("UserSignInRepositoryImpl.findGoogleAccount", () => {
     expect(await repository.findGoogleAccount("google-sub")).toBeNull();
   });
 });
+
+describe("UserSignInRepositoryImpl.linkGoogleIdentity (AUTH-07)", () => {
+  const repository = new UserSignInRepositoryImpl({
+    hash: vi.fn(),
+    compare: vi.fn(),
+  } as never);
+  const transaction = { id: "t" };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("links without touching the password", async () => {
+    const query = vi
+      .spyOn(VARIAMOS_ORM, "query")
+      .mockResolvedValue([[], 0] as never);
+    const open = vi.spyOn(VARIAMOS_ORM, "transaction");
+
+    await repository.linkGoogleIdentity("u1", "google-sub");
+
+    expect(open).not.toHaveBeenCalled();
+    expect(query).toHaveBeenCalledOnce();
+    expect(query.mock.calls[0]?.[0]).toContain("user_google_identity");
+  });
+
+  it("links and removes the unused password in one transaction, only if unchanged", async () => {
+    const query = vi
+      .spyOn(VARIAMOS_ORM, "query")
+      .mockResolvedValue([[], 0] as never);
+    vi.spyOn(VARIAMOS_ORM, "transaction").mockImplementation(((
+      work: (t: unknown) => Promise<unknown>,
+    ) => work(transaction)) as never);
+
+    await repository.linkGoogleIdentity("u1", "google-sub", "old-hash");
+
+    const calls = query.mock.calls as [string, Record<string, unknown>][];
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.[1]).toMatchObject({ transaction });
+    const [sql, options] = calls[1] ?? [];
+    expect(sql).toContain('SET "password" = NULL');
+    // Compared as text: user.id is text in production (ADR-0094)
+    expect(sql).toContain('"id"::text = :userId');
+    expect(sql).toContain('"password" = :unusedPasswordHash');
+    expect(options).toEqual({
+      replacements: { userId: "u1", unusedPasswordHash: "old-hash" },
+      transaction,
+    });
+  });
+});

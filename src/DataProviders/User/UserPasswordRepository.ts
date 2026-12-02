@@ -5,7 +5,10 @@ import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { errorName } from "#src/Domain/Core/Error/errorMessage.js";
 import { accountRefusalOf } from "#src/Domain/User/Entity/AccountAccess.js";
-import type { PasswordUpdate } from "#src/Domain/User/Entity/PasswordUpdate.js";
+import {
+  type PasswordUpdate,
+  WRONG_CURRENT_PASSWORD,
+} from "#src/Domain/User/Entity/PasswordUpdate.js";
 import type {
   IUserPasswordRepository,
   PasswordResetOutcome,
@@ -51,7 +54,7 @@ export class UserPasswordRepositoryImpl implements IUserPasswordRepository {
       if (!passwordMatch) {
         return response.withError(
           DomainErrorCodes.INVALID_INPUT,
-          "Current password is incorrect.",
+          WRONG_CURRENT_PASSWORD,
         );
       }
 
@@ -65,6 +68,7 @@ export class UserPasswordRepositoryImpl implements IUserPasswordRepository {
           { where: { id: dbUser.id }, transaction },
         );
         await this.forgetTrustedDevices(String(dbUser.id), transaction);
+        await this.closeResetLinks(String(dbUser.id), transaction);
       });
     } catch (error) {
       logger.err("Error in updateUserPassword:");
@@ -88,6 +92,22 @@ export class UserPasswordRepositoryImpl implements IUserPasswordRepository {
   ): Promise<void> {
     await VARIAMOS_ORM.query(
       `DELETE FROM "${DB_SCHEMA}"."user_mfa_trusted_device" WHERE "user_id" = :userId`,
+      { replacements: { userId }, transaction },
+    );
+  }
+
+  /**
+   * A new password closes every reset link of the account still open: one
+   * left in a mailbox can no longer choose another password (AUTH-09,
+   * INF-16). user_id is text, as the id it is given.
+   */
+  private async closeResetLinks(
+    userId: string,
+    transaction: Transaction,
+  ): Promise<void> {
+    await VARIAMOS_ORM.query(
+      `UPDATE "${DB_SCHEMA}"."password_reset_tokens" SET "used_at" = NOW()
+       WHERE "user_id" = :userId AND "used_at" IS NULL`,
       { replacements: { userId }, transaction },
     );
   }
@@ -219,6 +239,7 @@ export class UserPasswordRepositoryImpl implements IUserPasswordRepository {
         { where: { id: userId }, transaction },
       );
       await this.forgetTrustedDevices(userId, transaction);
+      await this.closeResetLinks(userId, transaction);
 
       await transaction.commit();
       return "reset";
