@@ -1,4 +1,5 @@
 import express from "express";
+import { Op } from "sequelize";
 import supertest from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
@@ -30,12 +31,14 @@ vi.mock("@variamosple/variamos-security", () => ({
 vi.mock("#src/DataProviders/User/User.js", () => ({
   UserModel: {
     findAll: vi.fn(),
+    findAndCountAll: vi.fn(),
   },
 }));
 
 vi.mock("#src/DataProviders/Role/Role.js", () => ({
   RoleModel: {
     findAll: vi.fn(),
+    findAndCountAll: vi.fn(),
   },
 }));
 
@@ -615,6 +618,154 @@ describe("AdminNotificationsRouter Integration Tests", () => {
         errorCode: "TOO_MANY_REQUESTS",
       });
       expect(UserModel.findAll).not.toHaveBeenCalled();
+    });
+  });
+
+  // The choice of the recipients under the permission to send (FEA-11)
+  describe("GET /v1/admin/notifications/recipients/users (FEA-11)", () => {
+    const found = (rows: object[], count = rows.length) =>
+      vi
+        .mocked(UserModel.findAndCountAll)
+        .mockResolvedValue({ rows, count } as never);
+    const queryOf = () =>
+      vi.mocked(UserModel.findAndCountAll).mock.calls[0]?.[0] as {
+        attributes: string[];
+        where: Record<string | symbol, unknown>;
+        limit: number;
+        offset: number;
+      };
+
+    it("gives the active accounts, their address masked", async () => {
+      found(
+        [
+          {
+            id: "u-1",
+            name: "Ana",
+            user: "ana",
+            email: "ana.lopez@example.org",
+          },
+          { id: "u-2", name: "Bo", user: "bo", email: "bo@example.org" },
+        ],
+        42,
+      );
+
+      const response = await supertest(app)
+        .get("/v1/admin/notifications/recipients/users")
+        .query({ search: " an ", pageNumber: "2" });
+
+      expect(response.status).toBe(HttpStatusCodes.OK);
+      expect(response.body).toEqual({
+        transactionId: "searchNotificationRecipientUsers",
+        totalCount: 42,
+        data: [
+          { id: "u-1", name: "Ana", user: "ana", email: "an•••@example.org" },
+          { id: "u-2", name: "Bo", user: "bo", email: "b•••@example.org" },
+        ],
+      });
+      const query = queryOf();
+      expect(query.attributes).toEqual(["id", "name", "user", "email"]);
+      expect(query.where).toMatchObject({ isDeleted: false, isEnabled: true });
+      expect(query.where[Op.or]).toEqual([
+        { name: { [Op.iLike]: "%an%" } },
+        { user: { [Op.iLike]: "%an%" } },
+      ]);
+      expect(query).toMatchObject({ limit: 20, offset: 20 });
+    });
+
+    it("searches the name and the user name, never the address", async () => {
+      found([]);
+
+      await supertest(app)
+        .get("/v1/admin/notifications/recipients/users")
+        .query({ search: "ana@example.org" });
+
+      expect(queryOf().where[Op.or]).toEqual([
+        { name: { [Op.iLike]: "%ana@example.org%" } },
+        { user: { [Op.iLike]: "%ana@example.org%" } },
+      ]);
+    });
+
+    it("lists every active account without a search", async () => {
+      found([]);
+
+      await supertest(app).get("/v1/admin/notifications/recipients/users");
+
+      expect(Object.getOwnPropertySymbols(queryOf().where)).toEqual([]);
+    });
+
+    it.each([
+      [{ pageSize: "101" }, "pageNumber and pageSize"],
+      [{ pageNumber: "0" }, "pageNumber and pageSize"],
+      [{ search: "x".repeat(101) }, "search is at most 100 characters."],
+    ])("refuses the query %j", async (query, message) => {
+      const response = await supertest(app)
+        .get("/v1/admin/notifications/recipients/users")
+        .query(query);
+
+      expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+      expect(response.body.message).toContain(message);
+      expect(UserModel.findAndCountAll).not.toHaveBeenCalled();
+    });
+
+    it("answers 500 when the accounts cannot be read", async () => {
+      vi.mocked(UserModel.findAndCountAll).mockRejectedValue(
+        new Error("db down"),
+      );
+
+      const response = await supertest(app).get(
+        "/v1/admin/notifications/recipients/users",
+      );
+
+      expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
+    });
+  });
+
+  describe("GET /v1/admin/notifications/recipients/roles (FEA-11)", () => {
+    it("gives the id and the name of the roles", async () => {
+      vi.mocked(RoleModel.findAndCountAll).mockResolvedValue({
+        rows: [
+          { id: 1, name: "Admin" },
+          { id: 4, name: "Teacher" },
+        ],
+        count: 2,
+      } as never);
+
+      const response = await supertest(app).get(
+        "/v1/admin/notifications/recipients/roles",
+      );
+
+      expect(response.status).toBe(HttpStatusCodes.OK);
+      expect(response.body).toEqual({
+        transactionId: "queryNotificationRecipientRoles",
+        totalCount: 2,
+        data: [
+          { id: 1, name: "Admin" },
+          { id: 4, name: "Teacher" },
+        ],
+      });
+      expect(RoleModel.findAndCountAll).toHaveBeenCalledWith(
+        expect.objectContaining({
+          attributes: ["id", "name"],
+          limit: 100,
+          offset: 0,
+        }),
+      );
+    });
+
+    it("refuses a page that is not valid", async () => {
+      const response = await supertest(app)
+        .get("/v1/admin/notifications/recipients/roles")
+        .query({ pageSize: "1000" });
+
+      expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+      expect(RoleModel.findAndCountAll).not.toHaveBeenCalled();
+    });
+
+    it("allows 600 searches an hour per account", () => {
+      expect(RATE_LIMITS.recipientSearchPerAccount).toEqual({
+        windowMs: 60 * 60 * 1000,
+        limit: 600,
+      });
     });
   });
 

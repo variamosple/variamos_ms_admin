@@ -50,6 +50,8 @@ export const RATE_LIMITS = {
   notificationDispatchPerAccount: { windowMs: HOUR_MS, limit: 10 },
   // Asked before each dispatch is confirmed
   recipientCountPerAccount: { windowMs: HOUR_MS, limit: 120 },
+  // The choice of the recipients, once the typing pauses (FEA-11)
+  recipientSearchPerAccount: { windowMs: HOUR_MS, limit: 600 },
 } as const;
 
 /** The limits counted per signed-in account (ADM-N38). */
@@ -58,7 +60,8 @@ export type AccountRateLimit =
   | "notificationTokenPerAccount"
   | "recoveryLinkPerAccount"
   | "notificationDispatchPerAccount"
-  | "recipientCountPerAccount";
+  | "recipientCountPerAccount"
+  | "recipientSearchPerAccount";
 
 const addressKey = (req: Request) => ipKeyGenerator(req.ip ?? "");
 
