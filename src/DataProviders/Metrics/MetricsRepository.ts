@@ -41,15 +41,14 @@ const METRICS_FUNCTIONS = new Map<string, string>([
     `${DB_SCHEMA}.get_activity_over_time_metrics(:startDate, :endDate)`,
   ],
   ["sign_ins", `${DB_SCHEMA}.get_sign_ins_metrics(:startDate, :endDate)`],
-  // Alone, a grid gives UTC hours; the page reads it in its own zone
-  // through get_metrics
+  // The hours of a grid in the zone asked, UTC without one (MET-22)
   [
     "sign_ins_by_hour",
-    `${DB_SCHEMA}.get_sign_ins_by_hour_metrics(:startDate, :endDate, 'UTC')`,
+    `${DB_SCHEMA}.get_sign_ins_by_hour_metrics(:startDate, :endDate, COALESCE(:timeZone, 'UTC'))`,
   ],
   [
     "visits_by_hour",
-    `${DB_SCHEMA}.get_visits_by_hour_metrics(:startDate, :endDate, 'UTC')`,
+    `${DB_SCHEMA}.get_visits_by_hour_metrics(:startDate, :endDate, COALESCE(:timeZone, 'UTC'))`,
   ],
   [
     "new_accounts",

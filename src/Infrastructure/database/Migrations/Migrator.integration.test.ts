@@ -52,6 +52,7 @@ import {
 } from "./0034-bug-original-report.js";
 import { bugNoteKind } from "./0036-bug-note-kind.js";
 import { GUEST_SECRET_TABLE } from "./0037-guest-secret.js";
+import { yearlyVisitsCountryCode } from "./0038-yearly-visits-country-code.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 import {
   ADMIN_MIGRATIONS,
@@ -1180,11 +1181,75 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
         { page: "home", count: 3 },
         { page: "list", count: 1 },
       ]);
+    });
+
+    // The map draws a country from its ISO code (EV-147 lot 3, FEA-01): the
+    // answer is the contract the screen reads, in a file it shares
+    const yearlyVisitsContract: unknown = JSON.parse(
+      readFileSync(
+        new URL(
+          "../../../EntryPoints/contracts/fixtures/yearly-visits.contract.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+
+    it("gives the visits by country with their ISO code, NULL for the unknown (0038)", async () => {
+      // A code that "country" does not know, removed by the rollback
+      const transaction = await sequelize.transaction();
+      const unknown = await (async () => {
+        try {
+          await sequelize.query(
+            `INSERT INTO "${S}".page_visit VALUES ('home', 'u9', '2026-10-01', 'XX')`,
+            { transaction },
+          );
+          const [row] = await sequelize.query<{
+            char_data: { data: unknown };
+          }>(`SELECT char_data FROM "${S}".get_yearly_visits_metrics()`, {
+            type: QueryTypes.SELECT,
+            transaction,
+          });
+          return row?.char_data.data;
+        } finally {
+          await transaction.rollback();
+        }
+      })();
+
+      expect(unknown).toEqual(yearlyVisitsContract);
       expect(await chartOf("get_yearly_visits_metrics()")).toEqual({
+        "2025": [[null, 1]],
+        "2026": [
+          ["CO", 2],
+          ["FR", 2],
+        ],
+      });
+    });
+
+    it("gives the country names again when 0038 is reverted", async () => {
+      const context = { sequelize, schema: S };
+      await yearlyVisitsCountryCode.down?.({
+        name: yearlyVisitsCountryCode.name,
+        context,
+      });
+      const names = await chartOf("get_yearly_visits_metrics()");
+      await yearlyVisitsCountryCode.up({
+        name: yearlyVisitsCountryCode.name,
+        context,
+      });
+
+      expect(names).toEqual({
         "2025": [["NO COUNTRY", 1]],
         "2026": [
           ["Colombia", 2],
           ["France", 2],
+        ],
+      });
+      expect(await chartOf("get_yearly_visits_metrics()")).toEqual({
+        "2025": [[null, 1]],
+        "2026": [
+          ["CO", 2],
+          ["FR", 2],
         ],
       });
     });
