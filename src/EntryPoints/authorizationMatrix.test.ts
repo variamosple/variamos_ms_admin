@@ -120,6 +120,7 @@ const GUARDED: Record<string, string> = {
 const PUBLIC = new Set([
   // Signing in, out and up, and the recovery of a password
   "POST /auth/sign-in",
+  "GET /auth/sign-in/mfa",
   "POST /auth/sign-in/mfa",
   "POST /auth/sign-up",
   "POST /auth/logout",

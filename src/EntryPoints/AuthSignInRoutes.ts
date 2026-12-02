@@ -279,6 +279,42 @@ const signInMfa =
     }
   };
 
+/**
+ * The step of the second factor, for the page that asks the code: whether a
+ * sign-in waits for it, and how many days the browser may be trusted (0
+ * when the option is off). The page takes the duration from here rather
+ * than from its address, which anyone can write (FRS-14). Without a
+ * pending sign-in, 401: the page goes back to the password.
+ */
+const pendingMfaSignIn =
+  (ctx: AuthContext): RequestHandler =>
+  async (req, res) => {
+    const { mfaSignIn } = ctx;
+    const transactionId = "pendingSignInMfa";
+    const response = new ResponseModel<SingInResponse>(transactionId);
+    const pendingToken = queryText(req.cookies?.[MFA_PENDING_COOKIE]);
+    try {
+      if (!pendingToken || !mfaSignIn.pendingUser(pendingToken)) {
+        res
+          .status(HttpStatusCodes.UNAUTHORIZED)
+          .json(
+            response.withError(
+              DomainErrorCodes.UNAUTHORIZED_ACCESS,
+              "No sign-in waits for a code.",
+            ),
+          );
+        return;
+      }
+      response.data = {
+        mfaRequired: true,
+        trustedDeviceDays: await mfaSignIn.trustedDeviceDays(),
+      };
+      res.status(HttpStatusCodes.OK).json(response);
+    } catch (err) {
+      sendError(res, err, transactionId);
+    }
+  };
+
 const signInAsGuest =
   (ctx: AuthContext): RequestHandler =>
   async (req, res) => {
@@ -340,6 +376,7 @@ const signInAsGuest =
 /** Sign-in routes: password, second factor, guest. */
 export function addSignInRoutes(router: Router, ctx: AuthContext): void {
   router.post("/sign-in", signInWithPassword(ctx));
+  router.get("/sign-in/mfa", pendingMfaSignIn(ctx));
   router.post("/sign-in/mfa", signInMfa(ctx));
   router.post("/guest/sign-in", signInAsGuest(ctx));
 }
