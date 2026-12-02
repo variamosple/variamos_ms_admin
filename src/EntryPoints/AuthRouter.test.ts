@@ -64,6 +64,7 @@ import { User } from "#src/Domain/User/Entity/User.js";
 import type { IUserPasswordRepository } from "#src/Domain/User/IUserPasswordRepository.js";
 import type { IUserRepository } from "#src/Domain/User/IUserRepository.js";
 import type { IUserSignInRepository } from "#src/Domain/User/IUserSignInRepository.js";
+import type { IGuestSecretRepository } from "#src/Domain/User/Repository/IGuestSecretRepository.js";
 import type { AccountPasswordService } from "#src/Domain/User/Service/AccountPasswordService.js";
 import { UserAuthUseCase } from "#src/Domain/User/UseCase/UserAuthUseCase.js";
 import { UserManagementUseCase } from "#src/Domain/User/UseCase/UserManagementUseCase.js";
@@ -115,6 +116,10 @@ function errorLogOf(spy: { mock: { calls: unknown[][] } }) {
 }
 
 const SAFE_ERROR_LOG = { errorLine: true, withStack: false };
+
+// A guest kept by the browser, and the secret the admin handed to it (SEC-14)
+const GUEST_ID = "6f1c2e8a-3b4d-4c5e-9f60-718293a4b5c6";
+const GUEST_SECRET = "secret-handed-to-the-guest";
 
 // The page to go back to is set from a page of an allowed origin (FRS-22)
 const REDIRECT_CALLER = "https://allowed-origin.com";
@@ -211,6 +216,7 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
         IUserRepository & IUserSignInRepository & IUserPasswordRepository
       >(),
       roleRepository: mock<IGuestRoleRepository>(),
+      guestSecrets: mock<IGuestSecretRepository>(),
       logger: mock<ILogger>(),
       mailService: mock<IMailService>(),
       config: { adminHomeUri: "https://app.example.com" },
@@ -1205,25 +1211,89 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
 
   describe("POST /auth/guest/sign-in", () => {
     it("should return 200 and set cookie on guest sign in", async () => {
-      const mockUser = User.builder()
-        .setId("guest-123")
-        .setName("Guest")
-        .build();
-      const expectedResponse = new ResponseModel("signInAsGuest").withResponse(
-        mockUser,
-      );
+      const mockUser = User.builder().setId(GUEST_ID).setName("Guest").build();
+      const expectedResponse = new ResponseModel("signInAsGuest").withResponse({
+        user: mockUser,
+        guestSecret: GUEST_SECRET,
+      });
 
       vi.mocked(createJwt).mockResolvedValue("guest-jwt-token");
-      (UserAuthUseCase.prototype.getGuestData as Mock).mockResolvedValue(
+      (UserAuthUseCase.prototype.signInAsGuest as Mock).mockResolvedValue(
         expectedResponse,
       );
 
       const response = await supertest(app)
         .post("/auth/guest/sign-in")
-        .send({ guestId: "guest-123" });
+        .send({ guestId: GUEST_ID });
 
       expect(response.status).toBe(HttpStatusCodes.OK);
       expect(response.headers["set-cookie"]).toBeDefined();
+      // The browser keeps the secret to come back as this guest (SEC-14)
+      expect(response.body.data).toMatchObject({
+        id: GUEST_ID,
+        guestSecret: GUEST_SECRET,
+      });
+    });
+
+    describe("what the browser shows (AUTH-11, SEC-14)", () => {
+      beforeEach(() => {
+        vi.mocked(createJwt).mockResolvedValue("guest-jwt-token");
+        (UserAuthUseCase.prototype.signInAsGuest as Mock).mockResolvedValue(
+          new ResponseModel("signInAsGuest").withResponse({
+            user: User.builder().setId(GUEST_ID).setName("Guest").build(),
+            guestSecret: GUEST_SECRET,
+          }),
+        );
+      });
+
+      it.each([
+        [
+          "a null identifier, as a browser without a kept guest",
+          { guestId: null },
+        ],
+        ["an empty identifier", { guestId: "" }],
+        ["no identifier", {}],
+      ])("asks a new guest for %s", async (_, body) => {
+        const response = await supertest(app)
+          .post("/auth/guest/sign-in")
+          .send(body);
+
+        expect(response.status).toBe(HttpStatusCodes.OK);
+        expect(UserAuthUseCase.prototype.signInAsGuest).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: { guestId: null, guestSecret: null },
+          }),
+        );
+      });
+
+      it("reads the identifier in lowercase, with its secret", async () => {
+        await supertest(app)
+          .post("/auth/guest/sign-in")
+          .send({ guestId: GUEST_ID.toUpperCase(), guestSecret: GUEST_SECRET });
+
+        expect(UserAuthUseCase.prototype.signInAsGuest).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: { guestId: GUEST_ID, guestSecret: GUEST_SECRET },
+          }),
+        );
+      });
+
+      it.each([
+        ["an identifier that is not a UUID", { guestId: "abc" }],
+        ["a number", { guestId: 123 }],
+        [
+          "a secret too long",
+          { guestId: GUEST_ID, guestSecret: "s".repeat(129) },
+        ],
+        ["a secret that is not text", { guestId: GUEST_ID, guestSecret: 42 }],
+      ])("refuses %s with 400", async (_, body) => {
+        const response = await supertest(app)
+          .post("/auth/guest/sign-in")
+          .send(body);
+
+        expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+        expect(UserAuthUseCase.prototype.signInAsGuest).not.toHaveBeenCalled();
+      });
     });
 
     it("should return error code when guest data retrieval fails", async () => {
@@ -1231,25 +1301,25 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
         DomainErrorCodes.INVALID_INPUT,
         "Invalid guest id",
       );
-      (UserAuthUseCase.prototype.getGuestData as Mock).mockResolvedValue(
+      (UserAuthUseCase.prototype.signInAsGuest as Mock).mockResolvedValue(
         expectedResponse,
       );
 
       const response = await supertest(app)
         .post("/auth/guest/sign-in")
-        .send({ guestId: "guest-invalid" });
+        .send({ guestId: GUEST_ID });
 
       expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
     });
 
     it("should return 500 when guest sign-in throws an exception", async () => {
-      (UserAuthUseCase.prototype.getGuestData as Mock).mockRejectedValue(
+      (UserAuthUseCase.prototype.signInAsGuest as Mock).mockRejectedValue(
         new Error("Unexpected error"),
       );
 
       const response = await supertest(app)
         .post("/auth/guest/sign-in")
-        .send({ guestId: "guest-123" });
+        .send({ guestId: GUEST_ID });
 
       expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
     });
@@ -1261,23 +1331,21 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
         configurable: true,
       });
 
-      const mockUser = User.builder()
-        .setId("guest-123")
-        .setName("Guest")
-        .build();
-      const expectedResponse = new ResponseModel("signInAsGuest").withResponse(
-        mockUser,
-      );
+      const mockUser = User.builder().setId(GUEST_ID).setName("Guest").build();
+      const expectedResponse = new ResponseModel("signInAsGuest").withResponse({
+        user: mockUser,
+        guestSecret: GUEST_SECRET,
+      });
 
       vi.mocked(createJwt).mockResolvedValue("guest-jwt-token");
-      (UserAuthUseCase.prototype.getGuestData as Mock).mockResolvedValue(
+      (UserAuthUseCase.prototype.signInAsGuest as Mock).mockResolvedValue(
         expectedResponse,
       );
 
       const response = await supertest(app)
         .post("/auth/guest/sign-in")
         .set("Cookie", ["redirectTo=http://allowed-origin.com/dashboard"])
-        .send({ guestId: "guest-123" });
+        .send({ guestId: GUEST_ID });
 
       expect(response.status).toBe(HttpStatusCodes.OK);
       const body = response.body as { data: { redirect: string } };
@@ -1372,16 +1440,17 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
     it("gives the token to a guest sent back to a listed local page", async () => {
       allowLocalDev("2999-12-31");
       vi.mocked(createJwt).mockResolvedValue("guest-jwt-token");
-      (UserAuthUseCase.prototype.getGuestData as Mock).mockResolvedValue(
-        new ResponseModel("signInAsGuest").withResponse(
-          User.builder().setId("guest-123").setName("Guest").build(),
-        ),
+      (UserAuthUseCase.prototype.signInAsGuest as Mock).mockResolvedValue(
+        new ResponseModel("signInAsGuest").withResponse({
+          user: User.builder().setId(GUEST_ID).setName("Guest").build(),
+          guestSecret: GUEST_SECRET,
+        }),
       );
 
       const response = await supertest(app)
         .post("/auth/guest/sign-in")
         .set("Cookie", ["redirectTo=http://127.0.0.1:3000/"])
-        .send({ guestId: "guest-123" });
+        .send({ guestId: GUEST_ID });
 
       expect(response.status).toBe(HttpStatusCodes.OK);
       const body = response.body as { data: { redirect: string } };
@@ -2876,37 +2945,37 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
       loggerSpy.mockRestore();
     });
 
-    it("should verify transactionId in getGuestData call (Line 534)", async () => {
+    it("passes the transaction to signInAsGuest (Line 534)", async () => {
       const expectedResponse = new ResponseModel("signInAsGuest").withResponse(
         null,
       );
-      (UserAuthUseCase.prototype.getGuestData as Mock).mockResolvedValue(
+      (UserAuthUseCase.prototype.signInAsGuest as Mock).mockResolvedValue(
         expectedResponse,
       );
 
-      await supertest(app).post("/auth/guest/sign-in").send({ guestId: "abc" });
+      await supertest(app)
+        .post("/auth/guest/sign-in")
+        .send({ guestId: GUEST_ID });
 
-      expect(UserAuthUseCase.prototype.getGuestData).toHaveBeenCalledWith(
+      expect(UserAuthUseCase.prototype.signInAsGuest).toHaveBeenCalledWith(
         expect.objectContaining({ transactionId: "signInAsGuest" }),
       );
     });
 
     it("should fallback to HOME_REDIRECT_URI during guest sign-in when redirect is empty (Line 572)", async () => {
-      const mockUser = User.builder()
-        .setId("guest-123")
-        .setName("Guest")
-        .build();
-      const expectedResponse = new ResponseModel("signInAsGuest").withResponse(
-        mockUser,
-      );
+      const mockUser = User.builder().setId(GUEST_ID).setName("Guest").build();
+      const expectedResponse = new ResponseModel("signInAsGuest").withResponse({
+        user: mockUser,
+        guestSecret: GUEST_SECRET,
+      });
       vi.mocked(createJwt).mockResolvedValue("guest-token");
-      (UserAuthUseCase.prototype.getGuestData as Mock).mockResolvedValue(
+      (UserAuthUseCase.prototype.signInAsGuest as Mock).mockResolvedValue(
         expectedResponse,
       );
 
       const response = await supertest(app)
         .post("/auth/guest/sign-in")
-        .send({ guestId: "abc" });
+        .send({ guestId: GUEST_ID });
 
       expect(response.status).toBe(HttpStatusCodes.OK);
       expect(response.body.data.redirect).toBe(web.homeRedirectUri);
@@ -2914,11 +2983,13 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
 
     it("should call logger.err with true flag when guest sign-in throws (Line 577)", async () => {
       const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-      (UserAuthUseCase.prototype.getGuestData as Mock).mockRejectedValue(
+      (UserAuthUseCase.prototype.signInAsGuest as Mock).mockRejectedValue(
         new Error("Guest throw"),
       );
 
-      await supertest(app).post("/auth/guest/sign-in").send({ guestId: "abc" });
+      await supertest(app)
+        .post("/auth/guest/sign-in")
+        .send({ guestId: GUEST_ID });
 
       expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
       loggerSpy.mockRestore();

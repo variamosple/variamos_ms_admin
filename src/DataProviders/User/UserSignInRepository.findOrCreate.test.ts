@@ -22,6 +22,7 @@ describe("Google sign-in (signInWithGoogle)", () => {
   const useCase = new UserAuthUseCase({
     userRepository: repository,
     roleRepository: { queryGuestRole: vi.fn() },
+    guestSecrets: { secretHashOf: vi.fn(), keep: vi.fn(), markUsed: vi.fn() },
     logger: mock<ILogger>(),
     mailService: { sendExistingAccountMail: vi.fn() },
     config: { adminHomeUri: "" },

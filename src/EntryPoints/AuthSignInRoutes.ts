@@ -6,6 +6,7 @@ import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { Credentials } from "#src/Domain/User/Entity/Credentials.js";
+import type { GuestSignIn } from "#src/Domain/User/Entity/GuestSecret.js";
 import type { SingInResponse } from "#src/Domain/User/Entity/SingInResponse.js";
 import type { User } from "#src/Domain/User/Entity/User.js";
 import { recordAccess } from "./accessJournal.js";
@@ -285,12 +286,10 @@ const signInAsGuest =
     const transactionId = "signInAsGuest";
     const body = readBody(guestSignInBody, req, res, transactionId);
     if (!body) return;
-    const { guestId } = body;
-
     try {
       const response = new ResponseModel<SingInResponse>(transactionId);
-      const request = new RequestModel<string>(transactionId, guestId);
-      const guestResponse = await userAuthUseCase.getGuestData(request);
+      const request = new RequestModel<GuestSignIn>(transactionId, body);
+      const guestResponse = await userAuthUseCase.signInAsGuest(request);
 
       if (guestResponse.errorCode) {
         res
@@ -304,7 +303,9 @@ const signInAsGuest =
         return;
       }
 
-      const { id, name, user, email, roles, permissions } = guestResponse.data;
+      const { guestSecret } = guestResponse.data;
+      const { id, name, user, email, roles, permissions } =
+        guestResponse.data.user;
 
       const sessionUser: SessionUser = {
         id: id || "",
@@ -327,6 +328,7 @@ const signInAsGuest =
       response.data = {
         id: id || "",
         redirect: redirect ? redirect.toString() : `${ctx.web.homeRedirectUri}`,
+        guestSecret,
       };
 
       res.status(200).json(response);

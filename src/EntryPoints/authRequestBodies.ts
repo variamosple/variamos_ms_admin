@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GUEST_SECRET_MAX } from "#src/Domain/User/Entity/GuestSecret.js";
 import { TIME_ZONE_MAX } from "#src/Domain/User/Entity/UserPreferences.js";
 import { EMAIL_MAX, NAME_MAX, SECRET_MAX, text } from "./requestBody.js";
 
@@ -50,8 +51,17 @@ export const passwordUpdateBody = z.object({
   passwordConfirmation: text(SECRET_MAX),
 });
 
+// The guest kept by the browser, with the secret the admin handed to it
+// (EV-146, SEC-14). Null, missing or empty: a new guest. An identifier is a
+// UUID, read in lowercase (AUTH-11).
+const emptyAsNull = (value: unknown) => (value === "" ? null : value);
 export const guestSignInBody = z.object({
-  guestId: text(NAME_MAX),
+  guestId: z
+    .preprocess(emptyAsNull, z.uuid().nullish())
+    .transform((id) => id?.toLowerCase() ?? null),
+  guestSecret: z
+    .preprocess(emptyAsNull, z.string().max(GUEST_SECRET_MAX).nullish())
+    .transform((secret) => secret ?? null),
 });
 
 export const redirectBody = z.object({

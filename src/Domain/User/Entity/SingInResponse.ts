@@ -5,4 +5,9 @@ export interface SingInResponse {
   mfaRequired?: boolean;
   /** Days the user may choose not to be asked again; 0 when off. */
   trustedDeviceDays?: number;
+  /**
+   * The secret of a guest, to show with its identifier at the next guest
+   * sign-in (EV-146, SEC-14).
+   */
+  guestSecret?: string;
 }

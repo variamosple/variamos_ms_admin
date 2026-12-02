@@ -51,6 +51,7 @@ import {
   bugOriginalReport,
 } from "./0034-bug-original-report.js";
 import { bugNoteKind } from "./0036-bug-note-kind.js";
+import { GUEST_SECRET_TABLE } from "./0037-guest-secret.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 import {
   ADMIN_MIGRATIONS,
@@ -179,6 +180,7 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
         SCHEDULED_CHANGES_TABLE,
         USER_DISPLAY_PREFERENCES_TABLE,
         KNOWN_DEVICES_TABLE,
+        GUEST_SECRET_TABLE,
       ].sort((a, b) => a.localeCompare(b)),
     );
   });
@@ -294,6 +296,7 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
         SCHEDULED_CHANGES_TABLE,
         USER_DISPLAY_PREFERENCES_TABLE,
         KNOWN_DEVICES_TABLE,
+        GUEST_SECRET_TABLE,
       ]),
     ).toEqual(before);
     expect(await columnsOf("t07_prod", "bugs")).toEqual(

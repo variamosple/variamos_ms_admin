@@ -15,7 +15,11 @@ import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { BaseRepository } from "../BaseRepository.js";
 import { CountryModel } from "../Countries/Country.js";
 import { type UserAttributes, UserModel } from "./User.js";
-import { accountOf, withRolesAndPermissions } from "./userRows.js";
+import {
+  accountOf,
+  storedAccountState,
+  withRolesAndPermissions,
+} from "./userRows.js";
 
 /** The accounts: lists, reading, state and personal information. */
 export class UserRepositoryImpl
@@ -156,6 +160,7 @@ export class UserRepositoryImpl
         ],
       }).then((res) => {
         if (!res) return undefined;
+        const state = storedAccountState(res);
         return User.builder()
           .setId(res.id)
           .setUser(res.user)
@@ -163,8 +168,8 @@ export class UserRepositoryImpl
           .setEmail(res.email)
           .setCountryCode(res.countryCode)
           .setCountryName(res.country?.name)
-          .setIsEnabled(res.isEnabled ?? true)
-          .setIsDeleted(res.isDeleted ?? false)
+          .setIsEnabled(state.isEnabled)
+          .setIsDeleted(state.isDeleted)
           .setCreatedAt(res.createdAt ?? new Date())
           .setLastLogin(res.lastLogin)
           .build();
@@ -253,13 +258,14 @@ export class UserRepositoryImpl
       if (!dbUser) {
         return null;
       }
+      const state = storedAccountState(dbUser);
       return User.builder()
         .setId(dbUser.id)
         .setUser(dbUser.user)
         .setName(dbUser.name)
         .setEmail(dbUser.email)
-        .setIsEnabled(dbUser.isEnabled ?? true)
-        .setIsDeleted(dbUser.isDeleted ?? false)
+        .setIsEnabled(state.isEnabled)
+        .setIsDeleted(state.isDeleted)
         .setCreatedAt(dbUser.createdAt || new Date())
         .build();
     } catch (error) {

@@ -6,16 +6,28 @@ import type { PermissionModel } from "../Permission/Permission.js";
 import type { RoleModel } from "../Role/Role.js";
 import type { UserModel } from "./User.js";
 
+/**
+ * The state of an account as stored. Unknown (NULL) reads as closed, as the
+ * sign-in reads it: one rule for every reader (AUTH-15).
+ */
+export const storedAccountState = (
+  dbUser: Pick<UserModel, "isEnabled" | "isDeleted">,
+) => ({
+  isEnabled: dbUser.isEnabled === true,
+  isDeleted: dbUser.isDeleted === true,
+});
+
 /** The user, the state of its account and its country, as stored. */
 export function accountOf(dbUser: UserModel): User {
+  const state = storedAccountState(dbUser);
   return (
     User.builder()
       .setId(dbUser.id)
       .setUser(dbUser.user)
       .setName(dbUser.name)
       .setEmail(dbUser.email)
-      .setIsEnabled(dbUser.isEnabled === true)
-      .setIsDeleted(dbUser.isDeleted === true)
+      .setIsEnabled(state.isEnabled)
+      .setIsDeleted(state.isDeleted)
       // A stored code that is not one never blocks the sign-in
       .setCountryCode(
         CountryCode.isValid(dbUser.countryCode) ? dbUser.countryCode : null,

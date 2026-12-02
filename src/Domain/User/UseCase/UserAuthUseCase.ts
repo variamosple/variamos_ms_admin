@@ -14,13 +14,16 @@ import {
   type GoogleProfile,
   signedInSinceCreation,
 } from "#src/Domain/User/Entity/GoogleIdentity.js";
+import type { GuestSignIn } from "#src/Domain/User/Entity/GuestSecret.js";
 import { User } from "#src/Domain/User/Entity/User.js";
 import { UserRegistration } from "#src/Domain/User/Entity/UserRegistration.js";
 import type {
   IUserSignInRepository,
   PasswordAccount,
 } from "#src/Domain/User/IUserSignInRepository.js";
+import type { IGuestSecretRepository } from "#src/Domain/User/Repository/IGuestSecretRepository.js";
 import type { AccountPasswordService } from "#src/Domain/User/Service/AccountPasswordService.js";
+import { GuestSecretService } from "#src/Domain/User/Service/GuestSecretService.js";
 import {
   checkNewPassword,
   DEFAULT_PASSWORD_POLICY_PROVIDER,
@@ -39,6 +42,8 @@ export interface SignUpData {
 export interface UserAuthUseCaseDependencies {
   userRepository: IUserSignInRepository;
   roleRepository: IGuestRoleRepository;
+  /** The secrets handed to the guests (EV-146, SEC-14). */
+  guestSecrets: IGuestSecretRepository;
   logger: ILogger;
   mailService: Pick<IMailService, "sendExistingAccountMail">;
   config: UserAuthUseCaseConfig;
@@ -57,6 +62,7 @@ export interface UserAuthUseCaseConfig {
 export class UserAuthUseCase {
   private readonly userRepository: IUserSignInRepository;
   private readonly roleRepository: IGuestRoleRepository;
+  private readonly guests: GuestSecretService;
   private readonly logger: ILogger;
   private readonly mailService: Pick<IMailService, "sendExistingAccountMail">;
   private readonly config: UserAuthUseCaseConfig;
@@ -70,6 +76,7 @@ export class UserAuthUseCase {
     const {
       userRepository,
       roleRepository,
+      guestSecrets,
       logger,
       mailService,
       config,
@@ -78,6 +85,7 @@ export class UserAuthUseCase {
     } = dependencies;
     this.userRepository = userRepository;
     this.roleRepository = roleRepository;
+    this.guests = new GuestSecretService(guestSecrets, logger);
     this.logger = logger;
     this.mailService = mailService;
     this.config = config;
@@ -322,46 +330,90 @@ export class UserAuthUseCase {
     );
   }
 
+  /**
+   * The guest of a session being renewed: its identifier comes from a signed
+   * token, so no secret is asked. An identifier that has since become a
+   * registered account gives a new guest.
+   */
   public async getGuestData(
     request: RequestModel<string>,
   ): Promise<ResponseModel<User>> {
-    let guestId = request.data || crypto.randomUUID();
-    let userExists: boolean;
     const response = new ResponseModel<User>(request.transactionId);
-
-    do {
-      const existsResponse = await this.userRepository.userExists(
-        new RequestModel<string>(request.transactionId, guestId),
-      );
-
-      if (existsResponse.errorCode) {
-        return response.copyErrorWithPromise(existsResponse);
-      }
-
-      if (existsResponse.data) {
+    try {
+      let guestId = request.data || crypto.randomUUID();
+      while (await this.isRegistered(guestId, request.transactionId)) {
         guestId = crypto.randomUUID();
       }
+      response.data = await this.guestUser(guestId, request.transactionId);
+    } catch (error) {
+      if (!(error instanceof DomainError)) throw error;
+      response.withError(error.code, error.message);
+    }
+    return response;
+  }
 
-      userExists = existsResponse.data === true;
-    } while (userExists);
+  /**
+   * Signs in as a guest (EV-146, SEC-14). The guest kept by the browser comes
+   * back only with the secret handed to it; any other identifier, or a wrong
+   * secret, gives a new guest with a new secret. The guest gets its secret
+   * back with its account.
+   */
+  public async signInAsGuest(
+    request: RequestModel<GuestSignIn>,
+  ): Promise<ResponseModel<{ user: User; guestSecret: string }>> {
+    const { transactionId } = request;
+    const response = new ResponseModel<{ user: User; guestSecret: string }>(
+      transactionId,
+    );
+    try {
+      const registered = (id: string) => this.isRegistered(id, transactionId);
+      const guest =
+        (await this.guests.returningGuest(request.data, registered)) ??
+        (await this.guests.newGuest(registered));
+      response.data = {
+        user: await this.guestUser(guest.id, transactionId),
+        guestSecret: guest.secret,
+      };
+    } catch (error) {
+      if (!(error instanceof DomainError)) throw error;
+      response.withError(error.code, error.message);
+    }
+    return response;
+  }
 
+  private async isRegistered(
+    id: string,
+    transactionId: string | undefined,
+  ): Promise<boolean> {
+    const exists = await this.userRepository.userExists(
+      new RequestModel<string>(transactionId, id),
+    );
+    if (exists.errorCode) {
+      throw new DomainError(exists.errorCode, exists.message ?? "");
+    }
+    return exists.data === true;
+  }
+
+  /** The guest account: the guest role and its permissions. */
+  private async guestUser(
+    id: string,
+    transactionId: string | undefined,
+  ): Promise<User> {
     const role = await this.roleRepository.queryGuestRole(
-      new RequestModel<void>(request.transactionId),
+      new RequestModel<void>(transactionId),
     );
     const roles = role.data ? [role.data.name] : [];
     const permissions = role.data?.permissions
       ? role.data.permissions.map((permission) => permission.name)
       : [];
 
-    response.data = User.builder()
-      .setId(guestId)
+    return User.builder()
+      .setId(id)
       .setName("Guest")
       .setUser("Guest")
       .setEmail("guest@variamos.com")
       .setRoles(roles)
       .setPermissions(permissions)
       .build();
-
-    return response;
   }
 }

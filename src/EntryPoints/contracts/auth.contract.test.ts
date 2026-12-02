@@ -266,9 +266,11 @@ describe("Sign-in and own-account routes keep the shape VariaMosAdmin reads", ()
   });
 
   it("POST /auth/guest/sign-in", async () => {
-    auth.getGuestData.mockResolvedValue(
-      new ResponseModel<User>("signInAsGuest").withResponse(
-        User.builder()
+    auth.signInAsGuest.mockResolvedValue(
+      new ResponseModel<{ user: User; guestSecret: string }>(
+        "signInAsGuest",
+      ).withResponse({
+        user: User.builder()
           .setId("guest-1")
           .setName("Guest")
           .setUser("Guest")
@@ -276,7 +278,8 @@ describe("Sign-in and own-account routes keep the shape VariaMosAdmin reads", ()
           .setRoles(["Guest"])
           .setPermissions([])
           .build(),
-      ),
+        guestSecret: "secret-of-the-guest",
+      }),
     );
 
     const res = await request(app).post("/auth/guest/sign-in").send({});
