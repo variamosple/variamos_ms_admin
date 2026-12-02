@@ -33,7 +33,8 @@ describe("BugLifecycleUseCase", () => {
   let mockGithubConfig: MockProxy<IBugTrackerConfig>;
   let mockTokenResolver: MockProxy<IGitHubTokenProvider>;
   let mockJournal: MockProxy<IActivityJournal>;
-  let retentionDays = 7;
+  // A number of days, or the error of a retention that cannot be read
+  let retentionDays: number | Error = 7;
   // The write of a locked status change (EV-145): its update, as the
   // repository receives it once the GitHub side is done
   let written: ReturnType<
@@ -96,7 +97,12 @@ describe("BugLifecycleUseCase", () => {
       tokenResolver: mockTokenResolver,
       journal: mockJournal,
       logger,
-      schedule: { getRejectedRetentionDays: async () => retentionDays },
+      schedule: {
+        getRejectedRetentionDays: async () => {
+          if (retentionDays instanceof Error) throw retentionDays;
+          return retentionDays;
+        },
+      },
     });
   });
 
@@ -424,6 +430,17 @@ describe("BugLifecycleUseCase", () => {
       await expect(useCase.purgeExpiredRejectedBugs()).rejects.toThrow(
         "Expired rejected bugs not read: Internal server error",
       );
+      expect(written).not.toHaveBeenCalled();
+    });
+
+    it("purges nothing when the retention cannot be read (MET-14)", async () => {
+      retentionDays = new Error("bugs.rejected_retention_days not read");
+
+      await expect(useCase.purgeExpiredRejectedBugs()).rejects.toThrow(
+        "bugs.rejected_retention_days not read",
+      );
+      expect(mockBugRepository.findExpiredRejectedBugs).not.toHaveBeenCalled();
+      expect(mockStorageService.deleteFile).not.toHaveBeenCalled();
       expect(written).not.toHaveBeenCalled();
     });
 
