@@ -22,27 +22,39 @@ export class VisitUseCase {
       );
     }
 
-    const countryCodeResponse =
-      await this.countriesRepository.getUserCountryCode(
-        new RequestModel(request.transactionId, request.data.userId),
-      );
-
-    if (countryCodeResponse.errorCode) {
-      return new ResponseModel<Visit>(request.transactionId).withError(
-        countryCodeResponse.errorCode,
-        countryCodeResponse.message ?? "An unexpected error occurred",
-      );
-    }
-
-    if (countryCodeResponse.data) {
-      request.data.countryCode = countryCodeResponse.data;
-    } else if (ipAddress) {
-      const ipCountryResponse = await this.countriesRepository.getIpCountryCode(
-        new RequestModel(request.transactionId, ipAddress),
-      );
-      request.data.countryCode = ipCountryResponse?.data || null;
-    }
+    request.data.countryCode = await this.countryOf(
+      request.transactionId,
+      request.data.userId,
+      ipAddress,
+    );
 
     return this.visitRepository.registerVisit(request);
+  }
+
+  /**
+   * The country of a visit: the account's, else the address's, else none.
+   * The country only feeds the map of the dashboard: when it cannot be read,
+   * the visit is still recorded, without a country (MET-23). The
+   * repository has logged the failure.
+   */
+  private async countryOf(
+    transactionId: string | undefined,
+    userId: string,
+    ipAddress: string | undefined,
+  ): Promise<string | null> {
+    try {
+      const account = await this.countriesRepository.getUserCountryCode(
+        new RequestModel(transactionId, userId),
+      );
+      if (account.errorCode) return null;
+      if (account.data) return account.data;
+      if (!ipAddress) return null;
+      const address = await this.countriesRepository.getIpCountryCode(
+        new RequestModel(transactionId, ipAddress),
+      );
+      return address.data || null;
+    } catch {
+      return null;
+    }
   }
 }

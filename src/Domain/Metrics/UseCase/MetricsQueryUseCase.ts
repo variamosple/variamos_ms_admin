@@ -53,6 +53,12 @@ const isTimeZone = (zone: string): boolean => {
   }
 };
 
+// Why a time zone is refused; none given is UTC
+const zoneError = (zone: string | undefined): string | null =>
+  zone === undefined || isTimeZone(zone)
+    ? null
+    : "timeZone must be a time zone name, such as America/Bogota.";
+
 export class MetricsQueryUseCase {
   public constructor(private readonly metricsRepository: IMetricsRepository) {}
 
@@ -63,9 +69,7 @@ export class MetricsQueryUseCase {
     const error =
       period &&
       (periodError(period.startDate, period.endDate) ??
-        (period.timeZone === undefined || isTimeZone(period.timeZone)
-          ? null
-          : "timeZone must be a time zone name, such as America/Bogota."));
+        zoneError(period.timeZone));
     if (error) {
       return new ResponseModel<Metric[]>(
         request.transactionId,
@@ -86,7 +90,10 @@ export class MetricsQueryUseCase {
         "id is required.",
       );
     }
-    const error = periodError(data.getStartDate(), data.getEndDate());
+    const timeZone = data.getTimeZone();
+    const error =
+      periodError(data.getStartDate(), data.getEndDate()) ??
+      zoneError(timeZone);
     if (error) {
       return defaultResponse.withErrorPromise(
         DomainErrorCodes.INVALID_INPUT,

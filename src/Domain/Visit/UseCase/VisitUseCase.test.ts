@@ -27,23 +27,51 @@ describe("VisitUseCase - Unit Tests", () => {
     expect(mockVisitRepository.registerVisit).not.toHaveBeenCalled();
   });
 
-  test("should return error if countryCodeRepository returns an error", async () => {
-    const visit = new Visit("home", "user-123");
-    const mockErrorResponse = new ResponseModel<string>("tx-1").withError(
-      DomainErrorCodes.SYSTEM_ERROR,
-      "Database not responding",
-    );
+  test("records the visit without a country when the account's cannot be read (MET-23)", async () => {
     mockCountriesRepository.getUserCountryCode.mockResolvedValue(
-      mockErrorResponse,
+      new ResponseModel<string>("tx-1").withError(
+        DomainErrorCodes.SYSTEM_ERROR,
+        "Database not responding",
+      ),
+    );
+    mockVisitRepository.registerVisit.mockImplementation(async (request) =>
+      new ResponseModel<Visit>("tx-1").withResponse(request.data as Visit),
     );
 
-    const req = new RequestModel<Visit>("tx-1", visit);
-    const res = await useCase.registerVisit(req);
+    const res = await useCase.registerVisit(
+      new RequestModel<Visit>("tx-1", new Visit("home", "user-123")),
+      "203.0.113.7",
+    );
 
-    expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
-    expect(res.message).toBe("Database not responding");
-    expect(mockVisitRepository.registerVisit).not.toHaveBeenCalled();
+    expect(res.errorCode).toBeUndefined();
+    expect(res.data?.countryCode).toBeNull();
+    // The failure is not passed on to a lookup by address
+    expect(mockCountriesRepository.getIpCountryCode).not.toHaveBeenCalled();
   });
+
+  test.each([
+    ["the account lookup", "getUserCountryCode"],
+    ["the address lookup", "getIpCountryCode"],
+  ] as const)(
+    "records the visit without a country when %s throws (MET-23)",
+    async (_name, lookup) => {
+      mockCountriesRepository.getUserCountryCode.mockResolvedValue(
+        new ResponseModel<string>("tx-1"),
+      );
+      mockCountriesRepository[lookup].mockRejectedValue(new Error("down"));
+      mockVisitRepository.registerVisit.mockImplementation(async (request) =>
+        new ResponseModel<Visit>("tx-1").withResponse(request.data as Visit),
+      );
+
+      const res = await useCase.registerVisit(
+        new RequestModel<Visit>("tx-1", new Visit("home", "user-123")),
+        "203.0.113.7",
+      );
+
+      expect(res.data?.countryCode).toBeNull();
+      expect(mockVisitRepository.registerVisit).toHaveBeenCalledTimes(1);
+    },
+  );
 
   test("should register visit successfully using user country code", async () => {
     const visit = new Visit("home", "user-123");
@@ -101,22 +129,6 @@ describe("VisitUseCase - Unit Tests", () => {
       expect.objectContaining({ data: "192.168.1.1" }),
     );
     expect(visit.countryCode).toBe("US");
-  });
-
-  test("should register visit with default error message when countryCodeRepository returns error without message", async () => {
-    const visit = new Visit("home", "user-123");
-    const mockErrorResponse = new ResponseModel<string>("tx-1");
-    mockErrorResponse.errorCode = DomainErrorCodes.SYSTEM_ERROR;
-    mockErrorResponse.message = undefined;
-    mockCountriesRepository.getUserCountryCode.mockResolvedValue(
-      mockErrorResponse,
-    );
-
-    const req = new RequestModel<Visit>("tx-1", visit);
-    const res = await useCase.registerVisit(req);
-
-    expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
-    expect(res.message).toBe("An unexpected error occurred");
   });
 
   test("should fallback to null countryCode if ipCountryResponse has no data", async () => {

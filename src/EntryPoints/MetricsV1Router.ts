@@ -52,7 +52,7 @@ export function createMetricsRouter(
     async (req: Request<{ metricId: string }>, res) => {
       const transactionId = "queryMetric";
       const metricId = req.params.metricId;
-      const { startDate, endDate } = req.query;
+      const { startDate, endDate, timeZone } = req.query;
 
       try {
         const request = new RequestModel<MetricsFilter>(
@@ -61,6 +61,7 @@ export function createMetricsRouter(
             .setId(metricId)
             .setStartDate(queryText(startDate) ?? "")
             .setEndDate(queryText(endDate) ?? "")
+            .setTimeZone(queryText(timeZone))
             .build(),
         );
         const response = await metricsQueryUseCase.queryMetric(request);

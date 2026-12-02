@@ -3,10 +3,19 @@ export class MetricsFilter {
   private startDate: string;
   private endDate: string;
 
-  public constructor(id: string, startDate: string, endDate: string) {
+  // The zone of the hours of a grid; UTC when left out (MET-22)
+  private timeZone: string | undefined;
+
+  public constructor(
+    id: string,
+    startDate: string,
+    endDate: string,
+    timeZone?: string,
+  ) {
     this.id = id;
     this.startDate = startDate;
     this.endDate = endDate;
+    this.timeZone = timeZone;
   }
 
   public getId(): string {
@@ -21,6 +30,10 @@ export class MetricsFilter {
     return this.endDate;
   }
 
+  public getTimeZone(): string | undefined {
+    return this.timeZone;
+  }
+
   public static builder(): MetricsFilterBuilder {
     return new MetricsFilterBuilder();
   }
@@ -30,6 +43,7 @@ export class MetricsFilter {
       builder.getId(),
       builder.getStartDate(),
       builder.getEndDate(),
+      builder.getTimeZone(),
     );
   }
 }
@@ -38,6 +52,7 @@ class MetricsFilterBuilder {
   private id!: string;
   private startDate!: string;
   private endDate!: string;
+  private timeZone: string | undefined;
 
   public getId(): string {
     return this.id;
@@ -66,7 +81,21 @@ class MetricsFilterBuilder {
     return this;
   }
 
+  public getTimeZone(): string | undefined {
+    return this.timeZone;
+  }
+
+  public setTimeZone(timeZone: string | undefined): MetricsFilterBuilder {
+    this.timeZone = timeZone;
+    return this;
+  }
+
   public build(): MetricsFilter {
-    return new MetricsFilter(this.id, this.startDate, this.endDate);
+    return new MetricsFilter(
+      this.id,
+      this.startDate,
+      this.endDate,
+      this.timeZone,
+    );
   }
 }

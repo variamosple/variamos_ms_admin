@@ -96,6 +96,7 @@ describe("migration rules", () => {
     "0030-visits-by-hour.ts",
     "0031-visit-day-index.ts",
     "0032-anonymous-visits.ts",
+    "0038-yearly-visits-country-code.ts",
   ])("names no schema of its own in the functions of %s", (file) => {
     const code = readFileSync(join(DIR, file), "utf8");
     expect(code).not.toContain("variamos.");

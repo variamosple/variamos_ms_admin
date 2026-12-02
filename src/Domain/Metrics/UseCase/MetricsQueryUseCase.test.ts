@@ -133,6 +133,48 @@ describe("MetricsQueryUseCase - Unit Tests", () => {
   });
 
   describe("queryMetric", () => {
+    // The bounds of a period: one day, and two years of 365 days, are read
+    test.each([
+      ["a single day", "2026-09-01", "2026-09-01"],
+      ["two years of 365 days", "2025-01-01", "2027-01-01"],
+    ])("reads a period of %s", async (_name, startDate, endDate) => {
+      mockMetricsRepository.queryMetric.mockResolvedValue(
+        new ResponseModel("tx-b"),
+      );
+
+      const res = await useCase.queryMetric(
+        new RequestModel(
+          "tx-b",
+          MetricsFilter.builder()
+            .setId("daily_visits")
+            .setStartDate(startDate)
+            .setEndDate(endDate)
+            .build(),
+        ),
+      );
+
+      expect(res.errorCode).toBeUndefined();
+      expect(mockMetricsRepository.queryMetric).toHaveBeenCalledTimes(1);
+    });
+
+    test("refuses a time zone that is not a zone name (MET-22)", async () => {
+      const res = await useCase.queryMetric(
+        new RequestModel(
+          "tx-z",
+          MetricsFilter.builder()
+            .setId("visits_by_hour")
+            .setStartDate("2026-09-01")
+            .setEndDate("2026-09-30")
+            .setTimeZone("+05:00")
+            .build(),
+        ),
+      );
+
+      expect(res.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+      expect(res.message).toContain("timeZone");
+      expect(mockMetricsRepository.queryMetric).not.toHaveBeenCalled();
+    });
+
     test("should return error if filter id is missing", async () => {
       const filter = MetricsFilter.builder()
         .setStartDate("2026-01-01")

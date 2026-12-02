@@ -196,6 +196,45 @@ describe("MetricsRepositoryImpl.queryMetric", () => {
     expect(query.mock.calls[0]?.[0]).toContain(call);
   });
 
+  it.each([
+    ["sign_ins_by_hour", "get_sign_ins_by_hour_metrics"],
+    ["visits_by_hour", "get_visits_by_hour_metrics"],
+  ])(
+    "reads the hours of %s in the zone asked, UTC without one (MET-22)",
+    async (id, call) => {
+      const query = vi
+        .spyOn(VARIAMOS_ORM, "query")
+        .mockResolvedValue([dailyVisits] as never);
+      const repository = new MetricsRepositoryImpl();
+
+      await repository.queryMetric(
+        new RequestModel(
+          "t",
+          MetricsFilter.builder()
+            .setId(id)
+            .setStartDate("2026-09-01")
+            .setEndDate("2026-09-30")
+            .setTimeZone("America/Bogota")
+            .build(),
+        ),
+      );
+      await repository.queryMetric(filterOf(id));
+
+      const [[zoned, withZone], [plain, withoutZone]] = query.mock.calls as [
+        [string, { replacements: object }],
+        [string, { replacements: object }],
+      ];
+      expect(zoned).toContain(
+        `${call}(:startDate, :endDate, COALESCE(:timeZone, 'UTC'))`,
+      );
+      expect(plain).toBe(zoned);
+      expect(withZone.replacements).toMatchObject({
+        timeZone: "America/Bogota",
+      });
+      expect(withoutZone.replacements).toMatchObject({ timeZone: null });
+    },
+  );
+
   it("refuses an id that no chart has, without reading the database", async () => {
     const query = vi.spyOn(VARIAMOS_ORM, "query");
 
