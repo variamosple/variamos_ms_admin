@@ -11,6 +11,7 @@ import type { UserRegistration } from "#src/Domain/User/Entity/UserRegistration.
 import type { IUserPasswordRepository } from "#src/Domain/User/IUserPasswordRepository.js";
 import type { IUserRepository } from "#src/Domain/User/IUserRepository.js";
 import type { IUserSignInRepository } from "#src/Domain/User/IUserSignInRepository.js";
+import type { IGuestSecretRepository } from "#src/Domain/User/Repository/IGuestSecretRepository.js";
 import type { AccountPasswordService } from "#src/Domain/User/Service/AccountPasswordService.js";
 import type { IPasswordPolicyProvider } from "#src/Domain/User/Service/PasswordPolicyService.js";
 import { PasswordResetTokenService } from "#src/Domain/User/Service/PasswordResetTokenService.js";
@@ -45,6 +46,7 @@ describe("configured password policy in the use cases", () => {
     const useCase = new UserAuthUseCase({
       userRepository: users,
       roleRepository: mock<IGuestRoleRepository>(),
+      guestSecrets: mock<IGuestSecretRepository>(),
       logger: mock<ILogger>(),
       mailService: mock<IMailService>(),
       config: { adminHomeUri: "https://app.example.com" },

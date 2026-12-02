@@ -175,4 +175,40 @@ describe("UserRepositoryImpl account state", () => {
       ).toBeNull();
     });
   });
+
+  // An unknown state reads as closed everywhere, as the sign-in reads it:
+  // the administrator sees the account closed, and no reset link is sent
+  // that the reset would then refuse (AUTH-15)
+  describe("an account whose state is unknown (AUTH-15)", () => {
+    const stored = {
+      id: "u1",
+      user: "someone",
+      name: "Someone",
+      email: "someone@example.com",
+      isEnabled: null,
+      isDeleted: null,
+    } as unknown as UserModel;
+
+    it("is read as disabled, not deleted, by queryById", async () => {
+      vi.spyOn(UserModel, "findOne").mockResolvedValue(stored);
+
+      const response = await repositories.accounts.queryById(
+        new RequestModel<string>("tx-1", "u1"),
+      );
+
+      expect(response.data?.isEnabled).toBe(false);
+      expect(response.data?.isDeleted).toBe(false);
+    });
+
+    it("is read as disabled, not deleted, by getUserByEmail", async () => {
+      vi.spyOn(UserModel, "findOne").mockResolvedValue(stored);
+
+      const user = await repositories.accounts.getUserByEmail(
+        "someone@example.com",
+      );
+
+      expect(user?.isEnabled).toBe(false);
+      expect(user?.isDeleted).toBe(false);
+    });
+  });
 });

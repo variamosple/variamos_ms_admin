@@ -27,6 +27,7 @@ import { MicroServiceRepositoryImpl } from "./DataProviders/MicroService/MicroSe
 import { PermissionRepositoryImpl } from "./DataProviders/Permission/PermissionRepository.js";
 import { RolePermissionRepositoryImpl } from "./DataProviders/Role/RolePermissionRepository.js";
 import { RoleRepositoryImpl } from "./DataProviders/Role/RoleRepository.js";
+import { GuestSecretRepositoryImpl } from "./DataProviders/User/GuestSecretRepository.js";
 import { UserPasswordRepositoryImpl } from "./DataProviders/User/UserPasswordRepository.js";
 import { UserRepositoryImpl } from "./DataProviders/User/UserRepository.js";
 import { UserRoleRepositoryImpl } from "./DataProviders/User/UserRoleRepository.js";
@@ -155,6 +156,11 @@ export const AccessJournalInstance = new AccessJournalRepositoryImpl(
 );
 // Visits past six months: made anonymous in page_visit, deleted from user_visit
 export const VisitRetentionInstance = new VisitRetentionRepositoryImpl(
+  VARIAMOS_ORM,
+  DB_SCHEMA,
+);
+// Secrets handed to the guests (EV-146, SEC-14): table guest_secret
+export const GuestSecretInstance = new GuestSecretRepositoryImpl(
   VARIAMOS_ORM,
   DB_SCHEMA,
 );

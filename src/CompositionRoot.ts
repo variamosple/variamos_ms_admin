@@ -17,6 +17,7 @@ import {
   ConfigEventPublisherInstance,
   ConfigurationRepositoryInstance,
   CountriesRepositoryInstance,
+  GuestSecretInstance,
   HealthLogStatisticsInstance,
   MetricsRepositoryInstance,
   MicroServiceRepositoriesInstance,
@@ -143,6 +144,7 @@ const AccountLockoutInstance = new AccountLockout(
 const productionUserAuthUseCase = new UserAuthUseCase({
   userRepository: UserRepositoriesInstance.signIn,
   roleRepository: RoleRepositoryInstance,
+  guestSecrets: GuestSecretInstance,
   logger: JetLogger,
   mailService: MailServiceInstance,
   config: { adminHomeUri: EnvVars.Auth.APP.ADMIN_HOME_URI },

@@ -9,11 +9,16 @@ import { Role } from "#src/Domain/Role/Entity/Role.js";
 import type { IGuestRoleRepository } from "#src/Domain/Role/Repository/IGuestRoleRepository.js";
 import { Credentials } from "#src/Domain/User/Entity/Credentials.js";
 import type { GoogleProfile } from "#src/Domain/User/Entity/GoogleIdentity.js";
+import {
+  hashGuestSecret,
+  isGuestSecret,
+} from "#src/Domain/User/Entity/GuestSecret.js";
 import { User } from "#src/Domain/User/Entity/User.js";
 import { UserRegistration } from "#src/Domain/User/Entity/UserRegistration.js";
 import type { IUserPasswordRepository } from "#src/Domain/User/IUserPasswordRepository.js";
 import type { IUserRepository } from "#src/Domain/User/IUserRepository.js";
 import type { IUserSignInRepository } from "#src/Domain/User/IUserSignInRepository.js";
+import type { IGuestSecretRepository } from "#src/Domain/User/Repository/IGuestSecretRepository.js";
 import type {
   AccountPasswordService,
   OpenedAccount,
@@ -27,6 +32,7 @@ describe("UserAuthUseCase", () => {
     IUserRepository & IUserSignInRepository & IUserPasswordRepository
   >;
   let mockRoleRepository: MockProxy<IGuestRoleRepository>;
+  let guestSecrets: MockProxy<IGuestSecretRepository>;
   let mailService: MockProxy<IMailService>;
   let accountPasswords: MockProxy<AccountPasswordService>;
 
@@ -36,11 +42,13 @@ describe("UserAuthUseCase", () => {
       IUserRepository & IUserSignInRepository & IUserPasswordRepository
     >();
     mockRoleRepository = mock<IGuestRoleRepository>();
+    guestSecrets = mock<IGuestSecretRepository>();
     mailService = mock<IMailService>();
     accountPasswords = mock<AccountPasswordService>();
     useCase = new UserAuthUseCase({
       userRepository: mockUserRepository,
       roleRepository: mockRoleRepository,
+      guestSecrets,
       logger,
       mailService,
       config: { adminHomeUri: "https://app.example.com" },
@@ -553,6 +561,139 @@ describe("UserAuthUseCase", () => {
 
       expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
       expect(res.message).toBe("Database issue");
+    });
+  });
+
+  describe("signInAsGuest (SEC-14)", () => {
+    const KEPT_ID = "6f1c2e8a-3b4d-4c5e-9f60-718293a4b5c6";
+    const KEPT_SECRET = "the-secret-handed-to-this-guest";
+
+    const signIn = (guestId: string | null, guestSecret: string | null) =>
+      useCase.signInAsGuest(
+        new RequestModel("tx-guest", { guestId, guestSecret }),
+      );
+
+    beforeEach(() => {
+      mockUserRepository.userExists.mockResolvedValue(
+        new ResponseModel<boolean>("tx-guest").withResponse(false),
+      );
+      mockRoleRepository.queryGuestRole.mockResolvedValue(
+        new ResponseModel<Role>("tx-guest").withResponse(
+          new Role(1, "Guest", [new Permission(1, "projects::query")]),
+        ),
+      );
+      guestSecrets.secretHashOf.mockResolvedValue(null);
+      guestSecrets.keep.mockResolvedValue(true);
+    });
+
+    // The new guest is kept with the hash of the secret it receives
+    const expectNewGuest = (data: { user: User; guestSecret: string }) => {
+      expect(data.user.id).toMatch(/^[0-9a-f-]{36}$/);
+      expect(data.user.id).not.toBe(KEPT_ID);
+      expect(data.guestSecret).toMatch(/^[\w-]{43}$/);
+      expect(data.guestSecret).not.toBe(KEPT_SECRET);
+      const [keptId, keptHash] = guestSecrets.keep.mock.lastCall ?? [];
+      expect(keptId).toBe(data.user.id);
+      expect(isGuestSecret(data.guestSecret, keptHash ?? "")).toBe(true);
+    };
+
+    it("gives a new guest its account, its roles and its secret", async () => {
+      const res = await signIn(null, null);
+
+      expectNewGuest(res.data as { user: User; guestSecret: string });
+      expect(res.data?.user.roles).toEqual(["Guest"]);
+      expect(res.data?.user.permissions).toEqual(["projects::query"]);
+    });
+
+    it("lets a guest come back with its secret", async () => {
+      guestSecrets.secretHashOf.mockResolvedValue(hashGuestSecret(KEPT_SECRET));
+
+      const res = await signIn(KEPT_ID, KEPT_SECRET);
+
+      expect(res.data?.user.id).toBe(KEPT_ID);
+      expect(res.data?.guestSecret).toBe(KEPT_SECRET);
+      expect(guestSecrets.markUsed).toHaveBeenCalledWith(KEPT_ID);
+      expect(guestSecrets.keep).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a wrong secret", "not-the-secret"],
+      ["no secret", null],
+    ])("gives a new guest to a kept identifier with %s", async (_, secret) => {
+      guestSecrets.secretHashOf.mockResolvedValue(hashGuestSecret(KEPT_SECRET));
+
+      const res = await signIn(KEPT_ID, secret);
+
+      expectNewGuest(res.data as { user: User; guestSecret: string });
+      expect(guestSecrets.markUsed).not.toHaveBeenCalled();
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.stringContaining("came without its secret"),
+      );
+    });
+
+    it("gives a new guest to a secret for an identifier that has none", async () => {
+      const res = await signIn(KEPT_ID, KEPT_SECRET);
+
+      expectNewGuest(res.data as { user: User; guestSecret: string });
+      expect(guestSecrets.secretHashOf).toHaveBeenCalledWith(KEPT_ID);
+    });
+
+    it("hands its secret, once, to a guest kept before the secrets", async () => {
+      const res = await signIn(KEPT_ID, null);
+
+      expect(res.data?.user.id).toBe(KEPT_ID);
+      const [keptId, keptHash] = guestSecrets.keep.mock.lastCall ?? [];
+      expect(keptId).toBe(KEPT_ID);
+      expect(isGuestSecret(res.data?.guestSecret ?? "", keptHash ?? "")).toBe(
+        true,
+      );
+    });
+
+    it("gives a new guest when another request took the old identifier first", async () => {
+      guestSecrets.keep.mockResolvedValueOnce(false);
+
+      const res = await signIn(KEPT_ID, null);
+
+      expectNewGuest(res.data as { user: User; guestSecret: string });
+      expect(guestSecrets.keep).toHaveBeenCalledTimes(2);
+    });
+
+    it("never signs in a registered account as a guest", async () => {
+      mockUserRepository.userExists
+        .mockResolvedValueOnce(
+          new ResponseModel<boolean>("tx-guest").withResponse(true),
+        )
+        .mockResolvedValue(
+          new ResponseModel<boolean>("tx-guest").withResponse(false),
+        );
+
+      const res = await signIn(KEPT_ID, null);
+
+      expectNewGuest(res.data as { user: User; guestSecret: string });
+      expect(guestSecrets.secretHashOf).not.toHaveBeenCalled();
+    });
+
+    it("answers the error of the account check", async () => {
+      mockUserRepository.userExists.mockResolvedValue(
+        new ResponseModel<boolean>("tx-guest").withError(
+          DomainErrorCodes.SYSTEM_ERROR,
+          "Database issue",
+        ),
+      );
+
+      const res = await signIn(null, null);
+
+      expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+      expect(res.data).toBeUndefined();
+    });
+
+    it("stops after five identifiers already taken", async () => {
+      guestSecrets.keep.mockResolvedValue(false);
+
+      const res = await signIn(null, null);
+
+      expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+      expect(guestSecrets.keep).toHaveBeenCalledTimes(5);
     });
   });
 
