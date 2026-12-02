@@ -479,7 +479,7 @@ describe("authorization of every route (T-17 lot 2)", () => {
     });
 
     it("once expired", async () => {
-      // Signed an hour ago for 600 seconds: variamos-security 0.1.1 takes a
+      // Signed an hour ago for 600 seconds: variamos-security (0.1.1 on) takes a
       // negative lifetime as the 900 seconds default, so the clock goes back
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(Date.now() - 3_600_000);
@@ -488,6 +488,23 @@ describe("authorization of every route (T-17 lot 2)", () => {
       );
 
       expect((await send(app, route, expired)).status).toBe(401);
+    });
+  });
+
+  // The body of a refusal by the guards of variamos-security 0.2.0
+  // (ADR-0100): the HTTP status as a number, a message, nothing else. The
+  // interface decides on the status; this pins the body for the next version
+  describe("answers a refusal with the body of the guards (ADR-0100)", () => {
+    const route = "GET /v1/users";
+
+    it("401: the status and a message", async () => {
+      const { body } = await send(app, route);
+      expect(body).toEqual({ errorCode: 401, message: expect.any(String) });
+    });
+
+    it("403: the status and a message", async () => {
+      const { body } = await send(app, route, tokens.none);
+      expect(body).toEqual({ errorCode: 403, message: expect.any(String) });
     });
   });
 

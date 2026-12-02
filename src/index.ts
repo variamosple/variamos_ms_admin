@@ -109,10 +109,12 @@ if (localDev.errors.length > 0) {
 }
 
 // The keys are loaded, then a session token is signed and verified, before
-// the migrations and before the server listens. The key store only logs a
-// missing, unreadable or mismatched key: the service used to start, answer
-// UP and pass the check after deployment while no one could sign in
-// (ADM-N01). In production it does not start; elsewhere it says why.
+// the migrations and before the server listens. The service used to start,
+// answer UP and pass the check after deployment while no one could sign in
+// (ADM-N01). Since variamos-security 0.2.0 (ADR-0099), the key store refuses
+// a key variable that leads to no readable key, and the absence of both: the
+// service does not start, in any environment. A key that cannot sign or
+// verify a session stops it in production; elsewhere it says why.
 try {
   await initKeyStore();
 } catch (error: unknown) {
