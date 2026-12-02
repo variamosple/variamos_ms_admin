@@ -1,4 +1,4 @@
-import { Op } from "sequelize";
+import { Op, type Transaction } from "sequelize";
 import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
@@ -12,6 +12,7 @@ import {
   readConfigurationValue,
   refuseConfigurationUpdate,
 } from "#src/Domain/MicroService/Service/ConfigurationUpdateRule.js";
+import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import {
   ConfigurationModel,
   type ConfigurationValue,
@@ -57,20 +58,24 @@ function parseNewValue(value: string): {
 // A key no service had: open to all environments, neither secret nor locked
 function createServiceConfiguration(
   change: ServiceConfigurationChange,
+  transaction: Transaction,
 ): Promise<ConfigurationModel> {
   const { parsedValue, detectedType } = parseNewValue(change.value);
-  return ConfigurationModel.create({
-    key: change.key,
-    value: parsedValue,
-    type: detectedType,
-    category: "env",
-    requiresMfa: false,
-    isSecret: false,
-    environmentScope: "all",
-    isReadOnly: false,
-    targetServices: [change.serviceName],
-    updatedBy: change.operatorId,
-  });
+  return ConfigurationModel.create(
+    {
+      key: change.key,
+      value: parsedValue,
+      type: detectedType,
+      category: "env",
+      requiresMfa: false,
+      isSecret: false,
+      environmentScope: "all",
+      isReadOnly: false,
+      targetServices: [change.serviceName],
+      updatedBy: change.operatorId,
+    },
+    { transaction },
+  );
 }
 
 /** The configuration of each service; a secret is stored encrypted and shown masked. */
@@ -150,32 +155,15 @@ export class MicroServiceConfigRepositoryImpl
     const { serviceName, key, value, operatorId } = request.data;
 
     try {
-      const existing = await ConfigurationModel.findOne({ where: { key } });
-      const refusal = refuseConfigurationUpdate(key, value, existing);
-      if (refusal) {
-        return response.withError(refusal.errorCode, refusal.message);
-      }
-
       const change = { serviceName, key, value, operatorId };
-      let config: ConfigurationModel;
-      if (existing) {
-        const failure = await this.writeExisting(existing, change);
-        if (failure)
-          return response.withError(failure.errorCode, failure.message);
-        config = existing;
-      } else {
-        config = await createServiceConfiguration(change);
+      // The value and its line of the audit log are written together
+      const written = await VARIAMOS_ORM.transaction((transaction) =>
+        this.write(change, transaction),
+      );
+      if ("errorCode" in written) {
+        return response.withError(written.errorCode, written.message);
       }
-
-      await MicroServiceAuditLogModel.create({
-        serviceName,
-        actionType: "CONFIG_UPDATE",
-        // A secret value is never written to the audit log
-        details: { key, newValue: existing?.isSecret ? SECRET_MASK : value },
-        performedBy: operatorId,
-      });
-
-      response.data = this.configItemOf(config, serviceName);
+      response.data = this.configItemOf(written, serviceName);
     } catch (error) {
       logger.err(error);
       response.withError(
@@ -187,12 +175,56 @@ export class MicroServiceConfigRepositoryImpl
     return response;
   }
 
+  /**
+   * Writes the value and its line of the audit log; the refusal when the
+   * key cannot take it. The row is locked so that two pages do not write
+   * it at the same time.
+   */
+  private async write(
+    change: ServiceConfigurationChange,
+    transaction: Transaction,
+  ): Promise<ConfigurationModel | ConfigurationUpdateRefusal> {
+    const { serviceName, key, value, operatorId } = change;
+    const existing = await ConfigurationModel.findOne({
+      where: { key },
+      lock: transaction.LOCK.UPDATE,
+      transaction,
+    });
+    const refusal = refuseConfigurationUpdate(
+      { serviceName, key, value },
+      existing,
+    );
+    if (refusal) return refusal;
+
+    let config: ConfigurationModel;
+    if (existing) {
+      const failure = await this.writeExisting(existing, change, transaction);
+      if (failure) return failure;
+      config = existing;
+    } else {
+      config = await createServiceConfiguration(change, transaction);
+    }
+
+    await MicroServiceAuditLogModel.create(
+      {
+        serviceName,
+        actionType: "CONFIG_UPDATE",
+        // A secret value is never written to the audit log
+        details: { key, newValue: existing?.isSecret ? SECRET_MASK : value },
+        performedBy: operatorId,
+      },
+      { transaction },
+    );
+    return config;
+  }
+
   /** Writes the new value of a known key; the refusal when it cannot. */
   private async writeExisting(
     existing: ConfigurationModel,
     change: ServiceConfigurationChange,
+    transaction: Transaction,
   ): Promise<ConfigurationUpdateRefusal | null> {
-    const { serviceName, key, value, operatorId } = change;
+    const { key, value, operatorId } = change;
     // The refusal checked before has made sure that the value matches the
     // key's type
     const parsedValue = readConfigurationValue(value, existing.type);
@@ -210,16 +242,16 @@ export class MicroServiceConfigRepositoryImpl
           "Secret configurations cannot be changed: no encryption key is configured.",
       };
     }
-    const targetServices = Array.from(
-      new Set([...existing.targetServices, serviceName]),
+    // The key already targets the service, or all of them (MET-07)
+    await existing.update(
+      {
+        value: existing.isSecret
+          ? this.secrets.encrypt(key, parsedValue)
+          : parsedValue,
+        updatedBy: operatorId,
+      },
+      { transaction },
     );
-    await existing.update({
-      value: existing.isSecret
-        ? this.secrets.encrypt(key, parsedValue)
-        : parsedValue,
-      targetServices,
-      updatedBy: operatorId,
-    });
     return null;
   }
 

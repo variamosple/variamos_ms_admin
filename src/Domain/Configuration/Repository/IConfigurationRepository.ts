@@ -1,5 +1,6 @@
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import type { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
+import type { TransactionScope } from "#src/Domain/Core/Entity/TransactionScope.js";
 import type {
   Configuration,
   ConfigurationValue,
@@ -25,8 +26,10 @@ export interface IConfigurationRepository {
     request: RequestModel<string>,
   ): Promise<ResponseModel<Configuration>>;
 
+  /** Within a scope, the row is locked and written in the transaction. */
   updateConfiguration(
     request: RequestModel<UpdateConfigurationDto>,
+    scope?: TransactionScope,
   ): Promise<ResponseModel<Configuration>>;
 
   /** Adds a setting; DUPLICATE_ENTITY when its key is taken (EV-18 lot C.3). */

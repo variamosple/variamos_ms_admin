@@ -1,4 +1,5 @@
 import { QueryTypes, type Sequelize, type Transaction } from "sequelize";
+import logger from "#src/common/logger.js";
 import type { ConfigurationValue } from "#src/Domain/Configuration/Entity/Configuration.js";
 import type {
   ScheduledChangeOutcome,
@@ -9,6 +10,19 @@ import type {
   IScheduledConfigurationChangeRepository,
   PlannedChange,
 } from "#src/Domain/Configuration/Repository/IScheduledConfigurationChangeRepository.js";
+import type { TransactionScope } from "#src/Domain/Core/Entity/TransactionScope.js";
+import { errorName } from "#src/Domain/Core/Error/errorMessage.js";
+import { scopeOf } from "../transactionOf.js";
+
+type Resolver = (
+  change: ScheduledConfigurationChange,
+  scope: TransactionScope,
+) => Promise<ScheduledChangeOutcome>;
+
+/** How the resolution of one due change ended. */
+type Resolution =
+  | { resolved: true; change: ScheduledConfigurationChange }
+  | { resolved: false; change: ScheduledConfigurationChange; error: unknown };
 
 /** Due changes resolved in one pass at most; the rest wait a minute. */
 const MAX_CHANGES_PER_PASS = 50;
@@ -145,25 +159,52 @@ export class ScheduledConfigurationChangeRepositoryImpl
     );
   }
 
-  public async resolveDue(
-    now: Date,
-    resolve: (
-      change: ScheduledConfigurationChange,
-    ) => Promise<ScheduledChangeOutcome>,
-  ): Promise<number> {
+  public async resolveDue(now: Date, resolve: Resolver): Promise<number> {
     let resolved = 0;
-    while (resolved < MAX_CHANGES_PER_PASS) {
-      // One transaction per change: the row stays locked while it is
-      // applied, so that another instance skips it and an edit waits
-      const done = await this.sequelize.transaction(async (transaction) => {
-        const [change] = await this.select(
+    // Changes whose resolution failed in this pass: they wait for the next
+    // one instead of holding the others (MET-18)
+    const failed: number[] = [];
+    while (resolved + failed.length < MAX_CHANGES_PER_PASS) {
+      const next = await this.resolveNext(now, failed, resolve);
+      if (!next) break;
+      if (next.resolved) {
+        resolved += 1;
+        continue;
+      }
+      // The name only: a driver message may quote the values
+      logger.err(
+        `[SCHEDULED CHANGE] Change ${next.change.id} not resolved, retried at the next pass: ${errorName(next.error)}`,
+      );
+      failed.push(next.change.id);
+    }
+    return resolved;
+  }
+
+  /**
+   * Resolves the next due change, but those of `failed`, in its own
+   * transaction: the row stays locked while it is applied, so that another
+   * instance skips it and an edit waits, and the value, its journal and
+   * the outcome are committed together (INF-06). Undefined when no change
+   * is due; a failure before any change is read is thrown, the base being
+   * out of reach.
+   */
+  private async resolveNext(
+    now: Date,
+    failed: number[],
+    resolve: Resolver,
+  ): Promise<Resolution | undefined> {
+    let change: ScheduledConfigurationChange | undefined;
+    try {
+      await this.sequelize.transaction(async (transaction) => {
+        [change] = await this.select(
           `WHERE "status" = 'scheduled' AND "due_at" <= :now
+             AND NOT ("id" = ANY (CAST(:failed AS bigint[])))
            ORDER BY "due_at", "id" LIMIT 1 FOR UPDATE SKIP LOCKED`,
-          { now },
+          { now, failed: `{${failed.join(",")}}` },
           transaction,
         );
-        if (!change) return false;
-        const outcome = await resolve(change);
+        if (!change) return;
+        const outcome = await resolve(change, scopeOf(transaction));
         await this.sequelize.query(
           `UPDATE ${this.table}
               SET "status" = :status, "reason" = :reason,
@@ -174,11 +215,11 @@ export class ScheduledConfigurationChangeRepositoryImpl
             transaction,
           },
         );
-        return true;
       });
-      if (!done) break;
-      resolved += 1;
+    } catch (error) {
+      if (!change) throw error;
+      return { resolved: false, change, error };
     }
-    return resolved;
+    return change && { resolved: true, change };
   }
 }

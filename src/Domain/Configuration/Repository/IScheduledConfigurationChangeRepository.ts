@@ -1,3 +1,4 @@
+import type { TransactionScope } from "#src/Domain/Core/Entity/TransactionScope.js";
 import type { ConfigurationValue } from "../Entity/Configuration.js";
 import type {
   ScheduledChangeOutcome,
@@ -36,15 +37,18 @@ export interface IScheduledConfigurationChangeRepository {
   ): Promise<ScheduledConfigurationChange | null>;
 
   /**
-   * Hands each change due at `now` to `resolve`, one at a time, and
-   * records its outcome. A change is held while it is resolved: another
-   * instance skips it, and an edit waits. A failed resolution leaves the
-   * change planned and stops this pass. Returns how many were resolved.
+   * Hands each change due at `now` to `resolve`, one at a time, with the
+   * transaction that holds it: another instance skips it, an edit waits,
+   * and what `resolve` writes in that scope is validated with the outcome,
+   * or not at all (INF-06). A failed resolution leaves the change planned
+   * until the next pass; the other due changes are resolved (MET-18).
+   * Returns how many were resolved.
    */
   resolveDue(
     now: Date,
     resolve: (
       change: ScheduledConfigurationChange,
+      scope: TransactionScope,
     ) => Promise<ScheduledChangeOutcome>,
   ): Promise<number>;
 }

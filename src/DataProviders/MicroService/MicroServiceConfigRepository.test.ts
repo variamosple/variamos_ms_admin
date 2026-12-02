@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { AesGcmSecretCipher } from "#src/Infrastructure/Security/AesGcmSecretCipher.js";
+import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { ConfigurationModel } from "../Configuration/Configuration.js";
 import { SecretConfigurationValue } from "../Configuration/SecretConfigurationValue.js";
 import { MicroServiceAuditLogModel } from "./MicroServiceAuditLogModel.js";
@@ -16,6 +17,7 @@ const configRow = (overrides: Record<string, unknown> = {}) => ({
   key: "notification.smtp.password",
   value: SECRET_VALUE,
   type: "string",
+  category: "notification",
   isSecret: true,
   isReadOnly: false,
   requiresMfa: false,
@@ -25,6 +27,8 @@ const configRow = (overrides: Record<string, unknown> = {}) => ({
   update: vi.fn().mockResolvedValue(undefined),
   ...overrides,
 });
+
+const TRANSACTION = { LOCK: { UPDATE: "UPDATE" } };
 
 const updateRequest = (value: string) =>
   new RequestModel("tx", {
@@ -47,6 +51,10 @@ describe("microservice configurations and secrets", () => {
     vi.spyOn(MicroServiceAuditLogModel, "create").mockResolvedValue(
       {} as never,
     );
+    // The callback runs at once, with a transaction that only names its lock
+    vi.spyOn(VARIAMOS_ORM, "transaction").mockImplementation((async (
+      write: (transaction: unknown) => Promise<unknown>,
+    ) => write(TRANSACTION)) as never);
   });
 
   afterEach(() => {
@@ -116,6 +124,7 @@ describe("microservice configurations and secrets", () => {
       expect.objectContaining({
         details: { key: "notification.smtp.password", newValue: "********" },
       }),
+      { transaction: TRANSACTION },
     );
     expect(JSON.stringify(response)).not.toContain("new-smtp-password");
   });
@@ -159,6 +168,7 @@ describe("microservice configurations and secrets", () => {
     expect(response.errorCode).toBeUndefined();
     expect(row.update).toHaveBeenCalledWith(
       expect.objectContaining({ value: 2525 }),
+      { transaction: TRANSACTION },
     );
   });
 
@@ -178,7 +188,133 @@ describe("microservice configurations and secrets", () => {
     expect(response.errorCode).toBeUndefined();
     expect(row.update).toHaveBeenCalledWith(
       expect.objectContaining({ value: "2525" }),
+      { transaction: TRANSACTION },
     );
+  });
+
+  it("writes the value and its audit line in one transaction, on the locked row", async () => {
+    const row = configRow({ key: "notification.smtp.host", isSecret: false });
+    const findOne = vi
+      .spyOn(ConfigurationModel, "findOne")
+      .mockResolvedValue(row as never);
+
+    await repository.updateConfiguration(
+      new RequestModel("tx", {
+        serviceName: "variamos_ms_notifications",
+        key: "notification.smtp.host",
+        value: "smtp.example.com",
+        operatorId: "operator@example.com",
+      }),
+    );
+
+    expect(findOne).toHaveBeenCalledWith({
+      where: { key: "notification.smtp.host" },
+      lock: "UPDATE",
+      transaction: TRANSACTION,
+    });
+    expect(row.update).toHaveBeenCalledWith(
+      { value: "smtp.example.com", updatedBy: "operator@example.com" },
+      { transaction: TRANSACTION },
+    );
+    expect(MicroServiceAuditLogModel.create).toHaveBeenCalledWith(
+      expect.objectContaining({ serviceName: "variamos_ms_notifications" }),
+      { transaction: TRANSACTION },
+    );
+  });
+
+  it("keeps the targets of a key every service reads", async () => {
+    const row = configRow({
+      key: "notification.smtp.host",
+      isSecret: false,
+      targetServices: ["all"],
+    });
+    vi.spyOn(ConfigurationModel, "findOne").mockResolvedValue(row as never);
+
+    const response = await repository.updateConfiguration(
+      new RequestModel("tx", {
+        serviceName: "vms_projects",
+        key: "notification.smtp.host",
+        value: "smtp.example.com",
+        operatorId: "operator@example.com",
+      }),
+    );
+
+    expect(response.errorCode).toBeUndefined();
+    expect(row.update.mock.calls[0]?.[0]).not.toHaveProperty("targetServices");
+  });
+
+  it("refuses, without writing, a key of another service (MET-07)", async () => {
+    const row = configRow({ key: "monitoring.alerts.recipients" });
+    vi.spyOn(ConfigurationModel, "findOne").mockResolvedValue(row as never);
+
+    const response = await repository.updateConfiguration(
+      new RequestModel("tx", {
+        serviceName: "vms_projects",
+        key: "monitoring.alerts.recipients",
+        value: "me@example.com",
+        operatorId: "operator@example.com",
+      }),
+    );
+
+    expect(response.errorCode).toBe(DomainErrorCodes.FORBIDDEN);
+    expect(row.update).not.toHaveBeenCalled();
+    expect(MicroServiceAuditLogModel.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses, without creating it, a new key the list of settings could not read", async () => {
+    vi.spyOn(ConfigurationModel, "findOne").mockResolvedValue(null);
+    const create = vi.spyOn(ConfigurationModel, "create");
+
+    const response = await repository.updateConfiguration(
+      new RequestModel("tx", {
+        serviceName: "vms_projects",
+        key: "LOG_LEVEL",
+        value: "debug",
+        operatorId: "operator@example.com",
+      }),
+    );
+
+    expect(response.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+    expect(create).not.toHaveBeenCalled();
+    expect(MicroServiceAuditLogModel.create).not.toHaveBeenCalled();
+  });
+
+  it("creates a new key of the service in the transaction", async () => {
+    vi.spyOn(ConfigurationModel, "findOne").mockResolvedValue(null);
+    const create = vi
+      .spyOn(ConfigurationModel, "create")
+      .mockResolvedValue(
+        configRow({ key: "app.log_level", isSecret: false }) as never,
+      );
+
+    const response = await repository.updateConfiguration(
+      new RequestModel("tx", {
+        serviceName: "vms_projects",
+        key: "app.log_level",
+        value: "debug",
+        operatorId: "operator@example.com",
+      }),
+    );
+
+    expect(response.errorCode).toBeUndefined();
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        key: "app.log_level",
+        category: "env",
+        targetServices: ["vms_projects"],
+      }),
+      { transaction: TRANSACTION },
+    );
+  });
+
+  it("answers a system error when the transaction fails", async () => {
+    vi.mocked(VARIAMOS_ORM.transaction).mockRejectedValue(new Error("down"));
+
+    const response = await repository.updateConfiguration(
+      updateRequest("new-smtp-password"),
+    );
+
+    expect(response.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
   });
 
   it("never returns a secret value when listing configurations", async () => {

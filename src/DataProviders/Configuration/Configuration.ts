@@ -14,7 +14,9 @@ export interface ConfigurationAttributes {
   key: string;
   value: ConfigurationValue;
   type: "boolean" | "string" | "number" | "array" | "object";
-  category: "general" | "security" | "notification" | "env";
+  // Any text in the table: a row outside the known categories is set
+  // aside when it is read (MET-07)
+  category: string;
   requiresMfa: boolean;
   isSecret: boolean;
   environmentScope: EnvironmentScope;
@@ -34,7 +36,7 @@ export class ConfigurationModel
   public key!: string;
   public value!: ConfigurationValue;
   public type!: "boolean" | "string" | "number" | "array" | "object";
-  public category!: "general" | "security" | "notification" | "env";
+  public category!: string;
   public requiresMfa!: boolean;
   public isSecret!: boolean;
   public environmentScope!: EnvironmentScope;
