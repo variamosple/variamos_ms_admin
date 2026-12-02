@@ -14,12 +14,16 @@ import { actorOf } from "./actor.js";
 import { nameBody } from "./adminRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
+import { pageOf, sendInvalidPage } from "./pagination.js";
 import { queryText } from "./queryText.js";
 import { checkedBody, validBody } from "./requestBody.js";
 import { type AccessGuard, requireAccess } from "./requireAccess.js";
 import { refuseId, refuseInput, toId } from "./routeIds.js";
 
 export const PERMISSIONS_V1_ROUTE = "/v1/permissions";
+
+// Rows of a page when the query string names no size (INF-01)
+const PERMISSIONS_PAGE_SIZE = 10;
 
 /** The permission id of the path, or null once the refusal is sent. */
 const permissionIdOf = (
@@ -36,12 +40,14 @@ const queryPermissions =
   (permissionUseCase: PermissionUseCase): RequestHandler =>
   async (req, res) => {
     const transactionId = "queryPermissions";
-    const { pageNumber, pageSize, name = null, sortBy, sortOrder } = req.query;
+    const { name = null, sortBy, sortOrder } = req.query;
+    const page = pageOf(req.query, PERMISSIONS_PAGE_SIZE);
+    if (!page) return sendInvalidPage(res, transactionId);
     try {
       const filter: PermissionFilter = PermissionFilter.builder()
         .setName(queryText(name))
-        .setPageNumber(Number(pageNumber))
-        .setPageSize(Number(pageSize))
+        .setPageNumber(page.pageNumber)
+        .setPageSize(page.pageSize)
         .setSort(sortBy, sortOrder)
         .build();
 

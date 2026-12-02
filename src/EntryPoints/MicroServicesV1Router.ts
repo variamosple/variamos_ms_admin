@@ -13,10 +13,26 @@ import {
 } from "./adminRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
+import {
+  pageOf,
+  sendInvalidPage,
+  sendInvalidQuery,
+  wholeNumber,
+} from "./pagination.js";
 import { queryText } from "./queryText.js";
 import { checkedBody, validBody } from "./requestBody.js";
 
 export const MICRO_SERVICES_V1_ROUTE = "/v1/micro-services";
+
+// Rows of a page when the query string names no size (INF-01)
+const MICRO_SERVICES_PAGE_SIZE = 50;
+
+// Health history: days read back, by default and at most (MET-16)
+const HISTORY_DAYS = 30;
+
+// Audit lines of a service: by default and at most (MET-16)
+const AUDIT_LINES = 50;
+const MAX_AUDIT_LINES = 200;
 
 /**
  * Actor recorded in the audit log for an action: the caller's e-mail, as for
@@ -31,13 +47,15 @@ const queryMicroService =
   (microServiceQueryUseCase: MicroServiceQueryUseCase): RequestHandler =>
   async (req, res) => {
     const transactionId = "queryMicroService";
-    const { pageNumber, pageSize, name = null } = req.query;
+    const { name = null } = req.query;
+    const page = pageOf(req.query, MICRO_SERVICES_PAGE_SIZE);
+    if (!page) return sendInvalidPage(res, transactionId);
 
     try {
       const filter: MicroServiceFilter = MicroServiceFilter.builder()
         .setName(queryText(name) || "")
-        .setPageNumber(pageNumber ? Number(pageNumber) : 1)
-        .setPageSize(pageSize ? Number(pageSize) : 50)
+        .setPageNumber(page.pageNumber)
+        .setPageSize(page.pageSize)
         .build();
 
       const request = new RequestModel<MicroServiceFilter>(
@@ -107,7 +125,14 @@ const getMicroServiceHealthHistory =
   async (req: Request<{ name: string }>, res) => {
     const transactionId = "getMicroServiceHealthHistory";
     const { name } = req.params;
-    const days = req.query.days ? Number(req.query.days) : 30;
+    const days = wholeNumber(req.query.days, HISTORY_DAYS, HISTORY_DAYS);
+    if (days === null) {
+      return sendInvalidQuery(
+        res,
+        transactionId,
+        `days is a whole number from 1 to ${HISTORY_DAYS}.`,
+      );
+    }
 
     try {
       const request = new RequestModel<{
@@ -183,7 +208,14 @@ const queryMicroServiceAuditLogs =
   async (req: Request<{ name: string }>, res) => {
     const transactionId = "queryMicroServiceAuditLogs";
     const { name } = req.params;
-    const limit = req.query.limit ? Number(req.query.limit) : 50;
+    const limit = wholeNumber(req.query.limit, AUDIT_LINES, MAX_AUDIT_LINES);
+    if (limit === null) {
+      return sendInvalidQuery(
+        res,
+        transactionId,
+        `limit is a whole number from 1 to ${MAX_AUDIT_LINES}.`,
+      );
+    }
 
     try {
       const request = new RequestModel<{

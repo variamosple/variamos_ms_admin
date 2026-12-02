@@ -31,4 +31,13 @@ export class NotificationRecipientDirectory
     );
     return Array.from(new Set(ids));
   }
+
+  public async activeUserIdsAmong(ids: string[]): Promise<string[]> {
+    if (ids.length === 0) return [];
+    const users = await UserModel.findAll({
+      attributes: ["id"],
+      where: { id: [...new Set(ids)], isDeleted: false, isEnabled: true },
+    });
+    return users.flatMap((u) => (u.id ? [u.id] : []));
+  }
 }

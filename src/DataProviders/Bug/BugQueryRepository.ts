@@ -8,6 +8,7 @@ import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { INTERNAL_ERROR_MESSAGE } from "#src/Domain/Core/Error/InternalErrorMessage.js";
+import { likeOf } from "../likeOf.js";
 import { UserModel } from "../User/User.js";
 import { BugModel } from "./Bug.js";
 import { BugAttachmentModel } from "./BugAttachment.js";
@@ -47,12 +48,16 @@ export class BugQueryRepositoryImpl implements IBugQueryRepository {
       }
       if (filter.search) {
         const orConditions: object[] = [
-          { title: { [Op.iLike]: `%${filter.search}%` } },
-          { description: { [Op.iLike]: `%${filter.search}%` } },
+          { title: { [Op.iLike]: likeOf(filter.search) } },
+          { description: { [Op.iLike]: likeOf(filter.search) } },
         ];
 
+        // An issue number: digits that make a safe integer (MET-17)
         const numericSearch = Number(filter.search);
-        if (!Number.isNaN(numericSearch)) {
+        if (
+          /^\d+$/.test(filter.search) &&
+          Number.isSafeInteger(numericSearch)
+        ) {
           orConditions.push({ gitIssueNumber: numericSearch });
         }
 
@@ -105,9 +110,9 @@ export class BugQueryRepositoryImpl implements IBugQueryRepository {
       }
       if (filter.search) {
         const orConditions: object[] = [
-          { title: { [Op.iLike]: `%${filter.search}%` } },
-          { description: { [Op.iLike]: `%${filter.search}%` } },
-          { reporterEmail: { [Op.iLike]: `%${filter.search}%` } },
+          { title: { [Op.iLike]: likeOf(filter.search) } },
+          { description: { [Op.iLike]: likeOf(filter.search) } },
+          { reporterEmail: { [Op.iLike]: likeOf(filter.search) } },
         ];
         whereClause[Op.or] = orConditions;
       }

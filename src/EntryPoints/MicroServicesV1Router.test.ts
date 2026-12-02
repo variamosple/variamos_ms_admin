@@ -221,6 +221,39 @@ describe("MicroServicesV1Router Integration Tests - Extended Coverage", () => {
       expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
       expect(response.body.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
     });
+
+    it("reads 30 days when none is asked (MET-16)", async () => {
+      (
+        MicroServiceQueryUseCase.prototype.getHealthHistory as Mock
+      ).mockResolvedValue(new ResponseModel("h").withResponse({}));
+
+      await supertest(app).get("/v1/micro-services/ms-auth/history");
+
+      expect(
+        MicroServiceQueryUseCase.prototype.getHealthHistory,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { serviceName: "ms-auth", days: 30 },
+        }),
+      );
+    });
+
+    it.each(["0", "31", "abc"])(
+      "answers 400 to days=%s without reading anything (MET-16)",
+      async (days) => {
+        const response = await supertest(app).get(
+          `/v1/micro-services/ms-auth/history?days=${days}`,
+        );
+
+        expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+        expect(response.body.message).toBe(
+          "days is a whole number from 1 to 30.",
+        );
+        expect(
+          MicroServiceQueryUseCase.prototype.getHealthHistory,
+        ).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe("actor recorded for microservice actions", () => {
@@ -562,6 +595,23 @@ describe("MicroServicesV1Router Integration Tests - Extended Coverage", () => {
       expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
       expect(response.body.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
     });
+
+    it.each(["0", "201", "1.5"])(
+      "answers 400 to limit=%s without reading anything (MET-16)",
+      async (limit) => {
+        const response = await supertest(app).get(
+          `/v1/micro-services/ms-auth/audit-logs?limit=${limit}`,
+        );
+
+        expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
+        expect(response.body.message).toBe(
+          "limit is a whole number from 1 to 200.",
+        );
+        expect(
+          MicroServiceQueryUseCase.prototype.queryAuditLogs,
+        ).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe("PUT /v1/micro-services/:name/scale", () => {

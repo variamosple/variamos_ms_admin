@@ -14,6 +14,7 @@ import type { IUserRepository } from "#src/Domain/User/IUserRepository.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { BaseRepository } from "../BaseRepository.js";
 import { CountryModel } from "../Countries/Country.js";
+import { likeOf } from "../likeOf.js";
 import { type UserAttributes, UserModel } from "./User.js";
 import {
   accountOf,
@@ -34,26 +35,30 @@ export class UserRepositoryImpl
     try {
       const { data: filter = new UserFilter() } = request;
 
-      const replacements = super.initializeReplacements(filter);
+      const replacements = {
+        ...super.initializeReplacements(filter),
+        searchLike: filter.search ? likeOf(filter.search) : null,
+        nameLike: filter.name ? likeOf(filter.name) : null,
+      };
 
       response.totalCount = await VARIAMOS_ORM.query<{ count: string }>(
         `
             SELECT COUNT(1) AS count
             FROM ${DB_SCHEMA}.user
-            WHERE (:search IS NULL OR name ILIKE '%' || :search || '%' OR email ILIKE '%' || :search || '%')
-              AND (:name IS NULL OR name ILIKE '%' || :name || '%');   
+            WHERE (:search IS NULL OR name ILIKE :searchLike OR email ILIKE :searchLike)
+              AND (:name IS NULL OR name ILIKE :nameLike);   
         `,
         { type: QueryTypes.SELECT, replacements },
       ).then((result) => Number(result[0]?.count) || 0);
 
       const byName: WhereOptions<UserAttributes> = filter.name
-        ? { name: { [Op.iLike]: `%${String(replacements.name)}%` } }
+        ? { name: { [Op.iLike]: likeOf(filter.name) } }
         : {};
       const where: WhereOptions<UserAttributes> = filter.search
         ? {
             [Op.or]: [
-              { name: { [Op.iLike]: `%${String(replacements.search)}%` } },
-              { email: { [Op.iLike]: `%${String(replacements.search)}%` } },
+              { name: { [Op.iLike]: likeOf(filter.search) } },
+              { email: { [Op.iLike]: likeOf(filter.search) } },
             ],
             ...byName,
           }

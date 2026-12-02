@@ -12,31 +12,25 @@ import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import logger from "#src/common/logger.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
-import { fieldOf } from "#src/Domain/Core/Value/fieldOf.js";
 import type { TrustedDeviceUseCase } from "#src/Domain/Mfa/UseCase/TrustedDeviceUseCase.js";
 import type { UserMfaUseCase } from "#src/Domain/Mfa/UseCase/UserMfaUseCase.js";
+import {
+  mfaCodeBody,
+  mfaDisableBody,
+  mfaPasswordBody,
+} from "./adminRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import { mfaFailureLimiter } from "./RateLimits.js";
+import { checkedBody, validBody } from "./requestBody.js";
 
 export const MFA_ROUTE = "/auth/mfa";
 
 /** Longest value accepted for a password or a code. */
-const MAX_INPUT_LENGTH = 128;
-
 export type PermissionGuard = (permissions: string[]) => RequestHandler;
 
 const isGuest = (user: SessionUser) =>
   user.roles?.some((role) => role.toLowerCase() === "guest") ?? false;
-
-const text = (body: unknown, field: string): string | null => {
-  const value: unknown = fieldOf(body, field);
-  return typeof value === "string" &&
-    value.trim() !== "" &&
-    value.length <= MAX_INPUT_LENGTH
-    ? value
-    : null;
-};
 
 /**
  * The handler of a 2FA route: for a signed-in account only, never cached,
@@ -70,15 +64,6 @@ const handle =
     }
   };
 
-// A refused request, answered without asking the use case
-const invalid = (transactionId: string, message: string) =>
-  Promise.resolve(
-    new ResponseModel(transactionId).withError(
-      DomainErrorCodes.INVALID_INPUT,
-      message,
-    ),
-  );
-
 /**
  * Two-factor authentication of one's own account (SPC-2026-10-17-001):
  * status, enrollment with a first code, and removal. Guests have no
@@ -101,44 +86,40 @@ export function createMfaRouter(
   router.post(
     "/enrollment",
     requirePermissions(["my-account::update"]),
+    // After the limiter: a refused body counts as a failure, as before
     failureLimiter,
-    handle("startMfaEnrollment", (user, req) => {
-      const password = text(req.body, "password");
-      if (!password) {
-        return invalid("startMfaEnrollment", "The password is required.");
-      }
-      return useCase.startEnrollment(
+    validBody(mfaPasswordBody, "startMfaEnrollment"),
+    handle("startMfaEnrollment", (user, req) =>
+      useCase.startEnrollment(
         "startMfaEnrollment",
         user.id,
         user.email,
-        password,
-      );
-    }),
+        checkedBody(mfaPasswordBody, req).password,
+      ),
+    ),
   );
 
   router.post(
     "/enrollment/confirm",
     requirePermissions(["my-account::update"]),
     failureLimiter,
-    handle("confirmMfaEnrollment", (user, req) => {
-      const code = text(req.body, "code");
-      if (!code) {
-        return invalid("confirmMfaEnrollment", "The code is required.");
-      }
-      return useCase.confirmEnrollment("confirmMfaEnrollment", user.id, code);
-    }),
+    validBody(mfaCodeBody, "confirmMfaEnrollment"),
+    handle("confirmMfaEnrollment", (user, req) =>
+      useCase.confirmEnrollment(
+        "confirmMfaEnrollment",
+        user.id,
+        checkedBody(mfaCodeBody, req).code,
+      ),
+    ),
   );
 
   router.post(
     "/disable",
     requirePermissions(["my-account::update"]),
     failureLimiter,
+    validBody(mfaDisableBody, "disableMfa"),
     handle("disableMfa", (user, req) => {
-      const password = text(req.body, "password");
-      const code = text(req.body, "code");
-      if (!password || !code) {
-        return invalid("disableMfa", "The password and a code are required.");
-      }
+      const { password, code } = checkedBody(mfaDisableBody, req);
       return useCase.disable("disableMfa", user.id, password, code);
     }),
   );

@@ -8,14 +8,29 @@ import type { IMetricsRepository } from "#src/Domain/Metrics/Repository/IMetrics
 
 const TWO_YEARS_MS = 1000 * 60 * 60 * 24 * 365 * 2;
 
+// A day ("2026-12-01"), read by the database in the time zone of the
+// request, or an instant ("2026-12-01T10:00:00Z"). JavaScript takes "2026"
+// or "1" as dates too, which PostgreSQL refuses (MET-16)
+const ISO_DATE =
+  /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+
+// The day must exist: JavaScript turns 2026-02-30 into March 2
+const isIsoDate = (value: string): boolean => {
+  if (!ISO_DATE.test(value) || Number.isNaN(new Date(value).getTime())) {
+    return false;
+  }
+  const day = value.slice(0, 10);
+  return new Date(`${day}T00:00:00Z`).toISOString().startsWith(day);
+};
+
 // Why a period is refused, or null when the charts can be read over it
 const periodError = (start: string, end: string): string | null => {
   if (!start || !end) return "startDate and endDate are required.";
+  if (!isIsoDate(start) || !isIsoDate(end)) {
+    return "startDate and endDate must be dates, such as 2026-12-01.";
+  }
   const startDate = new Date(start);
   const endDate = new Date(end);
-  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
-    return "startDate and endDate must be dates.";
-  }
   if (startDate > endDate) return "startDate must be less than endDate.";
   if (endDate.getTime() - startDate.getTime() > TWO_YEARS_MS) {
     return "The difference between startDate and endDate must not be greater than 2 years.";

@@ -8,6 +8,7 @@ import { PermissionFilter } from "#src/Domain/Permission/Entity/PermissionFilter
 import type { IPermissionRepository } from "#src/Domain/Permission/Repository/IPermissionRepository.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { BaseRepository } from "../BaseRepository.js";
+import { likeOf } from "../likeOf.js";
 import { RolePermissionModel } from "../Role/RolePermission.js";
 import { type PermissionAttributes, PermissionModel } from "./Permission.js";
 
@@ -25,7 +26,10 @@ export class PermissionRepositoryImpl
     try {
       const { data: filter = new PermissionFilter() } = request;
 
-      const replacements = super.initializeReplacements(filter);
+      const replacements = {
+        ...super.initializeReplacements(filter),
+        nameLike: filter.name ? likeOf(filter.name) : null,
+      };
 
       response.totalCount = await VARIAMOS_ORM.query<{
         count: string | number;
@@ -33,7 +37,7 @@ export class PermissionRepositoryImpl
         `
             SELECT COUNT(1)
             FROM ${DB_SCHEMA}.permission
-            WHERE (:name IS NULL OR name ILIKE '%' || :name || '%'
+            WHERE (:name IS NULL OR name ILIKE :nameLike
                    OR CAST(id AS TEXT) = :name);
         `,
         { type: QueryTypes.SELECT, replacements },
@@ -42,14 +46,16 @@ export class PermissionRepositoryImpl
       });
 
       // A part of the name, or the exact id
-      const byName: WhereOptions<PermissionAttributes> = {
-        name: { [Op.iLike]: `%${replacements.name}%` },
-      };
       let where: WhereOptions<PermissionAttributes> = {};
       if (filter.name) {
-        where = /^\d+$/.test(filter.name)
-          ? { [Op.or]: [byName, { id: Number(filter.name) }] }
-          : byName;
+        const byName: WhereOptions<PermissionAttributes> = {
+          name: { [Op.iLike]: likeOf(filter.name) },
+        };
+        const id = Number(filter.name);
+        where =
+          /^\d+$/.test(filter.name) && Number.isSafeInteger(id)
+            ? { [Op.or]: [byName, { id }] }
+            : byName;
       }
 
       const pageSize = filter.pageSize ?? 10;

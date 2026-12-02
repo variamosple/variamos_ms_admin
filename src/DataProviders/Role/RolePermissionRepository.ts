@@ -9,11 +9,13 @@ import type { RolePermissionFilter } from "#src/Domain/Role/Entity/RolePermissio
 import type { IRolePermissionRepository } from "#src/Domain/Role/Repository/IRolePermissionRepository.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { BaseRepository } from "../BaseRepository.js";
+import { likeOf } from "../likeOf.js";
 import type { PermissionModel } from "../Permission/Permission.js";
 import { RolePermissionModel } from "./RolePermission.js";
 
 // A permission matches the search by a part of its name or by its exact id
-const SEARCH_CONDITION = `(:search IS NULL OR p.name ILIKE '%' || :search || '%' OR CAST(p.id AS TEXT) = :search)`;
+const SEARCH_CONDITION =
+  "(:search IS NULL OR p.name ILIKE :searchLike OR CAST(p.id AS TEXT) = :search)";
 
 export class RolePermissionRepositoryImpl
   extends BaseRepository
@@ -33,6 +35,7 @@ export class RolePermissionRepositoryImpl
       const replacements = super.initializeReplacements({
         roleId: filter?.roleId,
         search: filter?.search || null,
+        searchLike: filter?.search ? likeOf(filter.search) : null,
         limit: pageSize,
         offset: (pageNumber - 1) * pageSize,
       });

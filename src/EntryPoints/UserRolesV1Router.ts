@@ -10,11 +10,15 @@ import { actorOf } from "./actor.js";
 import { userRoleBody } from "./adminRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
+import { pageOf, sendInvalidPage } from "./pagination.js";
 import { checkedBody, validBody } from "./requestBody.js";
 import { type AccessGuard, requireAccess } from "./requireAccess.js";
 import { refuseId, toId, toUserId } from "./routeIds.js";
 
 export const USER_ROLES_V1_ROUTE = "/:userId/roles";
+
+// Rows of a page when the query string names no size (INF-01)
+const USER_ROLES_PAGE_SIZE = 10;
 
 /** Pages of a user's roles, as the use case's `query` answers them. */
 const pageOfUserRoles =
@@ -25,14 +29,15 @@ const pageOfUserRoles =
     ) => Promise<ResponseModel<unknown>>,
   ): RequestHandler<{ userId: string }> =>
   async (req: Request<{ userId: string }>, res) => {
-    const { pageNumber, pageSize } = req.query;
+    const page = pageOf(req.query, USER_ROLES_PAGE_SIZE);
+    if (!page) return sendInvalidPage(res, transactionId);
     const userId = toUserId(req.params.userId);
     if (userId === null) return refuseId(res, transactionId, "userId");
     try {
       const filter: UserRoleFilter = UserRoleFilter.builder()
         .setUserId(userId)
-        .setPageNumber(Number(pageNumber))
-        .setPageSize(Number(pageSize))
+        .setPageNumber(page.pageNumber)
+        .setPageSize(page.pageSize)
         .build();
 
       const response = await query(

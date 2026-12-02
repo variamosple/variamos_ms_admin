@@ -9,7 +9,16 @@ import { EMAIL_MAX, NAME_MAX, numericId, optionalText } from "./requestBody.js";
 // The size of a GitHub issue body, where bug texts end up
 const LONG_TEXT_MAX = 65_536;
 
-const accountIds = z.array(z.string().max(NAME_MAX)).max(10_000).optional();
+// Bounds of the notification service (variamos_ms_notifications,
+// SendNotificationDto): an account id is 1 to 100 characters (its
+// recipient_id column), a text value at most 10,000 characters (NOT-04)
+const ACCOUNT_ID_MAX = 100;
+const NOTIFICATION_TEXT_MAX = 10_000;
+
+const accountIds = z
+  .array(z.string().trim().min(1).max(ACCOUNT_ID_MAX))
+  .max(10_000)
+  .optional();
 
 export const notificationAudienceBody = z.object({
   audience: optionalText(32),
@@ -19,7 +28,7 @@ export const notificationAudienceBody = z.object({
 
 export const notificationDispatchBody = notificationAudienceBody.extend({
   title: optionalText(1_000),
-  body: optionalText(LONG_TEXT_MAX),
+  body: optionalText(NOTIFICATION_TEXT_MAX),
   // A UUID made by the interface for one message (EV-99)
   eventId: z.uuid().optional(),
   // The settings this message announces (EV-115 lot A)
@@ -108,4 +117,23 @@ export const userRoleBody = z.object({
 
 export const visitBody = z.object({
   pageId: optionalText(NAME_MAX),
+});
+
+// The second factor (DOC-26): a password or a code as typed, never trimmed,
+// not blank and at most 128 characters
+const MFA_INPUT_MAX = 128;
+const mfaInput = z
+  .string()
+  .max(MFA_INPUT_MAX)
+  .refine((value) => value.trim() !== "");
+
+export const mfaPasswordBody = z.object({ password: mfaInput });
+
+export const mfaCodeBody = z.object({ code: mfaInput });
+
+export const mfaDisableBody = z.object({ password: mfaInput, code: mfaInput });
+
+// The accounts a bug is assigned to (DOC-26); an empty list leaves it to nobody
+export const bugAssigneesBody = z.object({
+  userIds: z.array(z.string().min(1).max(NAME_MAX)).max(100),
 });

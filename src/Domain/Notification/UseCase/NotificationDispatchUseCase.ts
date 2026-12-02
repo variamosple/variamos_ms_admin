@@ -4,7 +4,10 @@ import { isAnnouncedConfiguration } from "#src/Domain/Configuration/Entity/Annou
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
-import type { INotificationDispatcher } from "../INotificationDispatcher.js";
+import {
+  type INotificationDispatcher,
+  NotificationRefusedError,
+} from "../INotificationDispatcher.js";
 import type { INotificationRecipientDirectory } from "../INotificationRecipientDirectory.js";
 
 // As the route reads them: recipientsOf refuses an unknown audience, and
@@ -26,6 +29,13 @@ export interface NotificationDispatchRequest extends NotificationAudience {
   // (EV-115 lot A)
   announces?: string[];
 }
+
+/**
+ * Recipients of one request to the notification service: the service takes
+ * at most 5,000 ids in a body of at most 100 kB, and 500 ids of up to 100
+ * characters stay far within it with the longest message (NOT-04).
+ */
+const RECIPIENTS_PER_REQUEST = 500;
 
 /**
  * Administrator notifications (T-18 lot 3b): who an audience reaches, and
@@ -98,20 +108,20 @@ export class NotificationDispatchUseCase {
           );
         }
         const { ids } = recipients;
+        if (ids.length === 0) {
+          return response.withError(
+            DomainErrorCodes.INVALID_INPUT,
+            "No active account in this audience.",
+          );
+        }
         recipientCount = ids.length;
 
-        await this.dispatcher.dispatchNotification({
-          recipients: {
-            userIds: ids.length > 0 ? ids : undefined,
-          },
-          templateKey: "admin_alert",
-          variables: { title: data.title, body: data.body },
-          actorId: data.actorId,
-          // Prefixed: the keys of other senders cannot meet these
-          ...(data.eventId
-            ? { eventId: `admin-dispatch:${data.eventId}` }
-            : {}),
-        });
+        if (!(await this.sendInBatches(ids, data, data.title, data.body))) {
+          return response.withError(
+            DomainErrorCodes.INVALID_INPUT,
+            "The notification service refused this message.",
+          );
+        }
         response.message = "Notification dispatched successfully.";
         return response;
       },
@@ -125,6 +135,37 @@ export class NotificationDispatchUseCase {
         },
       }),
     );
+  }
+
+  /**
+   * Sends the message to `ids`, a request per batch; false when the service
+   * refuses it. The same key for every batch: the service keeps one
+   * notification per recipient and key, so a dispatch sent again after a
+   * failed batch reaches only those it missed (EV-99, CA-NT-05).
+   */
+  private async sendInBatches(
+    ids: string[],
+    { actorId, eventId }: NotificationDispatchRequest,
+    title: string,
+    body: string,
+  ): Promise<boolean> {
+    // Prefixed: the keys of other senders cannot meet these
+    const key = eventId ? { eventId: `admin-dispatch:${eventId}` } : {};
+    try {
+      for (const batch of batchesOf(ids, RECIPIENTS_PER_REQUEST)) {
+        await this.dispatcher.dispatchNotification({
+          recipients: { userIds: batch },
+          templateKey: "admin_alert",
+          variables: { title, body },
+          actorId,
+          ...key,
+        });
+      }
+      return true;
+    } catch (error) {
+      if (error instanceof NotificationRefusedError) return false;
+      throw error;
+    }
   }
 
   // Active accounts of the audience, or why the audience is refused
@@ -148,8 +189,14 @@ export class NotificationDispatchUseCase {
           refusal: "At least one user ID is required for users audience.",
         };
       }
-      return { ids: userIds };
+      // Only active accounts, as for the other audiences
+      return { ids: await this.recipients.activeUserIdsAmong(userIds) };
     }
     return { refusal: "Invalid audience type." };
   }
 }
+
+const batchesOf = <T>(items: T[], size: number): T[][] =>
+  Array.from({ length: Math.ceil(items.length / size) }, (_, index) =>
+    items.slice(index * size, (index + 1) * size),
+  );

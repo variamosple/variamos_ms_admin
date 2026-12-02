@@ -1,4 +1,5 @@
-import axios from "axios";
+import axios, { AxiosError, type AxiosResponse } from "axios";
+import { NotificationRefusedError } from "#src/Domain/Notification/INotificationDispatcher.js";
 import { NotificationClient } from "./NotificationClient.js";
 
 vi.mock("#src/common/logger.js");
@@ -45,5 +46,31 @@ describe("NotificationClient", () => {
     await expect(client.dispatchNotification(payload)).rejects.toThrow(
       "Failed to dispatch notification to the notification service.",
     );
+  });
+
+  const answered = (status: number) =>
+    new AxiosError("Request failed", "ERR_BAD_REQUEST", undefined, undefined, {
+      status,
+    } as AxiosResponse);
+
+  it.each([400, 413])(
+    "tells a refusal of the service (%i) from a failure (NOT-04)",
+    async (status) => {
+      vi.spyOn(axios, "post").mockRejectedValue(answered(status));
+
+      await expect(client.dispatchNotification(payload)).rejects.toBeInstanceOf(
+        NotificationRefusedError,
+      );
+    },
+  );
+
+  it("keeps a failure of the service a failure", async () => {
+    vi.spyOn(axios, "post").mockRejectedValue(answered(503));
+
+    const failure = client.dispatchNotification(payload);
+    await expect(failure).rejects.toThrow(
+      "Failed to dispatch notification to the notification service.",
+    );
+    await expect(failure).rejects.not.toBeInstanceOf(NotificationRefusedError);
   });
 });
