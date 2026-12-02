@@ -42,12 +42,26 @@ const hasMatchingGoogleCsrfToken = (
   );
 };
 
+/**
+ * One client per application: it keeps the public keys of Google between
+ * sign-ins instead of fetching them on each callback (AUTH-18).
+ */
+const googleClients = new Map<string, OAuth2Client>();
+const googleClientFor = (clientId: string): OAuth2Client => {
+  let client = googleClients.get(clientId);
+  if (!client) {
+    client = new OAuth2Client(clientId);
+    googleClients.set(clientId, client);
+  }
+  return client;
+};
+
 const validateGoogleCode = async (
   token: string,
-  clientId: string | undefined,
+  clientId: string,
 ): Promise<GoogleProfile> => {
   try {
-    const client = new OAuth2Client(clientId);
+    const client = googleClientFor(clientId);
 
     // The token must have been issued for this application
     const ticket = await client.verifyIdToken({
@@ -69,7 +83,7 @@ const validateGoogleCode = async (
       hostedDomain: payload.hd || undefined,
     };
   } catch (err) {
-    logger.err(err);
+    logger.err(describeError(err));
     throw new Error("Error when validating Google's user data.", {
       cause: err,
     });
@@ -151,6 +165,18 @@ const googleCallback =
   async (req, res) => {
     const { userAuthUseCase, mfaSignIn, accessJournal } = ctx;
     const transactionId = "loginWithGoogle";
+    // Without its client identifier, no credential can be checked against
+    // this application: the sign-in is refused (AUTH-17)
+    const clientId = ctx.web.googleClientId;
+    if (!clientId) {
+      recordAccess(accessJournal, req, res, {
+        event: "sign-in.google",
+        outcome: "failed",
+        reason: "google_not_configured",
+      });
+      res.redirect(302, `${ctx.web.loginRedirectUri}?reason=sign-in-failed`);
+      return;
+    }
     const body = readBody(googleCallbackBody, req, res, transactionId);
     if (!body) return;
     const { credential } = body;
@@ -168,10 +194,7 @@ const googleCallback =
       return;
     }
     try {
-      const profile = await validateGoogleCode(
-        credential,
-        ctx.web.googleClientId,
-      );
+      const profile = await validateGoogleCode(credential, clientId);
 
       const request = new RequestModel<GoogleProfile>(transactionId, profile);
       const response = await userAuthUseCase.signInWithGoogle(request);

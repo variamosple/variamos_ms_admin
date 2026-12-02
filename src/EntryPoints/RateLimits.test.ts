@@ -221,6 +221,8 @@ describe("rate limits", () => {
   it.each([
     ["/auth/reset-password", RATE_LIMITS.resetPasswordPerAddress.limit],
     ["/auth/guest/sign-in", RATE_LIMITS.guestSignInPerAddress.limit],
+    // Each callback can ask Google for its keys (AUTH-18)
+    ["/auth/google/callback", RATE_LIMITS.googleCallbackPerAddress.limit],
     ["/bugs", RATE_LIMITS.bugReportPerAddress.limit],
   ])("limits %s per address", async (path, limit) => {
     const app = createApp({ value: 200 });
