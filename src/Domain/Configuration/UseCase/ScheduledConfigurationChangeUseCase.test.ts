@@ -1,6 +1,7 @@
 import type { ActivityEntry } from "#src/Domain/Activity/ActivityEntry.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
+import type { TransactionScope } from "#src/Domain/Core/Entity/TransactionScope.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import {
   Configuration,
@@ -91,17 +92,30 @@ class InMemoryChanges implements IScheduledConfigurationChangeRepository {
     return row;
   }
 
+  /** The scope of the last change resolved, as the use case received it. */
+  public lastScope: TransactionScope | undefined;
+
+  /** Set to false to roll the next resolution back after `resolve`. */
+  public commits = true;
+
   public async resolveDue(
     now: Date,
     resolve: (
       c: ScheduledConfigurationChange,
+      scope: TransactionScope,
     ) => Promise<ScheduledChangeOutcome>,
   ) {
     let resolved = 0;
     for (const row of this.rows) {
       if (row.status !== "scheduled" || row.dueAt > now) continue;
-      const outcome = await resolve(row);
+      // The tasks after commit run once the outcome is written
+      const tasks: (() => void | Promise<void>)[] = [];
+      this.lastScope = { afterCommit: (task) => void tasks.push(task) };
+      const outcome = await resolve(row, this.lastScope);
+      if (!this.commits) continue;
       Object.assign(row, outcome, { resolvedAt: now });
+      // As the data layer does: a failed task never fails the pass
+      for (const task of tasks) await Promise.resolve(task()).catch(() => {});
       resolved += 1;
     }
     return resolved;
@@ -126,6 +140,8 @@ describe("ScheduledConfigurationChangeUseCase (EV-115 lot B)", () => {
   let changes: InMemoryChanges;
   let current: Configuration | null;
   let journal: ActivityEntry[];
+  /** The scope each journal line was written in. */
+  let journalScopes: (TransactionScope | undefined)[];
   const configurations = {
     queryByKey: vi.fn(),
     updateConfiguration: vi.fn(),
@@ -140,6 +156,7 @@ describe("ScheduledConfigurationChangeUseCase (EV-115 lot B)", () => {
     changes = new InMemoryChanges();
     current = setting(8);
     journal = [];
+    journalScopes = [];
     configurations.queryByKey
       .mockReset()
       .mockImplementation(async () =>
@@ -157,7 +174,12 @@ describe("ScheduledConfigurationChangeUseCase (EV-115 lot B)", () => {
     useCase = new ScheduledConfigurationChangeUseCase({
       changes,
       configurations,
-      journal: { record: async (entry) => void journal.push(entry) },
+      journal: {
+        record: async (entry, scope) => {
+          journal.push(entry);
+          journalScopes.push(scope);
+        },
+      },
       notifier,
       authors: { getAccountPermissions: async (id) => accounts[id] ?? null },
       now: () => NOW,
@@ -364,6 +386,7 @@ describe("ScheduledConfigurationChangeUseCase (EV-115 lot B)", () => {
       await schedule();
       changes.first().dueAt = new Date("2026-11-11T11:59:00Z");
       journal = [];
+      journalScopes = [];
       return useCase.applyDue();
     };
 
@@ -374,6 +397,7 @@ describe("ScheduledConfigurationChangeUseCase (EV-115 lot B)", () => {
         expect.objectContaining({
           data: { key: KEY, value: 12, operatorId: "admin-1" },
         }),
+        expect.anything(),
       );
       expect(changes.rows[0]).toEqual(
         expect.objectContaining({ status: "applied", reason: null }),
@@ -386,6 +410,47 @@ describe("ScheduledConfigurationChangeUseCase (EV-115 lot B)", () => {
         }),
       ]);
       expect(notifier.notifyNotApplied).not.toHaveBeenCalled();
+    });
+
+    it("writes the value and the journal in the transaction of the change (INF-06)", async () => {
+      await due();
+
+      const scope = changes.lastScope;
+      expect(scope).toBeDefined();
+      expect(configurations.updateConfiguration).toHaveBeenCalledWith(
+        expect.anything(),
+        scope,
+      );
+      expect(journalScopes).toEqual([scope]);
+    });
+
+    it("applies a moved change under the name of whoever moved it (MET-18)", async () => {
+      await schedule();
+      changes.first().updatedBy = "admin-2";
+      changes.first().dueAt = NOW;
+
+      await useCase.applyDue();
+
+      expect(configurations.updateConfiguration).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { key: KEY, value: 12, operatorId: "admin-2" },
+        }),
+        expect.anything(),
+      );
+    });
+
+    it("tells the author only once the outcome is committed", async () => {
+      await schedule();
+      current = setting(10);
+      changes.first().dueAt = NOW;
+      changes.commits = false;
+
+      await useCase.applyDue();
+      expect(notifier.notifyNotApplied).not.toHaveBeenCalled();
+
+      changes.commits = true;
+      await useCase.applyDue();
+      expect(notifier.notifyNotApplied).toHaveBeenCalledTimes(1);
     });
 
     it("leaves a change not yet due", async () => {

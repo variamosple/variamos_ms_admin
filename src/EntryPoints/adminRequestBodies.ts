@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CONFIGURATION_CATEGORIES } from "#src/Domain/Configuration/Entity/Configuration.js";
 import { EMAIL_MAX, NAME_MAX, numericId, optionalText } from "./requestBody.js";
 
 // Bodies of the administration routes (EV-97 lot 6b). As for the
@@ -69,7 +70,7 @@ export const configurationCreateBody = z.object({
   key: optionalText(100),
   value: configurationValue.optional(),
   type: z.enum(["boolean", "string", "number", "array", "object"]).optional(),
-  category: z.enum(["general", "security", "notification", "env"]).optional(),
+  category: z.enum(CONFIGURATION_CATEGORIES).optional(),
   isSecret: z.boolean().optional(),
   environmentScope: z
     .enum(["all", "production", "development", "test"])

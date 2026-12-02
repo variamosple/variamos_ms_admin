@@ -5,6 +5,7 @@ import type { IActivityJournal } from "#src/Domain/Activity/IActivityJournal.js"
 import { withJournal } from "#src/Domain/Activity/withJournal.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
+import type { TransactionScope } from "#src/Domain/Core/Entity/TransactionScope.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import { refusalOfConfigurationValue } from "../Entity/AppliedConfigurationKeys.js";
@@ -85,8 +86,8 @@ export interface ScheduledConfigurationChangeUseCaseDependencies {
 /**
  * Changes of the settings users notice, planned for a later date (EV-115
  * lot B). A change is checked as a save would be when it is planned, then
- * applied through the configuration use case, under the name of its
- * author, when it is due.
+ * applied through the configuration use case, under the name of whoever
+ * planned it last, when it is due.
  */
 export class ScheduledConfigurationChangeUseCase {
   private readonly changes: IScheduledConfigurationChangeRepository;
@@ -275,13 +276,20 @@ export class ScheduledConfigurationChangeUseCase {
    * applied at the next pass; the journal keeps the real time.
    */
   public applyDue(): Promise<number> {
-    return this.changes.resolveDue(this.now(), (change) =>
-      this.resolve(change),
+    return this.changes.resolveDue(this.now(), (change, scope) =>
+      this.resolve(change, scope),
     );
   }
 
+  /**
+   * The outcome of a due change. The value, the journal and the outcome
+   * are written in the transaction that holds the change (INF-06); the
+   * author is told once it is committed, so that a rolled back pass does
+   * not announce a refusal that is not recorded.
+   */
   private async resolve(
     change: ScheduledConfigurationChange,
+    scope: TransactionScope,
   ): Promise<ScheduledChangeOutcome> {
     const current = await this.configurations.queryByKey(
       new RequestModel(APPLY_TRANSACTION, change.key),
@@ -296,29 +304,32 @@ export class ScheduledConfigurationChangeUseCase {
       if (decision !== "apply") outcome = decision;
       else
         outcome =
-          (await this.authorRefusal(change)) ?? (await this.apply(change));
+          (await this.authorRefusal(change)) ??
+          (await this.apply(change, scope));
     }
 
-    await this.journal.record({
-      actorId: null,
-      action: "configuration.schedule.apply",
-      entityType: "scheduled_configuration_change",
-      entityId: String(change.id),
-      outcome: outcome.status === "applied" ? "success" : "failed",
-      errorCode: outcome.status === "applied" ? null : outcome.status,
-      before: null,
-      after: { ...journalValues(change), reason: outcome.reason },
-      transactionId: APPLY_TRANSACTION,
-    });
+    await this.journal.record(
+      {
+        actorId: null,
+        action: "configuration.schedule.apply",
+        entityType: "scheduled_configuration_change",
+        entityId: String(change.id),
+        outcome: outcome.status === "applied" ? "success" : "failed",
+        errorCode: outcome.status === "applied" ? null : outcome.status,
+        before: null,
+        after: { ...journalValues(change), reason: outcome.reason },
+        transactionId: APPLY_TRANSACTION,
+      },
+      scope,
+    );
     if (outcome.status !== "applied") {
-      try {
-        await this.notifier.notifyNotApplied(
+      // The notifier logs its own failures; the outcome stays recorded
+      scope.afterCommit(() =>
+        this.notifier.notifyNotApplied(
           change,
           outcome.reason ?? outcome.status,
-        );
-      } catch {
-        // The notifier logs its own failures; the outcome stays recorded
-      }
+        ),
+      );
     }
     return outcome;
   }
@@ -347,15 +358,22 @@ export class ScheduledConfigurationChangeUseCase {
     return null;
   }
 
+  /**
+   * Saves the planned value in the transaction of the change, under the
+   * name of whoever planned it last: the author of a moved change is the
+   * one who moved it (MET-18), and was checked by authorRefusal.
+   */
   private async apply(
     change: ScheduledConfigurationChange,
+    scope: TransactionScope,
   ): Promise<ScheduledChangeOutcome> {
     const saved = await this.configurations.updateConfiguration(
       new RequestModel(APPLY_TRANSACTION, {
         key: change.key,
         value: change.newValue,
-        operatorId: change.createdBy,
+        operatorId: change.updatedBy ?? change.createdBy,
       }),
+      scope,
     );
     if (!saved.errorCode) return { status: "applied", reason: null };
     if (TRANSIENT_ERRORS.has(String(saved.errorCode))) {

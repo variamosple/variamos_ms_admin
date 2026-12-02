@@ -1,6 +1,10 @@
-import { Sequelize } from "sequelize";
+import { randomUUID } from "node:crypto";
+import { QueryTypes, Sequelize } from "sequelize";
+import logger from "#src/common/logger.js";
 import type { ConfigurationValue } from "#src/Domain/Configuration/Entity/Configuration.js";
 import { runMigrations } from "#src/Infrastructure/database/Migrations/Migrator.js";
+import { ActivityJournalRepositoryImpl } from "../Activity/ActivityJournalRepository.js";
+import { transactionOf } from "../transactionOf.js";
 import { ScheduledConfigurationChangeRepositoryImpl } from "./ScheduledConfigurationChangeRepository.js";
 
 // Needs a disposable PostgreSQL, as the migration tests do:
@@ -182,15 +186,20 @@ describe.skipIf(!url)(
     it("leaves a change not yet due, and keeps a change whose resolution failed", async () => {
       await plan("test.a");
       const due = await plan("test.b", new Date(Date.now() - 60_000));
+      const err = vi.spyOn(logger, "err").mockImplementation(() => {});
 
-      await expect(
-        changes.resolveDue(new Date(), async () => {
+      expect(
+        await changes.resolveDue(new Date(), async () => {
           throw new Error("database down");
         }),
-      ).rejects.toThrow("database down");
+      ).toBe(0);
       expect((await changes.findById(due?.id as number))?.status).toBe(
         "scheduled",
       );
+      expect(err).toHaveBeenCalledWith(
+        `[SCHEDULED CHANGE] Change ${due?.id} not resolved, retried at the next pass: Error`,
+      );
+      err.mockRestore();
 
       expect(
         await changes.resolveDue(new Date(), async () => ({
@@ -204,6 +213,152 @@ describe.skipIf(!url)(
           reason: "changed by hand",
         }),
       );
+    });
+
+    it("resolves the other due changes when one fails (MET-18)", async () => {
+      const first = await plan("test.a", new Date(Date.now() - 120_000));
+      const second = await plan("test.b", new Date(Date.now() - 60_000));
+      const tried: number[] = [];
+      vi.spyOn(logger, "err").mockImplementation(() => {});
+
+      const resolved = await changes.resolveDue(new Date(), async (change) => {
+        tried.push(change.id);
+        if (change.id === first?.id) throw new Error("transient");
+        return { status: "applied", reason: null };
+      });
+
+      expect(resolved).toBe(1);
+      expect(tried).toEqual([first?.id, second?.id]);
+      expect((await changes.findById(first?.id as number))?.status).toBe(
+        "scheduled",
+      );
+      expect((await changes.findById(second?.id as number))?.status).toBe(
+        "applied",
+      );
+      vi.restoreAllMocks();
+    });
+
+    describe("what the resolution writes in its scope (INF-06)", () => {
+      const storedValue = async (key: string) =>
+        (
+          await sequelize.query<{ value: number }>(
+            `SELECT "value" FROM "${SCHEMA}"."configurations" WHERE "key" = :key`,
+            { replacements: { key }, type: QueryTypes.SELECT },
+          )
+        )[0]?.value;
+      // The journal is append-only: each test counts its own lines
+      let token: string;
+      const journalLines = async () =>
+        (
+          await sequelize.query<{ count: string }>(
+            `SELECT count(*) AS "count" FROM "${SCHEMA}"."admin_activity_logs"
+              WHERE "transaction_id" = :token`,
+            { replacements: { token }, type: QueryTypes.SELECT },
+          )
+        )[0]?.count;
+      const entryOf = () => ({
+        actorId: null,
+        action: "test.resolve",
+        entityType: "scheduled_configuration_change",
+        entityId: "1",
+        outcome: "success" as const,
+        errorCode: null,
+        before: null,
+        after: null,
+        transactionId: token,
+      });
+
+      beforeEach(async () => {
+        token = randomUUID();
+        await sequelize.query(
+          `UPDATE "${SCHEMA}"."configurations" SET "value" = '8'`,
+        );
+      });
+
+      it("commits the value, the journal and the outcome together, then runs the tasks", async () => {
+        const due = await plan("test.a", new Date(Date.now() - 60_000));
+        const journal = new ActivityJournalRepositoryImpl(sequelize, SCHEMA);
+        const told: string[] = [];
+
+        await changes.resolveDue(new Date(), async (_change, scope) => {
+          await sequelize.query(
+            `UPDATE "${SCHEMA}"."configurations" SET "value" = '12' WHERE "key" = 'test.a'`,
+            { transaction: transactionOf(scope) },
+          );
+          await journal.record(entryOf(), scope);
+          scope.afterCommit(async () => {
+            told.push(String(await storedValue("test.a")));
+          });
+          return { status: "applied", reason: null };
+        });
+
+        expect(await storedValue("test.a")).toBe(12);
+        expect(await journalLines()).toBe("1");
+        expect((await changes.findById(due?.id as number))?.status).toBe(
+          "applied",
+        );
+        // The task saw the committed value
+        expect(told).toEqual(["12"]);
+      });
+
+      it("undoes the value and the journal when the resolution fails, and runs no task", async () => {
+        await plan("test.a", new Date(Date.now() - 60_000));
+        const journal = new ActivityJournalRepositoryImpl(sequelize, SCHEMA);
+        const told: string[] = [];
+        vi.spyOn(logger, "err").mockImplementation(() => {});
+
+        await changes.resolveDue(new Date(), async (_change, scope) => {
+          await sequelize.query(
+            `UPDATE "${SCHEMA}"."configurations" SET "value" = '12' WHERE "key" = 'test.a'`,
+            { transaction: transactionOf(scope) },
+          );
+          await journal.record(entryOf(), scope);
+          scope.afterCommit(() => {
+            told.push("told");
+          });
+          throw new Error("the outcome cannot be written");
+        });
+
+        expect(await storedValue("test.a")).toBe(8);
+        expect(await journalLines()).toBe("0");
+        expect(told).toEqual([]);
+        vi.restoreAllMocks();
+      });
+
+      it("keeps the value when the journal fails, and a failed task fails nothing", async () => {
+        const due = await plan("test.a", new Date(Date.now() - 60_000));
+        // A journal whose table does not exist: its insert fails
+        const broken = new ActivityJournalRepositoryImpl(sequelize, "nowhere");
+        const err = vi.spyOn(logger, "err").mockImplementation(() => {});
+
+        const resolved = await changes.resolveDue(
+          new Date(),
+          async (_change, scope) => {
+            await broken.record(entryOf(), scope);
+            await sequelize.query(
+              `UPDATE "${SCHEMA}"."configurations" SET "value" = '12' WHERE "key" = 'test.a'`,
+              { transaction: transactionOf(scope) },
+            );
+            scope.afterCommit(() => {
+              throw new Error("service down");
+            });
+            return { status: "applied", reason: null };
+          },
+        );
+
+        expect(resolved).toBe(1);
+        expect(await storedValue("test.a")).toBe(12);
+        expect((await changes.findById(due?.id as number))?.status).toBe(
+          "applied",
+        );
+        expect(err).toHaveBeenCalledWith(
+          "[ACTIVITY] test.resolve on scheduled_configuration_change not recorded: SequelizeDatabaseError",
+        );
+        expect(err).toHaveBeenCalledWith(
+          "[TRANSACTION] Task after commit failed: service down",
+        );
+        vi.restoreAllMocks();
+      });
     });
 
     it("makes an edit wait while the change is being applied", async () => {

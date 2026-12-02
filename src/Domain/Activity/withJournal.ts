@@ -1,4 +1,5 @@
 import type { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
+import type { TransactionScope } from "#src/Domain/Core/Entity/TransactionScope.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { ActivityEntry, ActivityValues } from "./ActivityEntry.js";
 import type { IActivityJournal } from "./IActivityJournal.js";
@@ -57,3 +58,13 @@ export async function withJournal<T>(
   await journal.record(toEntry(completed, response.errorCode));
   return response;
 }
+
+/**
+ * The journal that writes its lines in the transaction of `scope` (INF-06);
+ * the journal itself when there is none.
+ */
+export const journalIn = (
+  journal: IActivityJournal,
+  scope: TransactionScope | undefined,
+): IActivityJournal =>
+  scope ? { record: (entry) => journal.record(entry, scope) } : journal;

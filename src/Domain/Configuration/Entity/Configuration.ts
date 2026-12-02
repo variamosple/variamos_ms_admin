@@ -3,6 +3,27 @@ import {
   SECRET_MASK,
 } from "#src/Domain/Core/Secret/SecretMask.js";
 
+/**
+ * The categories of a setting, one tab each on the configuration screen.
+ * The only list: the request bodies and the checks read it (DOC-03).
+ */
+export const CONFIGURATION_CATEGORIES = [
+  "general",
+  "security",
+  "notification",
+  "env",
+  "monitoring",
+] as const;
+
+export type ConfigurationCategory = (typeof CONFIGURATION_CATEGORIES)[number];
+
+const CATEGORY_SET: ReadonlySet<unknown> = new Set(CONFIGURATION_CATEGORIES);
+
+/** True for a category of the list, false for any other value. */
+export const isConfigurationCategory = (
+  value: unknown,
+): value is ConfigurationCategory => CATEGORY_SET.has(value);
+
 export type ConfigurationValue =
   | string
   | number
@@ -24,6 +45,10 @@ const EXPECTED_TYPE_TEXT: Record<
 
 export type EnvironmentScope = "all" | "production" | "development" | "test";
 
+/** True for a key made of dot-separated lowercase words (category.name). */
+export const isConfigurationKey = (value: string): boolean =>
+  /^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/.test(value);
+
 // Value Object for enforcing configuration key patterns
 export class ConfigurationKey {
   private readonly value: string;
@@ -32,8 +57,7 @@ export class ConfigurationKey {
     if (!value || value.trim() === "") {
       throw new Error("Configuration key cannot be empty.");
     }
-    const keyRegex = /^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/;
-    if (!keyRegex.test(value)) {
+    if (!isConfigurationKey(value)) {
       throw new Error(
         `Invalid configuration key format: '${value}'. Must be dot-separated words (e.g. category.name).`,
       );
@@ -52,7 +76,7 @@ export interface ConfigurationFields {
   key: ConfigurationKey;
   value: ConfigurationValue;
   type: "boolean" | "string" | "number" | "array" | "object";
-  category: "general" | "security" | "notification" | "env";
+  category: ConfigurationCategory;
   requiresMfa: boolean;
   isSecret: boolean;
   environmentScope: EnvironmentScope;
@@ -69,7 +93,7 @@ export class Configuration {
   public readonly key: ConfigurationKey;
   public value: ConfigurationValue;
   public readonly type: "boolean" | "string" | "number" | "array" | "object";
-  public readonly category: "general" | "security" | "notification" | "env";
+  public readonly category: ConfigurationCategory;
   public readonly requiresMfa: boolean;
   public readonly isSecret: boolean;
   public readonly environmentScope: EnvironmentScope;
@@ -105,6 +129,9 @@ export class Configuration {
     }
     if (!category) {
       throw new Error("Configuration category is required.");
+    }
+    if (!isConfigurationCategory(category)) {
+      throw new Error(`Unknown configuration category: '${category}'.`);
     }
     if (!targetServices || targetServices.length === 0) {
       throw new Error("At least one target service is required.");
@@ -220,7 +247,7 @@ export class ConfigurationBuilder {
   private key?: ConfigurationKey;
   private value?: ConfigurationValue;
   private type?: "boolean" | "string" | "number" | "array" | "object";
-  private category?: "general" | "security" | "notification" | "env";
+  private category?: ConfigurationCategory;
   private requiresMfa = false;
   private isSecret = false;
   private environmentScope: EnvironmentScope = "all";
@@ -249,9 +276,7 @@ export class ConfigurationBuilder {
     this.type = type;
     return this;
   }
-  public setCategory(
-    category: "general" | "security" | "notification" | "env",
-  ): this {
+  public setCategory(category: ConfigurationCategory): this {
     this.category = category;
     return this;
   }
@@ -310,12 +335,7 @@ export class ConfigurationBuilder {
     | undefined {
     return this.type;
   }
-  public getCategory():
-    | "general"
-    | "security"
-    | "notification"
-    | "env"
-    | undefined {
+  public getCategory(): ConfigurationCategory | undefined {
     return this.category;
   }
   public getRequiresMfa(): boolean {

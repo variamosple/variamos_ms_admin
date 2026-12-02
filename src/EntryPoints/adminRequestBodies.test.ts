@@ -3,6 +3,7 @@ import {
   bugCreateBody,
   bugNoteBody,
   bugStatusBody,
+  configurationCreateBody,
   configurationUpdateBody,
   microServiceCheckBody,
   microServiceConfigurationBody,
@@ -121,5 +122,26 @@ describe("administration request bodies (EV-97 lot 6b)", () => {
     ["a page id that is not text", visitBody, { pageId: 7 }],
   ])("refuses %s", (_name, schema, body) => {
     expect(accepts(schema, body)).toBe(false);
+  });
+});
+
+describe("configuration categories (DOC-03)", () => {
+  it.each(["general", "security", "notification", "env", "monitoring"])(
+    "accepts a new setting of the category %s",
+    (category) => {
+      expect(
+        accepts(configurationCreateBody, { key: "a.b", value: 1, category }),
+      ).toBe(true);
+    },
+  );
+
+  it("refuses a category outside the list", () => {
+    expect(
+      accepts(configurationCreateBody, {
+        key: "a.b",
+        value: 1,
+        category: "ui",
+      }),
+    ).toBe(false);
   });
 });

@@ -1,5 +1,10 @@
+import { isSecuritySetting } from "#src/Domain/AccessControl/ProtectedRoles.js";
 import { refusalOfConfigurationValue } from "#src/Domain/Configuration/Entity/AppliedConfigurationKeys.js";
-import type { ConfigurationValue } from "#src/Domain/Configuration/Entity/Configuration.js";
+import {
+  type ConfigurationValue,
+  isConfigurationCategory,
+  isConfigurationKey,
+} from "#src/Domain/Configuration/Entity/Configuration.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { isSecretMask } from "#src/Domain/Core/Secret/SecretMask.js";
 
@@ -15,6 +20,16 @@ export interface ExistingConfiguration {
   requiresMfa: boolean;
   isSecret: boolean;
   type: ConfigurationValueType;
+  /** As stored: a row may hold a category outside the list. */
+  category: string;
+  targetServices: string[];
+}
+
+/** A value typed on the page of a service for one of its keys. */
+export interface ServiceConfigurationUpdate {
+  serviceName: string;
+  key: string;
+  value: string;
 }
 
 export interface ConfigurationUpdateRefusal {
@@ -72,15 +87,61 @@ export function readConfigurationValue(
  * Rules applied when a configuration is updated from the micro-service page.
  * They match those of the configuration API (read-only, MFA, secret mask,
  * value type, value the code would not use); that page has no MFA step, so
- * MFA-protected keys are refused there. Returns null when the update is
+ * MFA-protected keys are refused there. The page only reaches the keys of
+ * its service (MET-07): a key that targets neither the service nor all of
+ * them, or whose category is not one of the list, is changed on the
+ * configuration page; so is a security setting, kept to the top level
+ * (ADR-0094). A new key must have the format of the configuration page, or
+ * it would fail the list of all settings. Returns null when the update is
  * allowed.
  */
 export function refuseConfigurationUpdate(
-  key: string,
-  value: string,
+  update: ServiceConfigurationUpdate,
   existing: ExistingConfiguration | null,
 ): ConfigurationUpdateRefusal | null {
-  if (!existing) return outOfRange(key, parseJson(value) ?? value);
+  const { serviceName, key, value } = update;
+  if (isSecuritySetting(key)) {
+    return {
+      errorCode: DomainErrorCodes.FORBIDDEN,
+      message: `Security setting '${key}' is changed on the configuration page only.`,
+    };
+  }
+  if (!existing) {
+    if (!isConfigurationKey(key)) {
+      return {
+        errorCode: DomainErrorCodes.INVALID_INPUT,
+        message: `Invalid configuration key '${key}': dot-separated lowercase words (e.g. category.name).`,
+      };
+    }
+    return outOfRange(key, parseJson(value) ?? value);
+  }
+  if (!isConfigurationCategory(existing.category)) {
+    return {
+      errorCode: DomainErrorCodes.INVALID_INPUT,
+      message: `Configuration '${key}' has an unknown category and cannot be updated from a service page.`,
+    };
+  }
+  if (
+    !existing.targetServices.includes(serviceName) &&
+    !existing.targetServices.includes(ALL_SERVICES)
+  ) {
+    return {
+      errorCode: DomainErrorCodes.FORBIDDEN,
+      message: `Configuration '${key}' does not apply to the service '${serviceName}'.`,
+    };
+  }
+  return refuseValue(key, value, existing);
+}
+
+// The target of a key every service reads
+const ALL_SERVICES = "all";
+
+/** The rules on the value of a key of the service. */
+function refuseValue(
+  key: string,
+  value: string,
+  existing: ExistingConfiguration,
+): ConfigurationUpdateRefusal | null {
   if (existing.isReadOnly) {
     return {
       errorCode: DomainErrorCodes.INVALID_INPUT,

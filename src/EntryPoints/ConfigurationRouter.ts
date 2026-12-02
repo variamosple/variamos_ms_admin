@@ -10,7 +10,10 @@ import {
   acceptedValuesOf,
   isConfigurationApplied,
 } from "#src/Domain/Configuration/Entity/AppliedConfigurationKeys.js";
-import type { Configuration } from "#src/Domain/Configuration/Entity/Configuration.js";
+import type {
+  Configuration,
+  ConfigurationCategory,
+} from "#src/Domain/Configuration/Entity/Configuration.js";
 import type { ConfigurationUseCase } from "#src/Domain/Configuration/UseCase/ConfigurationUseCase.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
@@ -42,7 +45,7 @@ export interface ConfigurationResponseDto {
   key: string;
   value: ConfigurationValueDto;
   type: "boolean" | "string" | "number" | "array" | "object";
-  category: "general" | "security" | "notification" | "env";
+  category: ConfigurationCategory;
   requiresMfa: boolean;
   isSecret: boolean;
   environmentScope: string;

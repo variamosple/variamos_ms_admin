@@ -4,6 +4,7 @@ import {
   Configuration,
   ConfigurationKey,
   type ConfigurationValue,
+  isConfigurationCategory,
 } from "#src/Domain/Configuration/Entity/Configuration.js";
 import type {
   ConfigurationFilter,
@@ -12,9 +13,12 @@ import type {
 } from "#src/Domain/Configuration/Repository/IConfigurationRepository.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
+import type { TransactionScope } from "#src/Domain/Core/Entity/TransactionScope.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
+import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import { SECRET_MASK } from "#src/Domain/Core/Secret/SecretMask.js";
 import { BaseRepository } from "../BaseRepository.js";
+import { transactionOf } from "../transactionOf.js";
 import { ConfigurationModel } from "./Configuration.js";
 import type { SecretConfigurationValue } from "./SecretConfigurationValue.js";
 
@@ -49,7 +53,7 @@ export class ConfigurationRepositoryImpl
         order: [["key", "ASC"]],
       });
 
-      response.data = models.map((model) => this.mapToDomain(model));
+      response.data = models.flatMap((model) => this.listedOf(model));
     } catch (error) {
       logger.err("Error in queryConfigurations:");
       logger.err(error);
@@ -102,7 +106,9 @@ export class ConfigurationRepositoryImpl
 
   async updateConfiguration(
     request: RequestModel<UpdateConfigurationDto>,
+    scope?: TransactionScope,
   ): Promise<ResponseModel<Configuration>> {
+    const transaction = transactionOf(scope);
     const response = new ResponseModel<Configuration>(request.transactionId);
 
     try {
@@ -118,6 +124,7 @@ export class ConfigurationRepositoryImpl
 
       const model = await ConfigurationModel.findOne({
         where: { key },
+        ...(transaction && { lock: transaction.LOCK.UPDATE, transaction }),
       });
 
       if (!model) {
@@ -140,12 +147,13 @@ export class ConfigurationRepositoryImpl
           value: model.isSecret ? this.secrets.encrypt(key, value) : value,
           updatedBy: operatorId,
         },
-        { where: { key } },
+        { where: { key }, transaction },
       );
 
       // Reload to get updated timestamps and data
       const updatedModel = await ConfigurationModel.findOne({
         where: { key },
+        transaction,
       });
 
       if (updatedModel) {
@@ -239,13 +247,34 @@ export class ConfigurationRepositoryImpl
     return value;
   }
 
+  /**
+   * The setting of a row of the list, or none when the row breaks a rule
+   * of the entity (key format, category, type): it is logged and left out,
+   * so that one bad row does not fail the whole list (MET-07). The message
+   * names the key and the rule, never the value.
+   */
+  private listedOf(model: ConfigurationModel): Configuration[] {
+    try {
+      return [this.mapToDomain(model)];
+    } catch (error) {
+      logger.warn(
+        `[CONFIGURATION] Row ${model.id} left out of the list: ${errorMessage(error)}`,
+      );
+      return [];
+    }
+  }
+
   private mapToDomain(model: ConfigurationModel): Configuration {
+    const { category } = model;
+    if (!isConfigurationCategory(category)) {
+      throw new Error(`Unknown configuration category: '${category}'.`);
+    }
     return Configuration.builder()
       .setId(model.id)
       .setKey(new ConfigurationKey(model.key))
       .setValue(this.clearValueOf(model))
       .setType(model.type)
-      .setCategory(model.category)
+      .setCategory(category)
       .setRequiresMfa(model.requiresMfa)
       .setIsSecret(model.isSecret)
       .setEnvironmentScope(model.environmentScope)

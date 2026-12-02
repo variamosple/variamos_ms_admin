@@ -1,8 +1,9 @@
 import type { ActivityValues } from "#src/Domain/Activity/ActivityEntry.js";
 import type { IActivityJournal } from "#src/Domain/Activity/IActivityJournal.js";
-import { withJournal } from "#src/Domain/Activity/withJournal.js";
+import { journalIn, withJournal } from "#src/Domain/Activity/withJournal.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
+import type { TransactionScope } from "#src/Domain/Core/Entity/TransactionScope.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import { refusalOfConfigurationValue } from "../Entity/AppliedConfigurationKeys.js";
@@ -92,13 +93,19 @@ export class ConfigurationUseCase {
     return await this.configurationRepository.queryByKey(request);
   }
 
+  /**
+   * Within a scope (a planned change applied, INF-06), the value and its
+   * journal line are written in the transaction, and the event is published
+   * once it is committed.
+   */
   public async updateConfiguration(
     request: RequestModel<UpdateConfigurationRequest>,
+    scope?: TransactionScope,
   ): Promise<ResponseModel<Configuration>> {
     // Display values: a secret is kept as its mask, never in clear (T-13)
     let change: { before: ActivityValues; after: ActivityValues } | undefined;
     return await withJournal(
-      this.journal,
+      journalIn(this.journal, scope),
       {
         actorId: request.data?.operatorId,
         action: "configuration.update",
@@ -107,9 +114,13 @@ export class ConfigurationUseCase {
         transactionId: request.transactionId,
       },
       () =>
-        this.applyUpdate(request, (before, after) => {
-          change = { before: { value: before }, after: { value: after } };
-        }),
+        this.applyUpdate(
+          request,
+          (before, after) => {
+            change = { before: { value: before }, after: { value: after } };
+          },
+          scope,
+        ),
       () => change ?? {},
     );
   }
@@ -219,6 +230,7 @@ export class ConfigurationUseCase {
   private async applyUpdate(
     request: RequestModel<UpdateConfigurationRequest>,
     onChange: (before: ConfigurationValue, after: ConfigurationValue) => void,
+    scope?: TransactionScope,
   ): Promise<ResponseModel<Configuration>> {
     const transactionId = request.transactionId;
     const response = new ResponseModel<Configuration>(transactionId);
@@ -282,8 +294,9 @@ export class ConfigurationUseCase {
       value: configuration.value,
       operatorId,
     });
-    const updateResponse =
-      await this.configurationRepository.updateConfiguration(updateRequest);
+    const updateResponse = await (scope
+      ? this.configurationRepository.updateConfiguration(updateRequest, scope)
+      : this.configurationRepository.updateConfiguration(updateRequest));
 
     if (!updateResponse.errorCode) {
       onChange(before, configuration.getDisplayValue());
@@ -292,8 +305,12 @@ export class ConfigurationUseCase {
     }
 
     // 6. Publish config updated event on success
-    if (!updateResponse.errorCode && updateResponse.data) {
-      await this.configEventPublisher.publishConfigUpdated(updateResponse.data);
+    const updated = updateResponse.data;
+    if (!updateResponse.errorCode && updated) {
+      const publish = () =>
+        this.configEventPublisher.publishConfigUpdated(updated);
+      if (scope) scope.afterCommit(publish);
+      else await publish();
     }
 
     return updateResponse;

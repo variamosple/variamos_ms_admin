@@ -1,3 +1,4 @@
+import type { TransactionScope } from "#src/Domain/Core/Entity/TransactionScope.js";
 import type { ActivityEntry } from "./ActivityEntry.js";
 
 /**
@@ -5,5 +6,9 @@ import type { ActivityEntry } from "./ActivityEntry.js";
  * fails the operation: an implementation logs its own errors.
  */
 export interface IActivityJournal {
-  record(entry: ActivityEntry): Promise<void>;
+  /**
+   * Within a scope, the line is written in the transaction: it is kept only
+   * if the operation is, and its own failure does not undo the operation.
+   */
+  record(entry: ActivityEntry, scope?: TransactionScope): Promise<void>;
 }
