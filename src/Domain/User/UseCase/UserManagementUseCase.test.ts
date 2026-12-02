@@ -136,6 +136,25 @@ describe("UserManagementUseCase", () => {
       );
     });
 
+    it("refuses a new password that is the current one, as a reset does (AUTH-09)", async () => {
+      const mockUpdate = new PasswordUpdate(
+        "user-123",
+        "SamePass123!",
+        "SamePass123!",
+        "SamePass123!",
+      );
+
+      const res = await useCase.updatePassword(
+        new RequestModel<PasswordUpdate>("tx-1", mockUpdate),
+      );
+
+      expect(res.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+      expect(res.message).toBe(
+        "New password cannot be the same as the old password.",
+      );
+      expect(mockUserRepository.updateUserPassword).not.toHaveBeenCalled();
+    });
+
     it("should fail to update password if new password is too simple", async () => {
       const mockUpdate = new PasswordUpdate(
         "user-123",

@@ -1,3 +1,13 @@
+/**
+ * The answer to a password change whose current password is wrong: the
+ * failures the change route counts (AUTH-09).
+ */
+export const WRONG_CURRENT_PASSWORD = "Current password is incorrect.";
+
+/** The answer to a new password that is the current one (AUTH-09). */
+export const SAME_PASSWORD =
+  "New password cannot be the same as the old password.";
+
 export class PasswordUpdate {
   private readonly id: string;
   private readonly currentPassword: string;

@@ -12,10 +12,14 @@ import {
   decideGoogleSignIn,
   type GoogleAccountMatch,
   type GoogleProfile,
+  signedInSinceCreation,
 } from "#src/Domain/User/Entity/GoogleIdentity.js";
 import { User } from "#src/Domain/User/Entity/User.js";
 import { UserRegistration } from "#src/Domain/User/Entity/UserRegistration.js";
-import type { IUserSignInRepository } from "#src/Domain/User/IUserSignInRepository.js";
+import type {
+  IUserSignInRepository,
+  PasswordAccount,
+} from "#src/Domain/User/IUserSignInRepository.js";
 import type { AccountPasswordService } from "#src/Domain/User/Service/AccountPasswordService.js";
 import {
   checkNewPassword,
@@ -217,20 +221,7 @@ export class UserAuthUseCase {
       );
     }
     try {
-      const linked = await this.userRepository.findGoogleAccount(profile.sub);
-      const byEmail = linked
-        ? null
-        : await this.userRepository.findPasswordAccount({
-            email: profile.email,
-          });
-      let match: GoogleAccountMatch = { kind: "none" };
-      if (linked) match = { kind: "linked" };
-      else if (byEmail) {
-        match = {
-          kind: "by-email",
-          hasPassword: Boolean(byEmail.passwordHash),
-        };
-      }
+      const { linked, byEmail, match } = await this.findGoogleMatch(profile);
       const decision = decideGoogleSignIn(profile, match);
       if (decision.action === "refuse") {
         return response.withError(
@@ -267,7 +258,11 @@ export class UserAuthUseCase {
       );
       if (open.errorCode) return open;
       if (decision.action !== "sign-in") {
-        await this.userRepository.linkGoogleIdentity(account.id, profile.sub);
+        const dropped =
+          decision.action === "link" && decision.dropPassword
+            ? byEmail?.passwordHash
+            : null;
+        await this.linkGoogleAccount(account.id, profile.sub, dropped);
       }
       open.data = await this.userRepository.recordSignIn(account);
       return open;
@@ -279,6 +274,52 @@ export class UserAuthUseCase {
         "Internal server error",
       );
     }
+  }
+
+  /** The account of a Google sign-in: linked, else found by its address. */
+  private async findGoogleMatch(profile: GoogleProfile): Promise<{
+    linked: User | null;
+    byEmail: PasswordAccount | null;
+    match: GoogleAccountMatch;
+  }> {
+    const linked = await this.userRepository.findGoogleAccount(profile.sub);
+    if (linked) return { linked, byEmail: null, match: { kind: "linked" } };
+    const byEmail = await this.userRepository.findPasswordAccount({
+      email: profile.email,
+    });
+    if (!byEmail) return { linked, byEmail, match: { kind: "none" } };
+    return {
+      linked,
+      byEmail,
+      match: {
+        kind: "by-email",
+        hasPassword: Boolean(byEmail.passwordHash),
+        signedInSinceCreation: signedInSinceCreation(byEmail),
+      },
+    };
+  }
+
+  /**
+   * Links the account to its Google account; with the hash of a password
+   * nobody signed in with, removes that password (AUTH-07).
+   */
+  private async linkGoogleAccount(
+    userId: string,
+    googleSub: string,
+    unusedPasswordHash: string | null | undefined,
+  ): Promise<void> {
+    if (!unusedPasswordHash) {
+      await this.userRepository.linkGoogleIdentity(userId, googleSub);
+      return;
+    }
+    await this.userRepository.linkGoogleIdentity(
+      userId,
+      googleSub,
+      unusedPasswordHash,
+    );
+    this.logger.warn(
+      `[GOOGLE LINK] Password of account ${userId} removed: never signed in to before its first Google sign-in (AUTH-07)`,
+    );
   }
 
   public async getGuestData(

@@ -324,6 +324,8 @@ describe("UserAuthUseCase", () => {
         mockUserRepository.findPasswordAccount.mockResolvedValue({
           user: found,
           passwordHash,
+          createdAt: new Date("2026-01-01T00:00:00Z"),
+          lastLogin: new Date("2026-02-01T00:00:00Z"),
         });
 
         const res = await signInWith(profile({ email, hostedDomain }));
@@ -337,6 +339,37 @@ describe("UserAuthUseCase", () => {
           "google-sub-1",
         );
         expect(mockUserRepository.recordSignIn).toHaveBeenCalledWith(found);
+      },
+    );
+
+    it.each([
+      ["never signed in to", null],
+      [
+        "signed in to only by its sign-up",
+        new Date("2026-01-01T00:00:00.004Z"),
+      ],
+    ])(
+      "drops the password of an account %s as it links it (AUTH-07)",
+      async (_label, lastLogin) => {
+        const found = account();
+        mockUserRepository.findPasswordAccount.mockResolvedValue({
+          user: found,
+          passwordHash: "hash-set-by-someone",
+          createdAt: new Date("2026-01-01T00:00:00Z"),
+          lastLogin,
+        });
+
+        const res = await signInWith(profile({ email: "someone@gmail.com" }));
+
+        expect(res.data).toBe(signedIn);
+        expect(mockUserRepository.linkGoogleIdentity).toHaveBeenCalledWith(
+          "user-123",
+          "google-sub-1",
+          "hash-set-by-someone",
+        );
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("Password of account user-123 removed"),
+        );
       },
     );
 

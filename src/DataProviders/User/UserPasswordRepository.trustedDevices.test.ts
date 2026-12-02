@@ -84,6 +84,54 @@ describe("UserPasswordRepositoryImpl forgets the trusted browsers", () => {
     expect(transaction.commit).toHaveBeenCalledOnce();
   });
 
+  const closeCalls = () =>
+    (query.mock.calls as [string, object][]).filter(([sql]) =>
+      sql.includes('WHERE "user_id" = :userId AND "used_at" IS NULL'),
+    );
+
+  it("closes every open reset link when the user changes the password (AUTH-09)", async () => {
+    query.mockResolvedValue([[], 0] as never);
+    const update = PasswordUpdate.builder()
+      .setId("u1")
+      .setCurrentPassword("Old-password-1")
+      .setNewPassword("New-password-1")
+      .setPasswordConfirmation("New-password-1")
+      .build();
+
+    await repository.updateUserPassword(
+      new RequestModel("passwordUpdate", update),
+    );
+
+    expect(closeCalls()).toHaveLength(1);
+    expect(closeCalls()[0]?.[1]).toMatchObject({
+      replacements: { userId: "u1" },
+      transaction,
+    });
+  });
+
+  it("closes the other reset links of the account after a reset (INF-16)", async () => {
+    query.mockImplementation((async (sql: string) =>
+      sql.includes("RETURNING") ? [{ userId: "u1" }] : [[], 0]) as never);
+
+    await repository.resetPasswordWithToken("token-hash", "New-password-1");
+
+    expect(closeCalls()).toHaveLength(1);
+    expect(closeCalls()[0]?.[1]).toMatchObject({
+      replacements: { userId: "u1" },
+      transaction,
+    });
+  });
+
+  it("leaves the links open when the reset is refused", async () => {
+    query.mockImplementation((async (sql: string) =>
+      sql.includes("RETURNING") ? [{ userId: "u1" }] : [[], 0]) as never);
+
+    expect(
+      await repository.resetPasswordWithToken("token-hash", "Old-password-1"),
+    ).toBe("same_password");
+    expect(closeCalls()).toHaveLength(0);
+  });
+
   it("not when the current password is wrong", async () => {
     const update = PasswordUpdate.builder()
       .setId("u1")
@@ -97,5 +145,6 @@ describe("UserPasswordRepositoryImpl forgets the trusted browsers", () => {
     );
 
     expect(forgetCalls()).toHaveLength(0);
+    expect(closeCalls()).toHaveLength(0);
   });
 });

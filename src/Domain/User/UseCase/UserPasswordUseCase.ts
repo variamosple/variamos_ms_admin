@@ -8,6 +8,7 @@ import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { IMailService } from "#src/Domain/Mail/IMailService.js";
 import type { PasswordPolicy } from "#src/Domain/User/Entity/PasswordPolicy.js";
+import { SAME_PASSWORD } from "#src/Domain/User/Entity/PasswordUpdate.js";
 import type { PasswordResetOutcome } from "#src/Domain/User/IUserPasswordRepository.js";
 import {
   checkNewPassword,
@@ -28,7 +29,7 @@ export interface UserPasswordUseCaseConfig {
 const RESET_REFUSALS: Record<Exclude<PasswordResetOutcome, "reset">, string> = {
   invalid_token: "Invalid token.",
   inactive_account: "Invalid token.",
-  same_password: "New password cannot be the same as the old password.",
+  same_password: SAME_PASSWORD,
 };
 
 /** What the password of an account uses. */

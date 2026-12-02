@@ -11,8 +11,8 @@ import {
   AccountLockout,
   DEFAULT_ACCOUNT_LOCKOUT_POLICY_PROVIDER,
 } from "#src/Domain/User/Service/AccountLockoutService.js";
-import { AUTH_ROUTE } from "./AuthRouter.js";
 import { pathOf, recordAccess } from "./accessJournal.js";
+import { AUTH_ROUTE } from "./authContext.js";
 import { BUG_V1_ROUTE } from "./BugRouter.js";
 
 const MINUTE_MS = 60 * 1000;
@@ -36,6 +36,8 @@ export const RATE_LIMITS = {
   guestSignInPerAddress: { windowMs: HOUR_MS, limit: 300 },
   bugReportPerAddress: { windowMs: HOUR_MS, limit: 20 },
   mfaFailuresPerAccount: { windowMs: 15 * MINUTE_MS, limit: 5 },
+  // Wrong current passwords on the password change, as the 2FA (AUTH-09)
+  passwordChangeFailuresPerAccount: { windowMs: 15 * MINUTE_MS, limit: 5 },
   signInMfaPerAddress: { windowMs: 15 * MINUTE_MS, limit: 50 },
   // A visit per page shown: more than one a second is not a person (ADM-N38)
   visitsPerAccount: { windowMs: MINUTE_MS, limit: 60 },
@@ -188,6 +190,27 @@ export function mfaFailureLimiter(): RequestHandler {
     skipSuccessfulRequests: true,
     keyGenerator: accountKey,
   });
+}
+
+/** Set by the password change route when the current password is wrong. */
+export const WRONG_PASSWORD_LOCAL = "wrongCurrentPassword";
+
+/**
+ * Wrong current passwords on the password change, per signed-in account
+ * (AUTH-09). Only these count: a new password the policy refuses does not
+ * lock its owner out. Place it after the session check.
+ */
+export function passwordChangeLimiter(): RequestHandler {
+  return limiter(
+    "passwordUpdate",
+    RATE_LIMITS.passwordChangeFailuresPerAccount,
+    {
+      skipSuccessfulRequests: true,
+      requestWasSuccessful: (_req, res) =>
+        res.locals[WRONG_PASSWORD_LOCAL] !== true,
+      keyGenerator: accountKey,
+    },
+  );
 }
 
 /**

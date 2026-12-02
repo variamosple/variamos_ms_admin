@@ -4,7 +4,10 @@ import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
-import type { PasswordUpdate } from "#src/Domain/User/Entity/PasswordUpdate.js";
+import {
+  type PasswordUpdate,
+  SAME_PASSWORD,
+} from "#src/Domain/User/Entity/PasswordUpdate.js";
 import type { PersonalInformationUpdate } from "#src/Domain/User/Entity/PersonalInformationUpdate.js";
 import {
   checkNewPassword,
@@ -102,6 +105,14 @@ export class UserManagementUseCase {
       return response.withErrorPromise(
         DomainErrorCodes.INVALID_INPUT,
         "New password and password confirmation do not match.",
+      );
+    }
+
+    // As a reset refuses it: a change must change the password (AUTH-09)
+    if (newPassword === currentPassword) {
+      return response.withErrorPromise(
+        DomainErrorCodes.INVALID_INPUT,
+        SAME_PASSWORD,
       );
     }
 

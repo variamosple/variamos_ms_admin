@@ -84,5 +84,7 @@ export async function checkNewPassword(
   const broken = policy.violations(password);
   if (broken.length === 0) return null;
   logger.info(`[PASSWORD POLICY] ${context} refused: ${broken.join(", ")}`);
-  return policy.describe();
+  return broken.includes("bytes")
+    ? `${policy.describe()} ${PasswordPolicy.BYTES_NOTE}`
+    : policy.describe();
 }
