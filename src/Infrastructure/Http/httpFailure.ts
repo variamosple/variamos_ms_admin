@@ -24,10 +24,20 @@ export function httpStatus(error: unknown): unknown {
   return responseOf(error)?.status;
 }
 
-/** What to log of a failed call: the response body, else the error message. */
-export function httpFailure(error: unknown): unknown {
-  const data = responseOf(error)?.data;
-  return data ? data : errorMessage(error) || "Unknown error";
+/** Longest text kept of a failure: a body may be a whole HTML page. */
+const MAX_FAILURE_LENGTH = 300;
+
+/**
+ * What to log of a failed call, as text (INF-08): the HTTP status and the
+ * `message` of the body, else the error message. The common logger writes an
+ * object as "[object Object]"; the headers are never read (tokens).
+ */
+export function httpFailure(error: unknown): string {
+  const status = httpStatus(error);
+  const message = httpFailureMessage(error);
+  const text =
+    typeof status === "number" ? `HTTP ${status}: ${message}` : message;
+  return text.slice(0, MAX_FAILURE_LENGTH);
 }
 
 /** The `message` field of the response body, else the error message. */

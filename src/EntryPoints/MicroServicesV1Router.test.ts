@@ -1,4 +1,6 @@
-import { Readable } from "node:stream";
+import { request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
+import { PassThrough, Readable } from "node:stream";
 import express from "express";
 import supertest from "supertest";
 import type { Mock } from "vitest";
@@ -490,6 +492,44 @@ describe("MicroServicesV1Router Integration Tests - Extended Coverage", () => {
       expect(logContent).toContain("log chunk 2");
     });
 
+    it("destroys the Docker stream when the client goes (MET-08)", async () => {
+      const follow = new PassThrough();
+      (
+        MicroServiceQueryUseCase.prototype.watchMicroServiceLogs as Mock
+      ).mockResolvedValue(
+        new ResponseModel<Readable>("watchMicroServiceLogs").withResponse(
+          follow,
+        ),
+      );
+      const server = app.listen(0);
+      await new Promise((resolve) => {
+        server.once("listening", resolve);
+      });
+      const { port } = server.address() as AddressInfo;
+
+      await new Promise<void>((resolve, reject) => {
+        const req = httpRequest(
+          `http://127.0.0.1:${port}/v1/micro-services/ms-123/logs/watch`,
+          (res) => {
+            res.once("data", () => {
+              req.destroy();
+              resolve();
+            });
+            follow.write("first line\n");
+          },
+        );
+        req.on("error", (error) => {
+          if (!req.destroyed) reject(error);
+        });
+        req.end();
+      });
+
+      await vi.waitFor(() => expect(follow.destroyed).toBe(true));
+      await new Promise((resolve) => {
+        server.close(resolve);
+      });
+    });
+
     it("should return error code when use case watchMicroServiceLogs returns error code", async () => {
       const expectedResponse = new ResponseModel<Readable>(
         "watchMicroServiceLogs",
@@ -813,5 +853,41 @@ describe("MicroServicesV1Router Integration Tests - Extended Coverage", () => {
       expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
       expect(response.body.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
     });
+  });
+});
+
+describe("health checks asked by hand are limited per account (MET-26)", () => {
+  it("answers 429 past 30 checks in 10 minutes, the two routes together", async () => {
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      (req as { user?: { id: string } }).user = { id: "operator-1" };
+      next();
+    });
+    const management = new MicroServiceManagementUseCase({
+      repositories: mock<MicroServiceRepositories>(),
+      logger: mock<ILogger>(),
+      configurationRepository: mock<IConfigurationRepository>(),
+      configEventPublisher: mock<IConfigEventPublisher>(),
+      journal: mock<IActivityJournal>(),
+    });
+    (
+      MicroServiceManagementUseCase.prototype.triggerHealthChecks as Mock
+    ).mockResolvedValue(new ResponseModel("triggerMicroServicesHealthCheck"));
+    app.use(
+      "/v1/micro-services",
+      createMicroServicesRouter(
+        new MicroServiceQueryUseCase(mock<MicroServiceRepositories>()),
+        management,
+      ),
+    );
+
+    for (let i = 0; i < 15; i++) {
+      await supertest(app).post("/v1/micro-services/check").send({});
+      await supertest(app).post("/v1/micro-services/svc/check");
+    }
+    const refused = await supertest(app).post("/v1/micro-services/svc/check");
+
+    expect(refused.status).toBe(HttpStatusCodes.TOO_MANY_REQUESTS);
   });
 });

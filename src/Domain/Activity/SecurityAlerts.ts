@@ -37,10 +37,11 @@ export interface ISecurityAlertRecipients {
 
 /** Delivers an alert to its recipients, by every channel it has. */
 export interface ISecurityAlertNotifier {
+  /** The number of channels that took the alert (MET-28). */
   notify(
     recipients: SecurityAlertRecipient[],
     alert: SecurityAlert,
-  ): Promise<void>;
+  ): Promise<number>;
 }
 
 const SIGN_IN_EVENTS: ReadonlySet<AccessEntry["event"]> = new Set([
@@ -280,7 +281,12 @@ export class SecurityAlertDetector {
     }
   }
 
-  /** Once per cooldown for a rule and a target; journal first, then notify. */
+  /**
+   * Once per cooldown for a rule and a target; journal first, then notify.
+   * The cooldown is held while the alert goes out, and kept only when a
+   * channel took it (MET-28): without a recipient, or when every channel
+   * fails, the next event of the attack raises it again.
+   */
   private async raise(
     alert: SecurityAlert,
     cooldownMs: number,
@@ -290,7 +296,16 @@ export class SecurityAlertDetector {
     const last = this.lastRaised.get(key);
     if (last !== undefined && at - last < cooldownMs) return;
     this.lastRaised.set(key, at);
+    let taken = false;
+    try {
+      taken = await this.raised(alert);
+    } finally {
+      if (!taken) this.lastRaised.delete(key);
+    }
+  }
 
+  /** True when at least one channel took the alert. */
+  private async raised(alert: SecurityAlert): Promise<boolean> {
     await this.journal.record({
       actorId: null,
       action: "security.alert",
@@ -305,9 +320,9 @@ export class SecurityAlertDetector {
     const recipients = await this.recipients.list();
     if (recipients.length === 0) {
       this.logger.warn(`[ALERT] ${alert.rule}: no recipient`);
-      return;
+      return false;
     }
-    await this.notifier.notify(recipients, alert);
+    return (await this.notifier.notify(recipients, alert)) > 0;
   }
 }
 

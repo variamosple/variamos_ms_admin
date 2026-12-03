@@ -118,6 +118,13 @@ const logsFailure = (
         `No Logs found for microservice with id: ${microserviceId}`,
       );
 
+// Docker gives a Readable, destroyed to close its connection; another stream
+// only stops being listened to
+const discard = (logStream: NodeJS.ReadableStream | null | undefined) => {
+  if (logStream instanceof Readable) logStream.destroy();
+  else logStream?.removeAllListeners();
+};
+
 // Sends each chunk of the log stream, then its end, while the socket is open.
 // A failed stream (Docker connection lost) is logged and reported to the
 // client: an "error" event without a listener would stop the process.
@@ -142,6 +149,37 @@ const forward = (
     }
   });
 };
+
+/**
+ * The log stream of a service, or null when there is none to follow: the
+ * failure is told to the client, and a stream that arrives once another one
+ * was asked for, or after the socket closed, is destroyed (MET-08).
+ */
+async function openLogStream(
+  deps: Pick<ContainerLogsDependencies, "watchLogs">,
+  ws: WebSocket,
+  microserviceId: string,
+  isCurrent: () => boolean,
+): Promise<NodeJS.ReadableStream | null> {
+  try {
+    const response = await deps.watchLogs(
+      new RequestModel("watchMicroServiceLogs", microserviceId),
+    );
+    if (!isCurrent() || ws.readyState !== WebSocket.OPEN) {
+      discard(response.data);
+      return null;
+    }
+    if (response.errorCode || !response.data) {
+      ws.send(JSON.stringify(logsFailure(response, microserviceId)));
+      return null;
+    }
+    return response.data;
+  } catch (error) {
+    logger.err(describeError(error));
+    ws.send(JSON.stringify({ error: "Could not read the logs." }));
+    return null;
+  }
+}
 
 export function attachContainerLogsWebSocket(
   server: Server,
@@ -170,10 +208,12 @@ export function attachContainerLogsWebSocket(
   webSocketServer.on("connection", (ws: WebSocket, req: IncomingMessage) => {
     let stream: NodeJS.ReadableStream | null = null;
     let expiryTimer: NodeJS.Timeout | null = null;
+    // Each request for logs takes a new number; a stream that arrives for an
+    // older one, or after the socket closed, is destroyed at once (MET-08)
+    let generation = 0;
     const stopStream = () => {
-      // Docker gives a Readable; another stream only stops being listened to
-      if (stream instanceof Readable) stream.destroy();
-      else stream?.removeAllListeners();
+      generation += 1;
+      discard(stream);
       stream = null;
     };
 
@@ -209,23 +249,18 @@ export function attachContainerLogsWebSocket(
         return;
       }
       stopStream();
-      try {
-        const response = await deps.watchLogs(
-          new RequestModel("watchMicroServiceLogs", microserviceId),
-        );
-        if (response.errorCode || !response.data) {
-          ws.send(JSON.stringify(logsFailure(response, microserviceId)));
-          return;
-        }
-        const logStream = response.data;
-        stream = logStream;
-        forward(logStream, ws, () => {
-          if (stream === logStream) stopStream();
-        });
-      } catch (error) {
-        logger.err(describeError(error));
-        ws.send(JSON.stringify({ error: "Could not read the logs." }));
-      }
+      const requested = generation;
+      const logStream = await openLogStream(
+        deps,
+        ws,
+        microserviceId,
+        () => requested === generation,
+      );
+      if (!logStream) return;
+      stream = logStream;
+      forward(logStream, ws, () => {
+        if (stream === logStream) stopStream();
+      });
     };
     // A failure while streaming is logged, never left unhandled
     ws.on("message", (message) => {

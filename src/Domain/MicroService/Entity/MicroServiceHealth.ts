@@ -53,8 +53,12 @@ export interface UptimeHistorySlot {
 export interface MicroServiceUptimeSummary {
   serviceName: string;
   currentStatus: ServiceStatus;
-  uptime24hPercentage: number;
-  uptime30dPercentage: number;
+  /**
+   * Share of UP checks; null when no check falls in the period (collector
+   * stopped, service never checked): never shown as 100 % (MET-25).
+   */
+  uptime24hPercentage: number | null;
+  uptime30dPercentage: number | null;
   averageResponseTimeMs: number;
   history: UptimeHistorySlot[];
 }

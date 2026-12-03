@@ -7,7 +7,8 @@ import type {
 
 /**
  * One mail per address of the monitoring alerts. A mail that fails is logged
- * and does not stop the others.
+ * and does not stop the others. A mail waiting in the retry queue counts as
+ * dealt with: sending the alert again would reach the address twice (MET-19).
  */
 export class ServiceAlertNotifier implements IServiceAlertNotifier {
   public constructor(
@@ -25,7 +26,8 @@ export class ServiceAlertNotifier implements IServiceAlertNotifier {
       ),
     );
     const sent = outcomes.filter(
-      (outcome) => outcome.status === "fulfilled" && outcome.value,
+      (outcome) =>
+        outcome.status === "fulfilled" && outcome.value !== "abandoned",
     ).length;
     for (const outcome of outcomes) {
       if (outcome.status === "rejected") this.logger.err(outcome.reason);

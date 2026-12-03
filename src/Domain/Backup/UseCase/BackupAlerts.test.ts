@@ -21,9 +21,10 @@ const setUp = (recipients: string[] = ["ops@example.com"]) => {
   const policy = mock<IServiceAlertPolicyProvider>();
   policy.getPolicy.mockResolvedValue({ recipients, failuresBeforeAlert: 3 });
   const notifier = mock<IServiceAlertNotifier>();
+  notifier.notify.mockResolvedValue(recipients.length);
   const logger = mock<ILogger>();
   const alerts = new BackupAlerts(reader, policy, notifier, logger);
-  return { alerts, reader, notifier, logger };
+  return { alerts, reader, notifier, logger, policy };
 };
 
 describe("backup alerts (EV-86)", () => {
@@ -63,6 +64,34 @@ describe("backup alerts (EV-86)", () => {
     await alerts.check(NOW);
 
     reader.read.mockResolvedValue(null);
+    await alerts.check(NOW);
+
+    expect(notifier.notify).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends a problem once an address is set (MET-19)", async () => {
+    const { alerts, reader, notifier, policy } = setUp([]);
+    reader.read.mockResolvedValue(null);
+    await alerts.check(NOW);
+
+    policy.getPolicy.mockResolvedValue({
+      recipients: ["ops@example.com"],
+      failuresBeforeAlert: 3,
+    });
+    notifier.notify.mockResolvedValue(1);
+    await alerts.check(NOW);
+    await alerts.check(NOW);
+
+    expect(notifier.notify).toHaveBeenCalledOnce();
+  });
+
+  it("sends a problem again when no mail could leave (MET-19)", async () => {
+    const { alerts, reader, notifier } = setUp();
+    reader.read.mockResolvedValue(null);
+    notifier.notify.mockResolvedValueOnce(0);
+
+    await alerts.check(NOW);
+    await alerts.check(NOW);
     await alerts.check(NOW);
 
     expect(notifier.notify).toHaveBeenCalledTimes(2);

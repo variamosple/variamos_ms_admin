@@ -82,7 +82,7 @@ describe("MailRetryQueue", () => {
   });
 
   it("does not try again a mail the server refused for good", () => {
-    queue.failed(mail, mailboxRefused);
+    expect(queue.failed(mail, mailboxRefused)).toBe(false);
 
     expect(queue.status()).toMatchObject({ pending: 0, abandoned: 1 });
     expect(err).toHaveBeenCalledExactlyOnceWith(
@@ -93,8 +93,8 @@ describe("MailRetryQueue", () => {
   it("gives up at once when too many mails wait", () => {
     const small = new MailRetryQueue(deliver, { ...MAIL_RETRY, maxPending: 1 });
 
-    small.failed(mail, connectionRefused);
-    small.failed(mail, connectionRefused);
+    expect(small.failed(mail, connectionRefused)).toBe(true);
+    expect(small.failed(mail, connectionRefused)).toBe(false);
 
     expect(small.status()).toMatchObject({ pending: 1, abandoned: 1 });
     expect(err).toHaveBeenCalledExactlyOnceWith(

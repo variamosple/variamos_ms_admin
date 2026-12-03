@@ -17,16 +17,31 @@ describe("httpStatus", () => {
   });
 });
 
-describe("httpFailure", () => {
-  it("gives the response body when there is one", () => {
-    expect(httpFailure(failed({ data: { message: "Bad" } }))).toEqual({
-      message: "Bad",
-    });
+describe("httpFailure (INF-08)", () => {
+  it("gives the status and the message of the body, as text", () => {
+    expect(
+      httpFailure(
+        failed({
+          status: 422,
+          data: { message: "Validation Failed", errors: [] },
+          headers: { authorization: "token secret" },
+        }),
+      ),
+    ).toBe("HTTP 422: Validation Failed");
   });
 
   it("falls back on the error message, then on a fixed text", () => {
+    expect(httpFailure(failed({ status: 502, data: "<html>" }))).toBe(
+      "HTTP 502: Request failed",
+    );
     expect(httpFailure(failed({ data: "" }))).toBe("Request failed");
     expect(httpFailure("")).toBe("Unknown error");
+  });
+
+  it("keeps a long message short", () => {
+    expect(
+      httpFailure(failed({ status: 500, data: { message: "x".repeat(1000) } })),
+    ).toHaveLength(300);
   });
 });
 

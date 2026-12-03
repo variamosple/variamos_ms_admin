@@ -10,7 +10,6 @@ import type { IMicroServiceControlRepository } from "#src/Domain/MicroService/Re
 import { ConfigurationModel } from "../Configuration/Configuration.js";
 import { isMonitoredContainer } from "./dockerContainers.js";
 import { MicroServiceAuditLogModel } from "./MicroServiceAuditLogModel.js";
-import { MicroServiceHealthLogModel } from "./MicroServiceHealthLogModel.js";
 
 /** Actions on the service containers, their logs, and the audit log of the actions. */
 export class MicroServiceControlRepositoryImpl
@@ -149,14 +148,9 @@ export class MicroServiceControlRepositoryImpl
         performedBy: actorId,
       });
 
-      await MicroServiceHealthLogModel.create({
-        serviceName: request.data,
-        status: "DOWN",
-        responseTimeMs: 0,
-        checkedAt: new Date(),
-      }).catch((err) => {
-        logger.warn(`Could not log health DOWN: ${errorMessage(err)}`);
-      });
+      // No health row: like a start or a restart, only the next check says
+      // whether the service answers; a row without a measure would count in
+      // the uptime and pull the mean latency down (MET-25)
     } catch (error) {
       logger.err(error);
       response.withError(

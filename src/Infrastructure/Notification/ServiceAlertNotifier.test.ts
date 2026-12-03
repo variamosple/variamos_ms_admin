@@ -10,7 +10,7 @@ const ALERT = {
 
 function setup() {
   const mail = mock<Pick<IMailService, "sendServiceAlertMail">>();
-  mail.sendServiceAlertMail.mockResolvedValue(true);
+  mail.sendServiceAlertMail.mockResolvedValue("sent");
   const logger = mock<ILogger>();
   return { mail, logger, notifier: new ServiceAlertNotifier(mail, logger) };
 }
@@ -40,8 +40,8 @@ describe("ServiceAlertNotifier", () => {
     const { mail, logger, notifier } = setup();
     mail.sendServiceAlertMail
       .mockRejectedValueOnce(new Error("smtp down"))
-      .mockResolvedValueOnce(false)
-      .mockResolvedValueOnce(true);
+      .mockResolvedValueOnce("abandoned")
+      .mockResolvedValueOnce("sent");
 
     const sent = await notifier.notify(
       ["a@example.com", "b@example.com", "c@example.com"],
@@ -55,5 +55,12 @@ describe("ServiceAlertNotifier", () => {
     expect(logger.warn).toHaveBeenCalledWith(
       `Service alert "${ALERT.title}" sent to 1 of 3 address(es)`,
     );
+  });
+
+  it("counts a mail waiting for another attempt as dealt with (MET-19)", async () => {
+    const { mail, notifier } = setup();
+    mail.sendServiceAlertMail.mockResolvedValue("queued");
+
+    await expect(notifier.notify(["a@example.com"], ALERT)).resolves.toBe(1);
   });
 });

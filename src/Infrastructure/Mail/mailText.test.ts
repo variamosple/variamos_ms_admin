@@ -12,10 +12,11 @@ const settings = {
 
 /** The HTML each template of MailService gives, without sending it. */
 const htmlOf = async (
-  send: (service: MailServiceImpl) => Promise<boolean>,
+  send: (service: MailServiceImpl) => Promise<unknown>,
 ): Promise<string> => {
   const service = new MailServiceImpl(settings);
-  const spy = vi.spyOn(service, "sendMail").mockResolvedValue(true);
+  // Every template ends in sendMailOutcome
+  const spy = vi.spyOn(service, "sendMailOutcome").mockResolvedValue("sent");
   await send(service);
   return spy.mock.calls[0]?.[2] ?? "";
 };
@@ -23,7 +24,7 @@ const htmlOf = async (
 const linksOf = (html: string) =>
   [...html.matchAll(/href="([^"]*)"/g)].map(([, url]) => url);
 
-type Send = (service: MailServiceImpl) => Promise<boolean>;
+type Send = (service: MailServiceImpl) => Promise<unknown>;
 
 const sendReset: Send = (s) =>
   s.sendPasswordResetMail(

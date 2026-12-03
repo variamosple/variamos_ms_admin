@@ -51,18 +51,21 @@ export class MailRetryQueue {
     private readonly limits = MAIL_RETRY,
   ) {}
 
-  /** The attempt `attempt` of the mail failed (1 is the first). */
-  public failed(mail: OutgoingMail, error: unknown, attempt = 1): void {
+  /**
+   * The attempt `attempt` of the mail failed (1 is the first). True when it
+   * waits for another attempt, false when it is given up.
+   */
+  public failed(mail: OutgoingMail, error: unknown, attempt = 1): boolean {
     const to = maskEmail(mail.to);
     const reason = errorMessage(error);
     const delayMs = this.limits.delaysMs[attempt - 1];
     if (isFinal(error) || delayMs === undefined) {
       this.giveUp(`to ${to} after ${attempt} attempt(s): ${reason}`);
-      return;
+      return false;
     }
     if (this.waiting.size >= this.limits.maxPending) {
       this.giveUp(`to ${to}: ${this.waiting.size} mails already waiting`);
-      return;
+      return false;
     }
     logger.warn(
       `[MAIL] Not sent to ${to} (attempt ${attempt}), tried again in ${delayMs / 1000} s: ${reason}`,
@@ -73,6 +76,7 @@ export class MailRetryQueue {
     }, delayMs);
     timer.unref();
     this.waiting.add(timer);
+    return true;
   }
 
   public status(): MailDeliveryStatus {

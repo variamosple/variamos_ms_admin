@@ -77,6 +77,23 @@ describe("MailServiceImpl, a mail server that does not answer", () => {
     });
   });
 
+  it("tells an alert whether its mail left, waits or is lost (MET-19)", async () => {
+    sendMail
+      .mockResolvedValueOnce({ messageId: "m-3" })
+      .mockRejectedValueOnce(new Error("connect ETIMEDOUT"))
+      .mockRejectedValueOnce(
+        Object.assign(new Error("550 No such user"), { responseCode: 550 }),
+      );
+    const alert = () =>
+      service.sendServiceAlertMail("ops@example.com", "Down", "Body.");
+
+    await expect(alert()).resolves.toBe("sent");
+    await expect(alert()).resolves.toBe("queued");
+    await expect(
+      service.sendSecurityAlertMail("top@example.com", "Alert", "Body."),
+    ).resolves.toBe("abandoned");
+  });
+
   it("stops the waiting mails at shutdown", async () => {
     sendMail.mockRejectedValue(new Error("connect ETIMEDOUT"));
     await service.sendMfaResetMail("alice@example.com");

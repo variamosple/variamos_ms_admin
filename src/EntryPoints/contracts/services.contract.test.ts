@@ -107,8 +107,8 @@ const microServiceSchema = z.looseObject({
     z.looseObject({
       serviceName: z.string(),
       currentStatus: healthStatus,
-      uptime24hPercentage: z.number(),
-      uptime30dPercentage: z.number(),
+      uptime24hPercentage: z.nullable(z.number()),
+      uptime30dPercentage: z.nullable(z.number()),
       averageResponseTimeMs: z.number(),
       history: z.array(
         z.looseObject({

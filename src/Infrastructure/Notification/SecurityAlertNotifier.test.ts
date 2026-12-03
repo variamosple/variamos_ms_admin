@@ -19,7 +19,7 @@ const RECIPIENTS = [
 function setup() {
   const dispatcher = mock<INotificationDispatcher>();
   const mail = mock<Pick<IMailService, "sendSecurityAlertMail">>();
-  mail.sendSecurityAlertMail.mockResolvedValue(true);
+  mail.sendSecurityAlertMail.mockResolvedValue("sent");
   const logger = mock<ILogger>();
   const notifier = new SecurityAlertNotifier(dispatcher, mail, logger);
   return { dispatcher, mail, logger, notifier };
@@ -29,7 +29,7 @@ describe("SecurityAlertNotifier", () => {
   it("sends an in-app notification to every recipient and a mail to each address", async () => {
     const { dispatcher, mail, notifier } = setup();
 
-    await notifier.notify(RECIPIENTS, ALERT);
+    await expect(notifier.notify(RECIPIENTS, ALERT)).resolves.toBe(2);
 
     expect(dispatcher.dispatchNotification).toHaveBeenCalledWith({
       recipients: { userIds: ["top-1", "top-2"] },
@@ -51,7 +51,7 @@ describe("SecurityAlertNotifier", () => {
     const { dispatcher, mail, logger, notifier } = setup();
     dispatcher.dispatchNotification.mockRejectedValue(new Error("down"));
 
-    await expect(notifier.notify(RECIPIENTS, ALERT)).resolves.toBeUndefined();
+    await expect(notifier.notify(RECIPIENTS, ALERT)).resolves.toBe(1);
 
     expect(mail.sendSecurityAlertMail).toHaveBeenCalledOnce();
     expect(logger.err).toHaveBeenCalledOnce();
@@ -61,9 +61,17 @@ describe("SecurityAlertNotifier", () => {
     const { dispatcher, mail, logger, notifier } = setup();
     mail.sendSecurityAlertMail.mockRejectedValue(new Error("smtp down"));
 
-    await expect(notifier.notify(RECIPIENTS, ALERT)).resolves.toBeUndefined();
+    await expect(notifier.notify(RECIPIENTS, ALERT)).resolves.toBe(1);
 
     expect(dispatcher.dispatchNotification).toHaveBeenCalledOnce();
     expect(logger.err).toHaveBeenCalledOnce();
+  });
+
+  it("counts no channel when both fail or the mail is given up (MET-28)", async () => {
+    const { dispatcher, mail, notifier } = setup();
+    dispatcher.dispatchNotification.mockRejectedValue(new Error("down"));
+    mail.sendSecurityAlertMail.mockResolvedValue("abandoned");
+
+    await expect(notifier.notify(RECIPIENTS, ALERT)).resolves.toBe(0);
   });
 });

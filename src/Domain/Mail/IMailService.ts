@@ -7,6 +7,13 @@ export interface NewDeviceSignIn {
   ip: string;
 }
 
+/**
+ * What became of a mail (MET-19): sent, waiting for another attempt in the
+ * retry queue, or given up. A queued mail is dealt with: sending it again
+ * would reach the address twice once the server answers.
+ */
+export type MailOutcome = "sent" | "queued" | "abandoned";
+
 export interface IMailService {
   sendPasswordResetMail(
     to: string,
@@ -29,7 +36,7 @@ export interface IMailService {
     to: string,
     title: string,
     body: string,
-  ): Promise<boolean>;
+  ): Promise<MailOutcome>;
   /** Tells the owner that their account signed in from a new device. */
   sendNewDeviceMail(to: string, signIn: NewDeviceSignIn): Promise<boolean>;
   /** Tells an address of the monitoring alerts that a service is down or back. */
@@ -37,5 +44,5 @@ export interface IMailService {
     to: string,
     title: string,
     body: string,
-  ): Promise<boolean>;
+  ): Promise<MailOutcome>;
 }

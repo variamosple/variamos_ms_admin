@@ -55,8 +55,12 @@ describe("MicroServiceControlRepositoryImpl audit actor", () => {
     },
   );
 
-  it.each(["startMicroService", "restartMicroService"] as const)(
-    "%s records no health line without a measurement",
+  it.each([
+    "startMicroService",
+    "stopMicroService",
+    "restartMicroService",
+  ] as const)(
+    "%s records no health line without a measurement (MET-25)",
     async (method) => {
       await repository[method](
         new RequestModel("tx", "variamos_ms_languages"),

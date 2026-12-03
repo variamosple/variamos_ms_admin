@@ -301,6 +301,59 @@ describe("container logs WebSocket", () => {
     ws.close();
   });
 
+  // Docker answers later than the next message, or than the socket (MET-08)
+  const slowDocker = () => {
+    const answers: (() => void)[] = [];
+    const watchLogs = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          const stream = new PassThrough();
+          streams.push(stream);
+          answers.push(() =>
+            resolve(
+              new ResponseModel<NodeJS.ReadableStream>("tx").withResponse(
+                stream,
+              ),
+            ),
+          );
+        }),
+    );
+    return { watchLogs, answers };
+  };
+
+  it("destroys a stream that arrives after another request (MET-08)", async () => {
+    const { watchLogs, answers } = slowDocker();
+    await start({ watchLogs });
+    const ws = open();
+    await opened(ws);
+
+    ws.send(JSON.stringify({ microserviceId: "svc-a" }));
+    ws.send(JSON.stringify({ microserviceId: "svc-b" }));
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]?.();
+    answers[0]?.();
+
+    await vi.waitFor(() => expect(streams[0]?.destroyed).toBe(true));
+    expect(streams[1]?.destroyed).toBe(false);
+    ws.close();
+    await vi.waitFor(() => expect(streams[1]?.destroyed).toBe(true));
+  });
+
+  it("destroys a stream that arrives after the socket closed (MET-08)", async () => {
+    const { watchLogs, answers } = slowDocker();
+    await start({ watchLogs });
+    const ws = open();
+    await opened(ws);
+    ws.send(JSON.stringify({ microserviceId: "svc" }));
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+
+    ws.close();
+    await closed(ws);
+    answers[0]?.();
+
+    await vi.waitFor(() => expect(streams[0]?.destroyed).toBe(true));
+  });
+
   it("closes the stream when the socket closes", async () => {
     await start();
     const ws = open();

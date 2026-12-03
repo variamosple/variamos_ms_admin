@@ -52,6 +52,9 @@ export const RATE_LIMITS = {
   recipientCountPerAccount: { windowMs: HOUR_MS, limit: 120 },
   // The choice of the recipients, once the typing pauses (FEA-11)
   recipientSearchPerAccount: { windowMs: HOUR_MS, limit: 600 },
+  // "Check now" on the monitoring page: each check waits up to 5 s per
+  // service and runs after the scheduled one (MET-26)
+  healthCheckPerAccount: { windowMs: 10 * MINUTE_MS, limit: 30 },
 } as const;
 
 /** The limits counted per signed-in account (ADM-N38). */
@@ -61,7 +64,8 @@ export type AccountRateLimit =
   | "recoveryLinkPerAccount"
   | "notificationDispatchPerAccount"
   | "recipientCountPerAccount"
-  | "recipientSearchPerAccount";
+  | "recipientSearchPerAccount"
+  | "healthCheckPerAccount";
 
 const addressKey = (req: Request) => ipKeyGenerator(req.ip ?? "");
 
