@@ -99,6 +99,37 @@ describe("belongsTo (MET-29)", () => {
     );
   });
 
+  // The development kit counted its fronts as replicas of their service:
+  // "admin-ui" next to "admin", in the same compose project (EV-160 lot 1)
+  it.each([
+    ["variamos_ms_admin", "admin"],
+    ["variamos_ms_languages", "languages"],
+    ["variamos_ms_laboratory", "laboratory"],
+  ])(
+    "leaves the front of %s, named after its compose service",
+    (name, service) => {
+      const project = { "com.docker.compose.project": "variamos-kit" };
+      const backEnd = container(`variamos-kit-${service}-1`, {
+        ...project,
+        ...monitored,
+        "com.docker.compose.service": service,
+        "variamos.service.name": name,
+      });
+      const def = { name, containerNamePattern: service } as ServiceDefinition;
+
+      expect(belongsTo(backEnd, def)).toBe(true);
+      expect(
+        belongsTo(
+          container(`variamos-kit-${service}-ui-1`, {
+            ...project,
+            "com.docker.compose.service": `${service}-ui`,
+          }),
+          def,
+        ),
+      ).toBe(false);
+    },
+  );
+
   it("leaves a monitored container whose name only contains the service", () => {
     expect(
       belongsTo(
