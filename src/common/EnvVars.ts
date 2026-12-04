@@ -11,12 +11,14 @@ export default {
   get IsDevelopment(): boolean {
     return process.env.NODE_ENV === "development";
   },
-  // Set by npm when the service starts through an npm script
-  get PackageVersion(): string {
-    return process.env.npm_package_version || "1.0.0";
+  // The commit the image was built from (Dockerfile, GIT_SHA): /health and
+  // /version tell which image answers (EV-148, INF-10)
+  get AppVersion(): string {
+    return process.env.APP_VERSION || "unknown";
   },
-  Port: numberFromEnv(process.env.PORT, 0),
-  VERSION: "1.24.10.27.08",
+  // The port of the image and of nginx: without PORT, Node took a random
+  // port and nothing reached the service (EV-148, INF-04)
+  Port: numberFromEnv(process.env.PORT, 4000),
   DB: {
     USER: process.env.DB_USER ?? "db_user_test",
     HOST: process.env.DB_HOST ?? "db_host_test",

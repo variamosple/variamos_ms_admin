@@ -1,6 +1,10 @@
 import { QueryTypes } from "sequelize";
 import logger from "#src/common/logger.js";
-import type { MigrationContext, SchemaMigration } from "./MigrationContext.js";
+import {
+  type MigrationContext,
+  refuseRollback,
+  type SchemaMigration,
+} from "./MigrationContext.js";
 
 // Written here rather than read from the code: a migration never changes
 // once applied
@@ -37,8 +41,7 @@ export const healthCheckIntervalCategory: SchemaMigration = {
       `[MIGRATION] 0023-health-check-interval-category: ${moved} key moved to the monitoring category`,
     );
   },
-  // Harmless to revert: only the tab that shows the key changes
-  down: async ({ context }: { context: MigrationContext }) => {
-    await moveCategory(context, "monitoring", "general");
-  },
+  // Nothing runs a rollback (EV-148, INF-18): a reverse step that is never
+  // run is never tested either
+  down: refuseRollback("health check interval category"),
 };

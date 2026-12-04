@@ -1,5 +1,9 @@
 import logger from "#src/common/logger.js";
-import type { MigrationContext, SchemaMigration } from "./MigrationContext.js";
+import {
+  type MigrationContext,
+  refuseRollback,
+  type SchemaMigration,
+} from "./MigrationContext.js";
 
 export const BUG_ISSUE_INDEX = "bugs_github_repo_issue_number_key";
 
@@ -20,10 +24,7 @@ export const bugIssueUniqueIndex: SchemaMigration = {
       "[MIGRATION] 0013-bug-issue-unique-index: one bug per GitHub issue",
     );
   },
-  down: async ({ context }: { context: MigrationContext }) => {
-    const { sequelize, schema } = context;
-    await sequelize.query(
-      `DROP INDEX IF EXISTS "${schema}"."${BUG_ISSUE_INDEX}"`,
-    );
-  },
+  // Nothing runs a rollback (EV-148, INF-18): a reverse step that is never
+  // run is never tested either
+  down: refuseRollback("bug issue unique index"),
 };

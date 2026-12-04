@@ -53,6 +53,11 @@ import {
 import { bugNoteKind } from "./0036-bug-note-kind.js";
 import { GUEST_SECRET_TABLE } from "./0037-guest-secret.js";
 import { yearlyVisitsCountryCode } from "./0038-yearly-visits-country-code.js";
+import {
+  DUPLICATE_INDEXES,
+  FOREIGN_KEY_INDEXES,
+  foreignKeyIndexes,
+} from "./0039-foreign-key-indexes.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 import {
   ADMIN_MIGRATIONS,
@@ -281,25 +286,39 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
 
     // The tables added after the baseline are new; bugs only gains its
     // component (0008) and its original report (0034), bug_notes its kind
-    // (0036); the others are unchanged
-    expect(
-      await structureOf("t07_prod", [
-        "bugs",
-        "bug_notes",
-        "password_reset_tokens",
-        ...healthTables,
-        ...USER_MFA_TABLES,
-        TRUSTED_DEVICE_TABLE,
-        ACTIVITY_LOG_TABLE,
-        ACCESS_LOG_TABLE,
-        BUG_ASSIGNEES_TABLE,
-        GOOGLE_IDENTITY_TABLE,
-        SCHEDULED_CHANGES_TABLE,
-        USER_DISPLAY_PREFERENCES_TABLE,
-        KNOWN_DEVICES_TABLE,
-        GUEST_SECRET_TABLE,
-      ]),
-    ).toEqual(before);
+    // (0036); the others are unchanged, but for the indexes of 0039: its
+    // foreign keys gain one, two duplicates go
+    const added = new Set(FOREIGN_KEY_INDEXES.map(({ name }) => name));
+    const dropped = new Set(DUPLICATE_INDEXES.map(({ name }) => name));
+    const indexesOf = (structure: unknown) =>
+      (structure as { indexes: { indexname: string }[] }).indexes;
+    const after = await structureOf("t07_prod", [
+      "bugs",
+      "bug_notes",
+      "password_reset_tokens",
+      ...healthTables,
+      ...USER_MFA_TABLES,
+      TRUSTED_DEVICE_TABLE,
+      ACTIVITY_LOG_TABLE,
+      ACCESS_LOG_TABLE,
+      BUG_ASSIGNEES_TABLE,
+      GOOGLE_IDENTITY_TABLE,
+      SCHEDULED_CHANGES_TABLE,
+      USER_DISPLAY_PREFERENCES_TABLE,
+      KNOWN_DEVICES_TABLE,
+      GUEST_SECRET_TABLE,
+    ]);
+    expect({
+      ...(after as object),
+      indexes: indexesOf(after).filter(
+        ({ indexname }) => !added.has(indexname),
+      ),
+    }).toEqual({
+      ...(before as object),
+      indexes: indexesOf(before).filter(
+        ({ indexname }) => !dropped.has(indexname),
+      ),
+    });
     expect(await columnsOf("t07_prod", "bugs")).toEqual(
       [...bugColumns, "component", ...BUG_ORIGINAL_COLUMNS].sort((a, b) =>
         a.localeCompare(b),
@@ -542,6 +561,45 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     await expect(insert("variamosple/VariaMosPLE", 7)).rejects.toMatchObject({
       parent: { constraint: BUG_ISSUE_INDEX },
     });
+  });
+
+  it("indexes the foreign keys and drops the duplicates, also on a second run (0039)", async () => {
+    const indexes = async () =>
+      (
+        await sequelize.query<{ indexname: string }>(
+          `SELECT indexname FROM pg_indexes WHERE schemaname = 't07_prod'`,
+          { type: QueryTypes.SELECT },
+        )
+      ).map(({ indexname }) => indexname);
+    const names = await indexes();
+    for (const { name } of FOREIGN_KEY_INDEXES) expect(names).toContain(name);
+    for (const { name } of DUPLICATE_INDEXES) expect(names).not.toContain(name);
+    // The unique constraints still index the two columns
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "configurations_key_key",
+        "password_reset_tokens_token_hash_key",
+      ]),
+    );
+
+    // An index left invalid by a build cut short is built again
+    await sequelize.query(
+      `UPDATE pg_index SET indisvalid = false
+        WHERE indexrelid = '"t07_prod"."bugs_created_by_id_idx"'::regclass`,
+    );
+    await foreignKeyIndexes.up({
+      name: foreignKeyIndexes.name,
+      context: { sequelize, schema: "t07_prod" },
+    });
+
+    const [valid] = await sequelize.query<{ valid: boolean }>(
+      `SELECT indisvalid AS valid FROM pg_index
+        WHERE indexrelid = '"t07_prod"."bugs_created_by_id_idx"'::regclass`,
+      { type: QueryTypes.SELECT },
+    );
+    expect(valid?.valid).toBe(true);
+    const byName = (a: string, b: string) => a.localeCompare(b);
+    expect((await indexes()).sort(byName)).toEqual(names.sort(byName));
   });
 
   it("gives a new database the same structure as production", async () => {
@@ -940,10 +998,12 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     expect(before).toHaveLength(5);
 
     expect(await migrate(S)).toEqual(ALL_MIGRATIONS);
-    await retiredUserPreferences.down?.({
-      name: retiredUserPreferences.name,
-      context: { sequelize, schema: S },
-    });
+    await expect(
+      retiredUserPreferences.down?.({
+        name: retiredUserPreferences.name,
+        context: { sequelize, schema: S },
+      }),
+    ).rejects.toThrow("cannot be reverted");
 
     expect(await notificationTable()).toEqual(before);
     expect(
@@ -958,7 +1018,7 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
       "user_id",
     ]);
   });
-  it("keeps the reported title and text of each bug, and goes back (0034)", async () => {
+  it("keeps the reported title and text of each bug, and refuses to go back (0034)", async () => {
     const S = "t34_bug_original";
     await createSchema(S);
     // The bugs saved before the migration: two never approved, and one
@@ -973,12 +1033,6 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
               ('Published', E'Reworded\n\n---\n*Reported from VariaMos*', 'open', 12),
               ('Second', 'Second text', 'rejected', NULL)`,
     );
-    const bugs = () =>
-      sequelize.query(`SELECT * FROM "${S}".bugs ORDER BY "title"`, {
-        type: QueryTypes.SELECT,
-      });
-    const before = await bugs();
-
     expect(await migrate(S, ADMIN_MIGRATIONS.slice(0, at + 1))).toEqual([
       bugOriginalReport.name,
     ]);
@@ -1014,16 +1068,17 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     );
     expect(column?.is_nullable).toBe("YES");
 
-    // Going back takes the two columns only: every bug stays as it was
-    await bugOriginalReport.down?.({
-      name: bugOriginalReport.name,
-      context: { sequelize, schema: S },
-    });
+    // Nothing goes back (EV-148, INF-18): the columns and the bugs stay
+    await expect(
+      bugOriginalReport.down?.({
+        name: bugOriginalReport.name,
+        context: { sequelize, schema: S },
+      }),
+    ).rejects.toThrow("cannot be reverted");
     const columns = await columnsOf(S, "bugs");
     expect(
       columns.filter((c) => BUG_ORIGINAL_COLUMNS.includes(c as never)),
-    ).toEqual([]);
-    expect(await bugs()).toEqual(before);
+    ).toEqual([...BUG_ORIGINAL_COLUMNS].sort((a, b) => a.localeCompare(b)));
 
     // Then up again, and a rewording leaves the original
     await bugOriginalReport.up({
@@ -1049,7 +1104,7 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     ]);
   });
 
-  it("tells the audit notes from the comments, and goes back (0036)", async () => {
+  it("tells the audit notes from the comments, and refuses to go back (0036)", async () => {
     const S = "t36_bug_note_kind";
     await createSchema(S);
     const at = ADMIN_MIGRATIONS.indexOf(bugNoteKind);
@@ -1092,12 +1147,14 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
       ),
     ).rejects.toThrow(/bug_notes_kind_check/);
 
-    // Going back takes the column only; up again keeps what was set
-    await bugNoteKind.down?.({
-      name: bugNoteKind.name,
-      context: { sequelize, schema: S },
-    });
-    expect(await columnsOf(S, "bug_notes")).not.toContain("kind");
+    // Nothing goes back (EV-148, INF-18); up again keeps what was set
+    await expect(
+      bugNoteKind.down?.({
+        name: bugNoteKind.name,
+        context: { sequelize, schema: S },
+      }),
+    ).rejects.toThrow("cannot be reverted");
+    expect(await columnsOf(S, "bug_notes")).toContain("kind");
     await bugNoteKind.up({
       name: bugNoteKind.name,
       context: { sequelize, schema: S },
@@ -1226,25 +1283,14 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
       });
     });
 
-    it("gives the country names again when 0038 is reverted", async () => {
-      const context = { sequelize, schema: S };
-      await yearlyVisitsCountryCode.down?.({
-        name: yearlyVisitsCountryCode.name,
-        context,
-      });
-      const names = await chartOf("get_yearly_visits_metrics()");
-      await yearlyVisitsCountryCode.up({
-        name: yearlyVisitsCountryCode.name,
-        context,
-      });
+    it("refuses to revert 0038 and keeps the country codes", async () => {
+      await expect(
+        yearlyVisitsCountryCode.down?.({
+          name: yearlyVisitsCountryCode.name,
+          context: { sequelize, schema: S },
+        }),
+      ).rejects.toThrow("cannot be reverted");
 
-      expect(names).toEqual({
-        "2025": [["NO COUNTRY", 1]],
-        "2026": [
-          ["Colombia", 2],
-          ["France", 2],
-        ],
-      });
       expect(await chartOf("get_yearly_visits_metrics()")).toEqual({
         "2025": [[null, 1]],
         "2026": [

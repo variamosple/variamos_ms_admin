@@ -1,6 +1,10 @@
 import logger from "#src/common/logger.js";
 import { PLAIN_SCHEMA } from "./0015-versioned-functions.js";
-import type { MigrationContext, SchemaMigration } from "./MigrationContext.js";
+import {
+  type MigrationContext,
+  refuseRollback,
+  type SchemaMigration,
+} from "./MigrationContext.js";
 
 export const VISIT_DAY_INDEX = "page_visit_visit_date_idx";
 
@@ -34,11 +38,7 @@ export const visitDayIndex: SchemaMigration = {
       "[MIGRATION] 0031-visit-day-index: the visits of a period are read by their day",
     );
   },
-  // An index only: removing it loses no data
-  down: async ({ context }: { context: MigrationContext }) => {
-    const { sequelize, schema } = context;
-    await sequelize.query(
-      `DROP INDEX IF EXISTS "${schema}"."${VISIT_DAY_INDEX}"`,
-    );
-  },
+  // Nothing runs a rollback (EV-148, INF-18): a reverse step that is never
+  // run is never tested either
+  down: refuseRollback("visit day index"),
 };

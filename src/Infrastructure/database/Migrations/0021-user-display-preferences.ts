@@ -1,5 +1,9 @@
 import logger from "#src/common/logger.js";
-import type { MigrationContext, SchemaMigration } from "./MigrationContext.js";
+import {
+  type MigrationContext,
+  refuseRollback,
+  type SchemaMigration,
+} from "./MigrationContext.js";
 
 // "user_preferences" belongs to the notifications service (see 0020)
 export const USER_DISPLAY_PREFERENCES_TABLE = "user_display_preferences";
@@ -26,10 +30,7 @@ export const userDisplayPreferences: SchemaMigration = {
       `[MIGRATION] 0021-user-display-preferences: table ${USER_DISPLAY_PREFERENCES_TABLE} ready`,
     );
   },
-  down: async ({ context }: { context: MigrationContext }) => {
-    const { sequelize, schema } = context;
-    await sequelize.query(
-      `DROP TABLE IF EXISTS "${schema}"."${USER_DISPLAY_PREFERENCES_TABLE}"`,
-    );
-  },
+  // Nothing runs a rollback (EV-148, INF-18): a reverse step that is never
+  // run is never tested either
+  down: refuseRollback("user display preferences"),
 };

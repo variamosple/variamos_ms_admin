@@ -1,7 +1,10 @@
 import logger from "#src/common/logger.js";
 import { PLAIN_SCHEMA } from "./0015-versioned-functions.js";
-import { yearlyVisits as yearlyVisitsByName } from "./0018-usage-metrics.js";
-import type { MigrationContext, SchemaMigration } from "./MigrationContext.js";
+import {
+  type MigrationContext,
+  refuseRollback,
+  type SchemaMigration,
+} from "./MigrationContext.js";
 
 const MIGRATION = "0038-yearly-visits-country-code";
 
@@ -67,9 +70,7 @@ export const yearlyVisitsCountryCode: SchemaMigration = {
     yearlyVisitsByCode,
     "the visits by country give the ISO code of each country",
   ),
-  // The text of 0018: country names, which the map does not read
-  down: replaceWith(
-    yearlyVisitsByName,
-    "the visits by country give country names again",
-  ),
+  // Nothing runs a rollback (EV-148, INF-18): a reverse step that is never
+  // run is never tested either
+  down: refuseRollback("yearly visits country code"),
 };
