@@ -44,17 +44,24 @@ export function createHealthRouter(
     let dbStatus: "UP" | "DOWN" = "UP";
     let dbLatencyMs = 0;
 
+    let timeout: NodeJS.Timeout | undefined;
     try {
       const dbStart = Date.now();
       await Promise.race([
         checks.database(),
         new Promise<void>((_, reject) => {
-          setTimeout(() => reject(new Error("DB check timeout")), 1500);
+          timeout = setTimeout(
+            () => reject(new Error("DB check timeout")),
+            1500,
+          );
         }),
       ]);
       dbLatencyMs = Date.now() - dbStart;
     } catch {
       dbStatus = "DOWN";
+    } finally {
+      // A timer per call would otherwise live 1.5 s after the answer (INF-14)
+      clearTimeout(timeout);
     }
 
     // The reason stays in the log of the start: /health is public

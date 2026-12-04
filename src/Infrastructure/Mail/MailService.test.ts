@@ -93,7 +93,7 @@ describe("MailServiceImpl messages", () => {
 
   it("sends a security alert whose text is never read as markup", async () => {
     const service = new MailServiceImpl(settings);
-    const send = vi.spyOn(service, "sendMail").mockResolvedValue(true);
+    const send = vi.spyOn(service, "sendMailOutcome").mockResolvedValue("sent");
 
     await service.sendSecurityAlertMail(
       "dana@example.com",
@@ -129,7 +129,7 @@ describe("MailServiceImpl messages", () => {
 
   it("sends a service alert that names the key holding the address", async () => {
     const service = new MailServiceImpl(settings);
-    const send = vi.spyOn(service, "sendMail").mockResolvedValue(true);
+    const send = vi.spyOn(service, "sendMailOutcome").mockResolvedValue("sent");
 
     await service.sendServiceAlertMail(
       "ops@example.com",

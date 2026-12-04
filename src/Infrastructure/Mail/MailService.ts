@@ -4,6 +4,7 @@ import logger from "#src/common/logger.js";
 import { maskEmail } from "#src/common/maskEmail.js";
 import type {
   IMailService,
+  MailOutcome,
   NewDeviceSignIn,
 } from "#src/Domain/Mail/IMailService.js";
 import {
@@ -137,6 +138,15 @@ export class MailServiceImpl implements IMailService {
     subject: string,
     html: string,
   ): Promise<boolean> {
+    return (await this.sendMailOutcome(to, subject, html)) === "sent";
+  }
+
+  /** Sends an email and says whether it left, waits in the queue, or is lost. */
+  public async sendMailOutcome(
+    to: string,
+    subject: string,
+    html: string,
+  ): Promise<MailOutcome> {
     // If in development/testing mode and no SMTP credentials are provided, simulate the email sending
     if (
       !this.settings.production &&
@@ -146,16 +156,15 @@ export class MailServiceImpl implements IMailService {
       logger.info(
         `[MAIL DEV ONLY] Simulated email to ${maskEmail(to)}, subject: ${subject}`,
       );
-      return true;
+      return "sent";
     }
 
     const mail = { to, subject, html, text: mailText(html) };
     try {
       await this.deliver(mail);
-      return true;
+      return "sent";
     } catch (error) {
-      this.retries.failed(mail, error);
-      return false;
+      return this.retries.failed(mail, error) ? "queued" : "abandoned";
     }
   }
 
@@ -268,7 +277,7 @@ export class MailServiceImpl implements IMailService {
     to: string,
     title: string,
     body: string,
-  ): Promise<boolean> {
+  ): Promise<MailOutcome> {
     const subject = `VariaMos - Security alert: ${title}`;
     const html = renderMail(`
             <h2 style="color: #212529; font-size: 20px; margin-top: 0; font-weight: 600;">${escapeHtml(title)}</h2>
@@ -280,7 +289,7 @@ export class MailServiceImpl implements IMailService {
             </p>
 
 `);
-    return await this.sendMail(to, subject, html);
+    return await this.sendMailOutcome(to, subject, html);
   }
 
   /**
@@ -312,7 +321,7 @@ export class MailServiceImpl implements IMailService {
     to: string,
     title: string,
     body: string,
-  ): Promise<boolean> {
+  ): Promise<MailOutcome> {
     const subject = `VariaMos - Service alert: ${title}`;
     const html = renderMail(`
             <h2 style="color: #212529; font-size: 20px; margin-top: 0; font-weight: 600;">${escapeHtml(title)}</h2>
@@ -324,6 +333,6 @@ export class MailServiceImpl implements IMailService {
             </p>
 
 `);
-    return await this.sendMail(to, subject, html);
+    return await this.sendMailOutcome(to, subject, html);
   }
 }

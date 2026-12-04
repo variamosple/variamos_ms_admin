@@ -35,6 +35,7 @@ import { ScheduledConfigurationChangeRepositoryImpl } from "./DataProviders/Conf
 import { TrustedDeviceRepositoryImpl } from "./DataProviders/Mfa/TrustedDeviceRepository.js";
 import { UserMfaRepositoryImpl } from "./DataProviders/Mfa/UserMfaRepository.js";
 import { NotificationRecipientDirectory } from "./DataProviders/Notification/NotificationRecipientDirectory.js";
+import { RecentResults } from "./DataProviders/RecentResults.js";
 import { AccountCountryRepositoryImpl } from "./DataProviders/User/AccountCountryRepository.js";
 import { UserPreferencesRepositoryImpl } from "./DataProviders/User/UserPreferencesRepository.js";
 import { AccessHierarchyUseCase } from "./Domain/AccessControl/AccessHierarchyUseCase.js";
@@ -292,7 +293,20 @@ const productionNotificationDispatchUseCase = new NotificationDispatchUseCase(
 );
 
 /** Resolves when the database answers, for GET /health. */
-const checkDatabase = (): Promise<void> => VARIAMOS_ORM.authenticate();
+/**
+ * /health is public and asked often (supervision, deployment, nginx): its
+ * database query and its RS256 signature are shared for a few seconds
+ * (INF-14). A failure is not kept: the next call tries again.
+ */
+const HEALTH_PROBE_MAX_AGE_MS = 5_000;
+const recentDatabaseChecks = new RecentResults<void>(HEALTH_PROBE_MAX_AGE_MS);
+const recentSigningChecks = new RecentResults<
+  Awaited<ReturnType<typeof checkSessionSigning>>
+>(HEALTH_PROBE_MAX_AGE_MS);
+const checkDatabase = (): Promise<void> =>
+  recentDatabaseChecks.get("database", () => VARIAMOS_ORM.authenticate());
+const checkSigningRecently = () =>
+  recentSigningChecks.get("signing", checkSessionSigning);
 
 // Other Use Case Instantiations
 const productionPermissionUseCase = new PermissionUseCase(
@@ -443,7 +457,7 @@ export const productionRouterDependencies: BaseRouterDependencies = {
   journalQuery: productionJournalQueryUseCase,
   health: {
     database: checkDatabase,
-    sessionSigning: checkSessionSigning,
+    sessionSigning: checkSigningRecently,
     mail: () => MailServiceInstance.deliveryStatus(),
     backgroundTasks: () => summaryOf(BackgroundTasks.list()),
   },

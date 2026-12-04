@@ -39,7 +39,9 @@ function backupAlertOf(problems: readonly BackupProblem[]): ServiceAlert {
 /**
  * Checks the status of the nightly database backup and sends a mail to the
  * monitoring alerts addresses when it goes wrong, then when it is fine again.
- * The same problem is not sent twice while the service runs.
+ * The same problem is not sent twice while the service runs. It is kept only
+ * once a mail is sent or queued (MET-19): without an address, or when every
+ * mail fails, the next check sends it again, to the addresses set since.
  */
 export class BackupAlerts {
   /** The problems last seen; empty when all was fine. */
@@ -61,7 +63,6 @@ export class BackupAlerts {
     const { problems } = await this.report(now);
     const kinds = problems.map((problem) => problem.kind).join(",");
     if (kinds === this.lastProblems) return;
-    this.lastProblems = kinds;
     const alert = backupAlertOf(problems);
     this.logger.warn(`Backup check: ${alert.title}`);
     const policy = await this.policyProvider.getPolicy();
@@ -71,6 +72,8 @@ export class BackupAlerts {
       );
       return;
     }
-    await this.notifier.notify(policy.recipients, alert);
+    if ((await this.notifier.notify(policy.recipients, alert)) > 0) {
+      this.lastProblems = kinds;
+    }
   }
 }

@@ -52,6 +52,7 @@ function setup(
   const recipients = mock<ISecurityAlertRecipients>();
   recipients.list.mockResolvedValue(RECIPIENTS);
   const notifier = mock<ISecurityAlertNotifier>();
+  notifier.notify.mockResolvedValue(2);
   const journal = mock<IActivityJournal>();
   const logger = mock<ILogger>();
   const detector = new SecurityAlertDetector({
@@ -444,6 +445,28 @@ describe("SecurityAlertDetector, delivery", () => {
     expect(logger.warn).toHaveBeenCalledWith(
       "[ALERT] failed-sign-ins: no recipient",
     );
+  });
+
+  it("raises again at the next event when nobody could receive it (MET-28)", async () => {
+    const { detector, recipients, notifier } = setup();
+    recipients.list.mockResolvedValueOnce([]);
+
+    await raiseOne(detector);
+    await detector.observeAccess(failedSignIn({ ip: null }));
+
+    expect(notifier.notify).toHaveBeenCalledOnce();
+  });
+
+  it("raises again at the next event when no channel took it (MET-28)", async () => {
+    const { detector, notifier } = setup();
+    notifier.notify.mockResolvedValueOnce(0);
+
+    await raiseOne(detector);
+    await detector.observeAccess(failedSignIn({ ip: null }));
+    await detector.observeAccess(failedSignIn({ ip: null }));
+
+    // Taken the second time: the cooldown holds for the third
+    expect(notifier.notify).toHaveBeenCalledTimes(2);
   });
 
   it("never throws: a failure is logged", async () => {

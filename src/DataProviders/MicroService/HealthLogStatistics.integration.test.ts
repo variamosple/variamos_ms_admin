@@ -45,8 +45,8 @@ function referenceSummary(
     return {
       serviceName,
       currentStatus: "NO_DATA",
-      uptime24hPercentage: 100,
-      uptime30dPercentage: 100,
+      uptime24hPercentage: null,
+      uptime30dPercentage: null,
       averageResponseTimeMs: 0,
       history: [],
     };
@@ -91,7 +91,7 @@ function referenceSummary(
     uptime24hPercentage:
       recentLogs.length > 0
         ? Number(((recentUpLogs.length / recentLogs.length) * 100).toFixed(2))
-        : 100,
+        : null,
     uptime30dPercentage: Number(
       ((upLogs.length / logs.length) * 100).toFixed(2),
     ),

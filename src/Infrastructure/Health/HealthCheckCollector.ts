@@ -119,7 +119,17 @@ export type HealthCheckListener = (
  */
 export class HealthCheckCollector {
   private readonly checkListeners: HealthCheckListener[] = [];
-  private isCollecting = false;
+  /**
+   * The runs go one after the other (INF-13, MET-26): a run that comes while
+   * another is under way waits for it instead of returning nothing. The
+   * scheduled cycle is never skipped, and "check now" always checks.
+   */
+  private queue: Promise<unknown> = Promise.resolve();
+  /** The checks asked from the page and not finished, per service ("*": all). */
+  private readonly pendingManual = new Map<
+    string,
+    Promise<MicroServiceHealthInfo[]>
+  >();
 
   public constructor(
     private readonly microServiceRepository: Pick<
@@ -185,65 +195,80 @@ export class HealthCheckCollector {
    * task counts it; a service that does not answer is a check, not a failure.
    */
   public async collectAll(): Promise<void> {
-    await this.collect();
+    await this.enqueue(() => this.collect(undefined, true));
   }
 
-  /** A check asked from the monitoring page; never throws. */
-  public async triggerHealthChecks(
+  /**
+   * A check asked from the monitoring page; never throws. Its results are
+   * recorded but not told to the listeners: repeated clicks on a service
+   * that does not answer must not count as failed intervals and send the
+   * outage alert (MET-26). The same check asked again while it is pending
+   * shares its run.
+   */
+  public triggerHealthChecks(
     serviceName?: string,
   ): Promise<MicroServiceHealthInfo[]> {
-    try {
-      return await this.collect(serviceName);
-    } catch (err) {
-      logger.err(`Error during health check collection: ${errorMessage(err)}`);
-      return [];
-    }
+    const key = serviceName?.toLowerCase() ?? "*";
+    const pending = this.pendingManual.get(key);
+    if (pending !== undefined) return pending;
+    const run = this.enqueue(() => this.collect(serviceName, false))
+      .catch((err: unknown) => {
+        logger.err(
+          `Error during health check collection: ${errorMessage(err)}`,
+        );
+        return [];
+      })
+      .finally(() => this.pendingManual.delete(key));
+    this.pendingManual.set(key, run);
+    return run;
+  }
+
+  // Runs after the run under way, whether it succeeded or failed
+  private enqueue<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(run, run);
+    this.queue = next.catch(() => undefined);
+    return next;
   }
 
   private async collect(
-    serviceName?: string,
+    serviceName: string | undefined,
+    notify: boolean,
   ): Promise<MicroServiceHealthInfo[]> {
-    if (this.isCollecting) return [];
-    this.isCollecting = true;
-
     const results: MicroServiceHealthInfo[] = [];
+    // Dynamic service discovery from repository
+    const services =
+      await this.microServiceRepository.discoverServiceDefinitions();
 
-    try {
-      // Dynamic service discovery from repository
-      const services =
-        await this.microServiceRepository.discoverServiceDefinitions();
+    const targetServices = serviceName
+      ? services.filter(
+          (s) =>
+            s.name.toLowerCase() === serviceName.toLowerCase() ||
+            s.displayName.toLowerCase() === serviceName.toLowerCase(),
+        )
+      : services;
 
-      const targetServices = serviceName
-        ? services.filter(
-            (s) =>
-              s.name.toLowerCase() === serviceName.toLowerCase() ||
-              s.displayName.toLowerCase() === serviceName.toLowerCase(),
-          )
-        : services;
-
-      const outcomes = await mapWithConcurrency(
-        targetServices,
-        this.concurrency,
-        (service) => this.checkService(service),
-      );
-      for (const [index, outcome] of outcomes.entries()) {
-        if (outcome.status === "fulfilled") {
-          results.push(outcome.value);
-        } else {
-          logger.err(
-            `Health check failed for ${targetServices[index]?.name}: ${errorMessage(outcome.reason)}`,
-          );
-        }
+    const outcomes = await mapWithConcurrency(
+      targetServices,
+      this.concurrency,
+      (service) => this.checkService(service, notify),
+    );
+    for (const [index, outcome] of outcomes.entries()) {
+      if (outcome.status === "fulfilled") {
+        results.push(outcome.value);
+      } else {
+        logger.err(
+          `Health check failed for ${targetServices[index]?.name}: ${errorMessage(outcome.reason)}`,
+        );
       }
-    } finally {
-      this.isCollecting = false;
     }
 
     return results;
   }
 
+  /** Checks one service and records it; `notify` tells the listeners. */
   public async checkService(
     service: ServiceDefinition,
+    notify = true,
   ): Promise<MicroServiceHealthInfo> {
     const startTime = Date.now();
     let status: "UP" | "DEGRADED" | "DOWN" = "DOWN";
@@ -309,6 +334,7 @@ export class HealthCheckCollector {
     };
 
     await this.microServiceRepository.recordHealthCheck(healthInfo);
+    if (!notify) return healthInfo;
     for (const listener of this.checkListeners) {
       try {
         await listener(healthInfo);

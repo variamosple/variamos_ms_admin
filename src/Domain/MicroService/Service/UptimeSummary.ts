@@ -69,8 +69,8 @@ export function buildUptimeSummary(
     return {
       serviceName,
       currentStatus: "NO_DATA",
-      uptime24hPercentage: 100,
-      uptime30dPercentage: 100,
+      uptime24hPercentage: null,
+      uptime30dPercentage: null,
       averageResponseTimeMs: 0,
       history: [],
     };
@@ -110,7 +110,7 @@ export function buildUptimeSummary(
             recentChecks,
             2,
           )
-        : 100,
+        : null,
     uptime30dPercentage: percentage(
       total((c) => c.upChecks),
       checks,

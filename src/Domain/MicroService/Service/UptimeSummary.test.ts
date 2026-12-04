@@ -52,8 +52,8 @@ describe("buildUptimeSummary", () => {
     expect(buildUptimeSummary("ms_auth", [], undefined, window)).toEqual({
       serviceName: "ms_auth",
       currentStatus: "NO_DATA",
-      uptime24hPercentage: 100,
-      uptime30dPercentage: 100,
+      uptime24hPercentage: null,
+      uptime30dPercentage: null,
       averageResponseTimeMs: 0,
       history: [],
     });
@@ -203,7 +203,7 @@ describe("buildUptimeSummary", () => {
     expect(summary.history).toHaveLength(UPTIME_SLOTS);
   });
 
-  it("shows 100 % over 24 hours without a recent check", () => {
+  it("shows no 24-hour figure without a recent check (MET-25)", () => {
     const summary = buildUptimeSummary(
       "ms_auth",
       [
@@ -217,7 +217,7 @@ describe("buildUptimeSummary", () => {
       window,
     );
 
-    expect(summary.uptime24hPercentage).toBe(100);
+    expect(summary.uptime24hPercentage).toBeNull();
     expect(summary.uptime30dPercentage).toBe(0);
   });
 });

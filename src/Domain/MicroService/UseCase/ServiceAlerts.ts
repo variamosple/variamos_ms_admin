@@ -13,7 +13,10 @@ export interface ServiceAlert {
 }
 
 export interface IServiceAlertNotifier {
-  /** Sends the alert to each address; the number of mails sent (ADM-N49). */
+  /**
+   * Sends the alert to each address; the number of mails sent or waiting in
+   * the retry queue (ADM-N49, MET-19).
+   */
   notify(recipients: readonly string[], alert: ServiceAlert): Promise<number>;
 }
 

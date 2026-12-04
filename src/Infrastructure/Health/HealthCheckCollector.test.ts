@@ -453,4 +453,91 @@ describe("HealthCheckCollector check listeners", () => {
       "Health check listener failed for variamos_ms_languages: mail down",
     );
   });
+
+  it("records a check asked by hand without telling the listeners (MET-26)", async () => {
+    vi.spyOn(axios, "get").mockRejectedValue(new Error("ECONNREFUSED"));
+    const recordHealthCheck = vi.fn().mockResolvedValue(undefined);
+    const repo = {
+      discoverServiceDefinitions: vi.fn().mockResolvedValue([service]),
+      recordHealthCheck,
+    } as unknown as IMicroServiceRepository;
+    const collector = new HealthCheckCollector(repo, noArchive);
+    const listener = vi.fn().mockResolvedValue(undefined);
+    collector.addCheckListener(listener);
+
+    const [manual] = await collector.triggerHealthChecks(service.name);
+    await collector.collectAll();
+
+    expect(manual?.status).toBe("DOWN");
+    expect(recordHealthCheck).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("HealthCheckCollector runs one after the other (INF-13)", () => {
+  const services = ["a", "b"].map((name) => ({
+    name,
+    displayName: name.toUpperCase(),
+    defaultPort: 4000,
+    healthPath: "/health",
+  })) as ServiceDefinition[];
+
+  const collectorWithSlowChecks = () => {
+    const repo = {
+      discoverServiceDefinitions: vi.fn().mockResolvedValue(services),
+      recordHealthCheck: vi.fn().mockResolvedValue(undefined),
+    } as unknown as IMicroServiceRepository;
+    const collector = new HealthCheckCollector(repo, noArchive);
+    const checked: string[] = [];
+    vi.spyOn(collector, "checkService").mockImplementation(async (s) => {
+      await delay(20);
+      checked.push(s.name);
+      return {
+        serviceName: s.name,
+        status: "UP",
+        responseTimeMs: 20,
+        checkedAt: new Date(),
+      };
+    });
+    return { collector, checked };
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("checks every service in the cycle that comes during a check by hand", async () => {
+    const { collector, checked } = collectorWithSlowChecks();
+
+    const manual = collector.triggerHealthChecks("a");
+    const cycle = collector.collectAll();
+    await Promise.all([manual, cycle]);
+
+    expect(checked).toEqual(["a", "a", "b"]);
+  });
+
+  it("checks by hand during a scheduled cycle instead of answering nothing", async () => {
+    const { collector, checked } = collectorWithSlowChecks();
+
+    const cycle = collector.collectAll();
+    const manual = await collector.triggerHealthChecks("B");
+    await cycle;
+
+    expect(manual.map((m) => m.serviceName)).toEqual(["b"]);
+    expect(checked).toEqual(["a", "b", "b"]);
+  });
+
+  it("shares a pending check by hand of the same service", async () => {
+    const { collector, checked } = collectorWithSlowChecks();
+
+    const first = collector.triggerHealthChecks("a");
+    const second = collector.triggerHealthChecks("A");
+
+    expect(second).toBe(first);
+    await first;
+    expect(checked).toEqual(["a"]);
+    // Once done, a new click checks again
+    await collector.triggerHealthChecks("a");
+    expect(checked).toEqual(["a", "a"]);
+  });
 });

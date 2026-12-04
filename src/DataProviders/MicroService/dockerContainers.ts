@@ -75,26 +75,16 @@ export function serviceDefinitionOf(
   };
 }
 
-// A container belongs to a service by its label, compose name or name pattern
+/**
+ * A container belongs to a service when it is monitored and runs that very
+ * service, read as discovery reads it (MET-29): never by a part of its name,
+ * which took old or "-test" containers for replicas that actions refuse.
+ */
 export function belongsTo(
   c: Docker.ContainerInfo,
   def: ServiceDefinition,
 ): boolean {
-  const labels = c.Labels || {};
-  if (labels["variamos.service.name"] === def.name) return true;
-  if (labels["com.docker.compose.service"] === def.containerNamePattern) {
-    return true;
-  }
-  const name = def.name.toLowerCase();
-  const pattern = def.containerNamePattern?.toLowerCase();
-  return c.Names.some((n) => {
-    const cleanN = n.replace(/^\//, "").toLowerCase();
-    return (
-      cleanN === name ||
-      cleanN.includes(name.replace(/_/g, "-")) ||
-      Boolean(pattern && cleanN.includes(pattern))
-    );
-  });
+  return serviceDefinitionOf(c)?.name === def.name;
 }
 
 /** A container as the screen shows it; resources only while it runs. */

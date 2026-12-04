@@ -12,7 +12,9 @@ import type { INotificationDispatcher } from "#src/Domain/Notification/INotifica
  * administrator, and a mail, read even when nobody is signed in. A channel
  * that fails is logged and does not stop the other. The generic admin_alert
  * template already exists in the notification service. A security alert is
- * mandatory: muting the admin alerts never silences it (EV-99).
+ * mandatory: muting the admin alerts never silences it (EV-99). The result
+ * is the number of channels that took the alert: the notification, and each
+ * mail sent or queued for another attempt (MET-28).
  */
 export class SecurityAlertNotifier implements ISecurityAlertNotifier {
   public constructor(
@@ -24,15 +26,16 @@ export class SecurityAlertNotifier implements ISecurityAlertNotifier {
   public async notify(
     recipients: SecurityAlertRecipient[],
     alert: SecurityAlert,
-  ): Promise<void> {
+  ): Promise<number> {
     const attempt = async (send: () => Promise<unknown>) => {
       try {
-        await send();
+        return (await send()) !== "abandoned";
       } catch (error) {
         this.logger.err(error);
+        return false;
       }
     };
-    await Promise.all([
+    const taken = await Promise.all([
       attempt(() =>
         this.dispatcher.dispatchNotification({
           recipients: { userIds: recipients.map(({ userId }) => userId) },
@@ -57,5 +60,6 @@ export class SecurityAlertNotifier implements ISecurityAlertNotifier {
           : [],
       ),
     ]);
+    return taken.filter(Boolean).length;
   }
 }

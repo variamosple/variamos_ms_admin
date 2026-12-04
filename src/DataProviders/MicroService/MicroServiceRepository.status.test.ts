@@ -14,7 +14,7 @@ describe("MicroServiceRepositoryImpl.queryByName status", () => {
     State: "running",
     Status: "Up 2 hours",
     Created: 1_700_000_000,
-    Labels: {},
+    Labels: { "variamos.service.monitored": "true" },
   };
 
   beforeEach(() => {
