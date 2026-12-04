@@ -14,6 +14,8 @@ import { fieldOf } from "#src/Domain/Core/Value/fieldOf.js";
 export const CONTAINER_LOGS_PERMISSION = "micro-services::query";
 const MAX_SERVICE_ID_LENGTH = 128;
 const POLICY_VIOLATION = 1008;
+const ACCESS_DENIED = "Your account may not read the logs of the services.";
+const SESSION_EXPIRED = "Your session has expired: sign in again.";
 /**
  * The paths of the logs socket, once nginx has removed /variamos_ms_admin:
  * "/" in production (REACT_APP_ADMIN_WS_URL ends with /variamos_ms_admin/),
@@ -24,6 +26,31 @@ const LOGS_SOCKET_PATHS: readonly string[] = ["/", "/ws"];
 const MAX_LOGS_SOCKETS = 20;
 /** The only message expected is {"microserviceId": "..."}. */
 export const MAX_LOGS_MESSAGE_BYTES = 4096;
+/**
+ * Ping interval of the open sockets. nginx closes a socket that has been
+ * silent for its read timeout (60 s by default): a ping every 30 s keeps a
+ * quiet log stream open, and a client that missed the previous ping is gone
+ * (SRV-21).
+ */
+const LOGS_HEARTBEAT_MS = 30_000;
+
+/** Why the logs cannot be shown, read by the screen (FEA-10). */
+type LogsErrorCode =
+  | "invalid-request"
+  | "not-found"
+  | "read-failed"
+  | "stream-failed"
+  | "access-denied"
+  | "session-expired";
+
+/**
+ * A frame of the logs socket. Every frame is one JSON message, so that a
+ * refusal or an error is never shown as a line of the logs (FEA-10).
+ */
+type LogsMessage =
+  | { type: "line"; text: string }
+  | { type: "end" }
+  | { type: "error"; code: LogsErrorCode; message: string };
 
 interface ContainerLogsAccess {
   errorCode?: unknown;
@@ -41,6 +68,8 @@ export interface ContainerLogsDependencies {
   now?: () => number;
   /** Open sockets allowed at a time (MAX_LOGS_SOCKETS by default). */
   maxSockets?: number;
+  /** Ping interval (LOGS_HEARTBEAT_MS by default). */
+  heartbeatMs?: number;
 }
 
 interface UpgradeRequest {
@@ -101,21 +130,40 @@ function serviceIdOf(message: RawData): string | null {
   }
 }
 
-/**
- * Live container logs (EV-71 lot 1): the session must hold the logs
- * permission, the origin must be listed, the socket closes when the session
- * expires, and a connection follows one log stream at a time.
- */
+// Sends a message while the socket is open; a closing socket gets nothing
+const sendMessage = (ws: WebSocket, message: LogsMessage) => {
+  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+};
+
+const errorMessageOf = (code: LogsErrorCode, message: string): LogsMessage => ({
+  type: "error",
+  code,
+  message,
+});
+
+// Tells the client why, then closes: the close reason alone is not shown
+const closeWith = (ws: WebSocket, code: LogsErrorCode, message: string) => {
+  sendMessage(ws, errorMessageOf(code, message));
+  ws.close(
+    POLICY_VIOLATION,
+    code === "session-expired" ? "Session expired" : "Access denied",
+  );
+};
+
 // The error of a failed log request, or "not found" when it found no logs
 const logsFailure = (
   response: ResponseModel<NodeJS.ReadableStream>,
   microserviceId: string,
-) =>
-  response.errorCode
-    ? response
-    : response.withError(
-        DomainErrorCodes.ENTITY_NOT_FOUND,
-        `No Logs found for microservice with id: ${microserviceId}`,
+): LogsMessage =>
+  !response.errorCode ||
+  response.errorCode === DomainErrorCodes.ENTITY_NOT_FOUND
+    ? errorMessageOf(
+        "not-found",
+        response.message || `No logs found for the service ${microserviceId}.`,
+      )
+    : errorMessageOf(
+        "read-failed",
+        response.message || "Could not read the logs.",
       );
 
 // Docker gives a Readable, destroyed to close its connection; another stream
@@ -134,19 +182,15 @@ const forward = (
   onFailure: () => void,
 ) => {
   logStream.on("data", (chunk: Buffer) => {
-    if (ws.readyState === WebSocket.OPEN) ws.send(chunk.toString("utf8"));
+    sendMessage(ws, { type: "line", text: chunk.toString("utf8") });
   });
   logStream.on("end", () => {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ message: "Log stream ended" }));
-    }
+    sendMessage(ws, { type: "end" });
   });
   logStream.on("error", (error: unknown) => {
     logger.warn(`[LOGS] Log stream failed: ${describeError(error)}`);
     onFailure();
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ error: "The log stream stopped." }));
-    }
+    sendMessage(ws, errorMessageOf("stream-failed", "The log stream stopped."));
   });
 };
 
@@ -170,17 +214,52 @@ async function openLogStream(
       return null;
     }
     if (response.errorCode || !response.data) {
-      ws.send(JSON.stringify(logsFailure(response, microserviceId)));
+      sendMessage(ws, logsFailure(response, microserviceId));
       return null;
     }
     return response.data;
   } catch (error) {
     logger.err(describeError(error));
-    ws.send(JSON.stringify({ error: "Could not read the logs." }));
+    sendMessage(ws, errorMessageOf("read-failed", "Could not read the logs."));
     return null;
   }
 }
 
+/**
+ * Pings every open socket each `intervalMs`, and ends the ones that did not
+ * answer the previous ping (SRV-21). The pings are what nginx reads from the
+ * admin while the logs are quiet. Stops with the server.
+ */
+function keepSocketsAlive(
+  webSocketServer: WebSocketServer,
+  intervalMs: number,
+): void {
+  const answered = new WeakSet<WebSocket>();
+  webSocketServer.on("connection", (ws: WebSocket) => {
+    answered.add(ws);
+    ws.on("pong", () => answered.add(ws));
+  });
+  const timer = setInterval(() => {
+    for (const client of webSocketServer.clients) {
+      if (!answered.has(client)) {
+        client.terminate();
+        continue;
+      }
+      answered.delete(client);
+      client.ping();
+    }
+  }, intervalMs);
+  // The pings never keep the process alive on their own
+  timer.unref();
+  webSocketServer.on("close", () => clearInterval(timer));
+}
+
+/**
+ * Live container logs (EV-71 lot 1): the session must hold the logs
+ * permission, the origin must be listed, the socket closes when the session
+ * expires, and a connection follows one log stream at a time. Every frame is
+ * a LogsMessage (FEA-10), and the sockets are pinged (SRV-21).
+ */
 export function attachContainerLogsWebSocket(
   server: Server,
   deps: ContainerLogsDependencies,
@@ -205,6 +284,8 @@ export function attachContainerLogsWebSocket(
     },
   });
 
+  keepSocketsAlive(webSocketServer, deps.heartbeatMs ?? LOGS_HEARTBEAT_MS);
+
   webSocketServer.on("connection", (ws: WebSocket, req: IncomingMessage) => {
     let stream: NodeJS.ReadableStream | null = null;
     let expiryTimer: NodeJS.Timeout | null = null;
@@ -222,20 +303,20 @@ export function attachContainerLogsWebSocket(
       const token = sessionTokenOf(req.headers.cookie);
       const access = await deps.checkAccess(token);
       if (access.errorCode) {
-        ws.close(POLICY_VIOLATION, "Access denied");
+        closeWith(ws, "access-denied", ACCESS_DENIED);
         return false;
       }
       const exp = access.data?.exp;
       if (typeof exp === "number") {
         expiryTimer = setTimeout(
-          () => ws.close(POLICY_VIOLATION, "Session expired"),
+          () => closeWith(ws, "session-expired", SESSION_EXPIRED),
           Math.max(0, exp * 1000 - now()),
         );
       }
       return true;
     })().catch((error) => {
       logger.err(describeError(error));
-      ws.close(POLICY_VIOLATION, "Access denied");
+      closeWith(ws, "access-denied", ACCESS_DENIED);
       return false;
     });
 
@@ -243,8 +324,12 @@ export function attachContainerLogsWebSocket(
       if (!(await authorized)) return;
       const microserviceId = serviceIdOf(message);
       if (!microserviceId) {
-        ws.send(
-          JSON.stringify({ error: "A valid microserviceId is required." }),
+        sendMessage(
+          ws,
+          errorMessageOf(
+            "invalid-request",
+            "A valid microserviceId is required.",
+          ),
         );
         return;
       }
