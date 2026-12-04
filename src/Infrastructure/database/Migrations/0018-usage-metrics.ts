@@ -208,7 +208,7 @@ $$ LANGUAGE plpgsql STABLE;`,
 ];
 
 // Visits by country, for each year
-export const yearlyVisits = (
+const yearlyVisits = (
   s: string,
 ) => `CREATE OR REPLACE FUNCTION ${s}.get_yearly_visits_metrics()
 RETURNS TABLE(char_data JSON) AS $$

@@ -3,6 +3,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import {
   closeWebSockets,
+  holdSignalsDuringStart,
   onShutdownSignals,
   type ShutdownParts,
   shutDown,
@@ -132,5 +133,62 @@ describe("graceful shutdown (ADM-N21)", () => {
 
     expect(client.close).toHaveBeenCalledWith(1001, "Server shutting down");
     expect(sockets.close).toHaveBeenCalledOnce();
+  });
+});
+
+describe("holdSignalsDuringStart (EV-148, INF-11)", () => {
+  const setUp = () => {
+    const signals = new EventEmitter();
+    const exit = vi.fn();
+    const closeDatabase = vi.fn().mockResolvedValue(undefined);
+    const guard = holdSignalsDuringStart({ exit, signals });
+    return { signals, exit, closeDatabase, guard };
+  };
+
+  it("lets the step under way end, then exits cleanly", async () => {
+    const { signals, exit, closeDatabase, guard } = setUp();
+
+    signals.emit("SIGTERM", "SIGTERM");
+    expect(exit).not.toHaveBeenCalled();
+    await guard.stopIfAsked(closeDatabase);
+
+    expect(closeDatabase).toHaveBeenCalledOnce();
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it("goes on starting when no signal came", async () => {
+    const { exit, closeDatabase, guard } = setUp();
+
+    await guard.stopIfAsked(closeDatabase);
+
+    expect(closeDatabase).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it("exits at once on a second signal", () => {
+    const { signals, exit } = setUp();
+
+    signals.emit("SIGINT", "SIGINT");
+    signals.emit("SIGTERM", "SIGTERM");
+
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it("exits even when the database does not close", async () => {
+    const { signals, exit, guard } = setUp();
+    signals.emit("SIGTERM", "SIGTERM");
+
+    await guard.stopIfAsked(() => Promise.reject(new Error("gone")));
+
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it("gives the signals back once released", () => {
+    const { signals, guard } = setUp();
+
+    guard.release();
+
+    expect(signals.listenerCount("SIGTERM")).toBe(0);
+    expect(signals.listenerCount("SIGINT")).toBe(0);
   });
 });

@@ -367,10 +367,7 @@ export function createBaseRouter({
     createActivityLogsRouter(journalQuery),
   );
   baseRouter.use(ACCESS_LOGS_V1_ROUTE, createAccessLogsRouter(journalQuery));
-  baseRouter.use(
-    "/health",
-    createHealthRouter(health, settings.packageVersion),
-  );
+  baseRouter.use("/health", createHealthRouter(health, settings.version));
 
   baseRouter.get("/version", versionOf(settings.version));
 
@@ -379,7 +376,7 @@ export function createBaseRouter({
 
 // The name and version of the service
 const versionOf =
-  (version: string): RequestHandler =>
+  (version: () => string): RequestHandler =>
   (_, res) => {
-    res.status(200).json({ message: "variamos_ms_admin", version });
+    res.status(200).json({ message: "variamos_ms_admin", version: version() });
   };

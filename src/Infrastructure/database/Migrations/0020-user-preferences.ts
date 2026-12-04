@@ -1,5 +1,5 @@
 import logger from "#src/common/logger.js";
-import type { SchemaMigration } from "./MigrationContext.js";
+import { refuseRollback, type SchemaMigration } from "./MigrationContext.js";
 
 // 0020 was to create "user_preferences" (EV-115 lot C), a name the
 // notifications service already gives to its own table in the shared
@@ -13,7 +13,7 @@ export const retiredUserPreferences: SchemaMigration = {
     logger.info("[MIGRATION] 0020-user-preferences: retired, nothing to do");
     return Promise.resolve();
   },
-  down: async () => {
-    // Nothing was created: nothing to drop
-  },
+  // Nothing runs a rollback (EV-148, INF-18): a reverse step that is never
+  // run is never tested either
+  down: refuseRollback("retired user preferences"),
 };

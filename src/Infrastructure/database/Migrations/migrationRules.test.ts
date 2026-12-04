@@ -14,6 +14,7 @@ import { visitsByHour } from "./0030-visits-by-hour.js";
 import { visitDayIndex } from "./0031-visit-day-index.js";
 import { anonymousVisitsMigration } from "./0032-anonymous-visits.js";
 import type { MigrationContext } from "./MigrationContext.js";
+import { ADMIN_MIGRATIONS } from "./Migrator.js";
 
 const DIR = import.meta.dirname;
 
@@ -101,4 +102,52 @@ describe("migration rules", () => {
     const code = readFileSync(join(DIR, file), "utf8");
     expect(code).not.toContain("variamos.");
   });
+
+  // Nothing runs a rollback: a reverse step is never run, so never tested,
+  // and some lost data (EV-148, INF-18). Going back is a new migration.
+  // A migration without a down step cannot be reverted either
+  it.each(
+    ADMIN_MIGRATIONS.filter((migration) => migration.down).map(
+      (migration) => [migration.name, migration] as const,
+    ),
+  )("refuses to revert %s", async (name, migration) => {
+    const query = vi.fn();
+    const context = {
+      sequelize: { transaction: query, query } as unknown as Sequelize,
+      schema: "variamos",
+    } satisfies MigrationContext;
+
+    await expect(migration.down?.({ context, name })).rejects.toThrow(
+      "cannot be reverted",
+    );
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  // From 0039 on (EV-148, INF-11): an index is built CONCURRENTLY, so that
+  // the table stays writable meanwhile, and a migration that runs several
+  // statements without building an index runs them in one transaction, so
+  // that a stop in the middle leaves nothing half done
+  const laterMigrations = migrationFiles.filter((name) => name >= "0039-");
+
+  it.each(laterMigrations)("builds its indexes concurrently: %s", (name) => {
+    const code = withoutComments(readFileSync(join(DIR, name), "utf8"));
+    expect(code.match(/CREATE\s+(UNIQUE\s+)?INDEX(?!\s+CONCURRENTLY)/gi)).toBe(
+      null,
+    );
+  });
+
+  it.each(laterMigrations)(
+    "runs its statements in one transaction: %s",
+    (name) => {
+      const code = withoutComments(readFileSync(join(DIR, name), "utf8"));
+      const several =
+        (code.match(/sequelize\.query\(/g) ?? []).length > 1 ||
+        /for \([^)]*\)\s*\{[^}]*sequelize\.query\(/.test(code);
+      const halfDone =
+        several &&
+        !code.includes("CONCURRENTLY") &&
+        !code.includes("sequelize.transaction(");
+      expect(halfDone).toBe(false);
+    },
+  );
 });

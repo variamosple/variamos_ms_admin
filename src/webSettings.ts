@@ -15,7 +15,6 @@ export const webSettingsFromEnv = (): WebSettings => ({
     homeRedirectUri: EnvVars.Auth.APP.HOME_REDIRECT_URI,
     googleClientId: EnvVars.Auth.GOOGLE.CLIENT_ID,
   },
-  version: EnvVars.VERSION,
-  packageVersion: () => EnvVars.PackageVersion,
+  version: () => EnvVars.AppVersion,
   isDevelopment: () => EnvVars.IsDevelopment,
 });
