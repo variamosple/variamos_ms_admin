@@ -121,12 +121,17 @@ from a workstation, network included).
    means the role lacks a permission):
 
    ```bash
+   read -rp "Address of the test account: " TEST_EMAIL
    read -rsp "Password of the test account: " PASSWORD; echo; export PASSWORD
    docker run --rm -i -e PASSWORD grafana/k6:1.3.0 run \
      -e BASE_URL=https://app.variamos.com/variamos_ms_admin \
-     -e EMAIL=<test account> -e SKIP=users \
+     -e EMAIL="$TEST_EMAIL" -e SKIP=users -e PEAK=1 -e ABORT_P95=1500 \
      --vus 1 --iterations 1 - < admin-sessions.js
    ```
+
+   On a server that is not local, the script refuses to start without
+   `PEAK` and `ABORT_P95`: its defaults (200 sessions for 15 min, no stop)
+   are for the disposable stack only.
 
 3. The run (about 15 min), stopped as soon as the 95th percentile goes above
    1.5 s or 5 % of the requests fail. The container runs as you, so that it
@@ -137,10 +142,10 @@ from a workstation, network included).
    docker run --rm -i -e PASSWORD --user "$(id -u)" -v /tmp/ev92-results:/out \
      grafana/k6:1.3.0 run \
      -e BASE_URL=https://app.variamos.com/variamos_ms_admin \
-     -e EMAIL=<test account> -e SKIP=users \
+     -e EMAIL="$TEST_EMAIL" -e SKIP=users \
      -e PEAK=50 -e HOLD=5m -e ABORT_P95=1500 \
      --summary-export=/out/prod-50.json - < admin-sessions.js
-   unset PASSWORD
+   unset PASSWORD TEST_EMAIL
    ```
 
 4. Right after: disable or delete the account; the role stays, without any

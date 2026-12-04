@@ -3,6 +3,7 @@ import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
+import { errorName } from "#src/Domain/Core/Error/errorMessage.js";
 import type { PersonalInformationUpdate } from "#src/Domain/User/Entity/PersonalInformationUpdate.js";
 import { User } from "#src/Domain/User/Entity/User.js";
 import { UserFilter } from "#src/Domain/User/Entity/UserFilter.js";
@@ -274,7 +275,7 @@ export class UserRepositoryImpl
         .setCreatedAt(dbUser.createdAt || new Date())
         .build();
     } catch (error) {
-      logger.err(`Error in getUserByEmail: ${error}`);
+      logger.err(`Error in getUserByEmail: ${errorName(error)}`);
       return null;
     }
   }

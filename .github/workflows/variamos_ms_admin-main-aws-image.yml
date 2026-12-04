@@ -18,6 +18,11 @@ concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
 
+# Read only: the image goes to Docker Hub and the deployment through SSH,
+# neither with the token of GitHub (TRV-74)
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: "ubuntu-latest"
@@ -78,6 +83,8 @@ jobs:
           # Values of the application layer, under their name in the service
           # (env/variamos_ms_admin.env.example of variamos_server, ADR-0004).
           # DB_SCHEMA and NOTIFICATION_SERVICE_URL stay on the server.
+          # API_BASE_URL is read by no code and no longer sent (DOC-27): a
+          # name not sent keeps its value on the server.
           V_GITHUB_TOKEN: ${{ secrets.ISSUES_PAT_TOKEN }}
           V_GITHUB_APP_ID: ${{ vars.ISSUES_BOT_APP_ID }}
           V_GITHUB_PRIVATE_KEY: ${{ secrets.ISSUES_BOT_PRIVATE_KEY }}
@@ -86,7 +93,6 @@ jobs:
           V_GOOGLE_REDIRECT_URI: ${{ vars.REACT_APP_GOOGLE_REDIRECT_URI }}
           V_LOGIN_REDIRECT_URI: ${{ vars.REACT_APP_LOGIN_URL }}
           V_HOME_REDIRECT_URI: ${{ vars.REACT_APP_HOME_PAGE }}
-          V_API_BASE_URL: ${{ vars.REACT_APP_ADMIN_API_URL }}
           V_SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           V_SMTP_USER: ${{ secrets.SMTP_USER }}
           V_SMTP_HOST: ${{ vars.SMTP_HOST }}
@@ -116,8 +122,8 @@ jobs:
           # and bin/deploy never receives part of the values.
           for n in GITHUB_TOKEN GITHUB_APP_ID GITHUB_PRIVATE_KEY \
             GITHUB_MANAGED_REPOS GOOGLE_CLIENT_ID GOOGLE_REDIRECT_URI \
-            LOGIN_REDIRECT_URI HOME_REDIRECT_URI API_BASE_URL SMTP_PASSWORD \
-            SMTP_USER SMTP_HOST SMTP_PORT SMTP_FROM ADMIN_HOME_URI; do
+            LOGIN_REDIRECT_URI HOME_REDIRECT_URI SMTP_PASSWORD SMTP_USER \
+            SMTP_HOST SMTP_PORT SMTP_FROM ADMIN_HOME_URI; do
             v="V_$n"
             if [ -z "${!v}" ]; then missing="${missing:-} $n"; continue; fi
             printf '%s:base64=%s\n' "$n" "$(printf '%s' "${!v}" | base64 -w0)"
