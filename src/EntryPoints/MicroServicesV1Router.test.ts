@@ -406,6 +406,58 @@ describe("MicroServicesV1Router Integration Tests - Extended Coverage", () => {
     });
   });
 
+  // FEA-12: the screen follows a start or restart on the server's clock
+  describe.each([
+    ["start", "startMicroService"],
+    ["restart", "restartMicroService"],
+  ] as const)("time of a %s, on the server's clock", (action, method) => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("answers the time the action ended", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-04T10:00:00.000Z"));
+      (
+        MicroServiceManagementUseCase.prototype[method] as Mock
+      ).mockImplementation(async () => {
+        // The time is read once the action is over, not when it was asked
+        vi.setSystemTime(new Date("2026-12-04T10:00:07.000Z"));
+        return new ResponseModel(method).withResponse(null);
+      });
+
+      const response = await supertest(app)
+        .put(`/v1/micro-services/ms-123/${action}`)
+        .expect(HttpStatusCodes.OK);
+
+      expect(response.body).toEqual({
+        transactionId: method,
+        data: { actedAt: "2026-12-04T10:00:07.000Z" },
+      });
+    });
+
+    it("answers no time for an action refused", async () => {
+      (
+        MicroServiceManagementUseCase.prototype[method] as Mock
+      ).mockResolvedValue(
+        new ResponseModel(method).withError(
+          DomainErrorCodes.INVALID_INPUT,
+          "The service is not running.",
+        ),
+      );
+
+      const response = await supertest(app)
+        .put(`/v1/micro-services/ms-123/${action}`)
+        .expect(HttpStatusCodes.BAD_REQUEST);
+
+      expect(response.body).toEqual({
+        transactionId: method,
+        errorCode: DomainErrorCodes.INVALID_INPUT,
+        message: "The service is not running.",
+      });
+    });
+  });
+
   describe("PUT /v1/micro-services/:microserviceId/stop", () => {
     it("should return 200 on success", async () => {
       const expectedResponse = new ResponseModel(
