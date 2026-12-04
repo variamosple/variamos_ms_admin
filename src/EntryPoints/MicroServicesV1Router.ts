@@ -1,6 +1,7 @@
 import { hasPermissions } from "@variamosple/variamos-security";
 import { type Request, type RequestHandler, Router } from "express";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
+import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { MicroServiceFilter } from "#src/Domain/MicroService/Entity/MicroServiceFilter.js";
 import type { MicroServiceManagementUseCase } from "#src/Domain/MicroService/UseCase/MicroServiceManagementUseCase.js";
 import type { MicroServiceQueryUseCase } from "#src/Domain/MicroService/UseCase/MicroServiceQueryUseCase.js";
@@ -253,6 +254,22 @@ const scaleMicroService =
     }
   };
 
+/**
+ * A start or a restart that succeeded carries the time of the server when it
+ * ended: the screen waits for a health check made after it, read on the same
+ * clock, instead of comparing the browser's clock with the server's (FEA-12).
+ */
+const withActedAt = (
+  response: ResponseModel<void>,
+): ResponseModel<{ actedAt: string }> =>
+  new ResponseModel(response.transactionId, {
+    errorCode: response.errorCode,
+    message: response.message,
+    data: response.errorCode
+      ? undefined
+      : { actedAt: new Date().toISOString() },
+  });
+
 const startMicroService =
   (
     microServiceManagementUseCase: MicroServiceManagementUseCase,
@@ -269,7 +286,7 @@ const startMicroService =
       );
 
       const status = mapDomainErrorToHttpStatus(response.errorCode);
-      res.status(status).json(response);
+      res.status(status).json(withActedAt(response));
     } catch (error) {
       sendError(res, error, transactionId);
     }
@@ -291,7 +308,7 @@ const restartMicroService =
       );
 
       const status = mapDomainErrorToHttpStatus(response.errorCode);
-      res.status(status).json(response);
+      res.status(status).json(withActedAt(response));
     } catch (error) {
       sendError(res, error, transactionId);
     }

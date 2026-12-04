@@ -392,9 +392,8 @@ describe("sign-in with a second factor", () => {
       .send({ credential: "google-token", g_csrf_token: GOOGLE_CSRF })
       .expect(302);
 
-    expect(response.headers.location).toMatch(
-      /\?mfa=required&trustedDeviceDays=14$/,
-    );
+    // FRS-14: the page reads the days from the server, not from the address
+    expect(response.headers.location).toMatch(/\?mfa=required$/);
     expect(cookieNamed(response, "authToken")).toBeUndefined();
     expect(cookieNamed(response, MFA_PENDING_COOKIE)).toBeDefined();
   });

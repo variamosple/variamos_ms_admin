@@ -131,19 +131,16 @@ const failGoogleSignIn = (ctx: AuthContext, req: Request, res: Response) => {
   res.redirect(302, `${ctx.web.loginRedirectUri}?reason=sign-in-failed`);
 };
 
-// The login page asks the code of the second factor
-const askGoogleMfaCode = async (
+// The login page asks the code of the second factor. It reads the days a
+// browser may be trusted from GET /auth/sign-in/mfa, not from its address,
+// which anyone can write (FRS-14)
+const askGoogleMfaCode = (
   ctx: AuthContext,
   res: Response,
   pendingToken: string,
 ) => {
-  const { mfaSignIn } = ctx;
   res.cookie(MFA_PENDING_COOKIE, pendingToken, ctx.mfaPendingCookieOptions());
-  const days = await mfaSignIn.trustedDeviceDays();
-  res.redirect(
-    302,
-    `${ctx.web.loginRedirectUri}?mfa=required&trustedDeviceDays=${days}`,
-  );
+  res.redirect(302, `${ctx.web.loginRedirectUri}?mfa=required`);
 };
 
 /**
@@ -231,7 +228,7 @@ const googleCallback =
         pendingToken,
       });
       if (pendingToken) {
-        await askGoogleMfaCode(ctx, res, pendingToken);
+        askGoogleMfaCode(ctx, res, pendingToken);
         return;
       }
 

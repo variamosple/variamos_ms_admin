@@ -4,6 +4,7 @@ import { PassThrough } from "node:stream";
 import { WebSocket } from "ws";
 import logger from "#src/common/logger.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
+import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import {
   attachContainerLogsWebSocket,
   type ContainerLogsDependencies,
@@ -66,6 +67,7 @@ describe("upgradeRefusal", () => {
 
 describe("container logs WebSocket", () => {
   let server: Server;
+  let sockets: ReturnType<typeof attachContainerLogsWebSocket>;
   let port: number;
   let url: string;
   let deps: ContainerLogsDependencies & {
@@ -88,7 +90,7 @@ describe("container logs WebSocket", () => {
       ...overrides,
     } as typeof deps;
     server = createServer();
-    attachContainerLogsWebSocket(server, deps);
+    sockets = attachContainerLogsWebSocket(server, deps);
     await new Promise<void>((resolve) => {
       server.listen(0, resolve);
     });
@@ -98,10 +100,11 @@ describe("container logs WebSocket", () => {
 
   const open = (
     origin: string | null = "https://app.variamos.com",
-    { path = "/", cookie = "authToken=session-token" } = {},
+    { path = "/", cookie = "authToken=session-token", autoPong = true } = {},
   ) =>
     new WebSocket(`${url}${path}`, {
       headers: cookie ? { Cookie: cookie } : {},
+      autoPong,
       ...(origin ? { origin } : {}),
     });
 
@@ -123,9 +126,18 @@ describe("container logs WebSocket", () => {
     });
 
   const nextMessage = (ws: WebSocket) =>
-    new Promise<string>((resolve) => {
-      ws.once("message", (data) => resolve(data.toString()));
+    new Promise<unknown>((resolve) => {
+      ws.once("message", (data) => resolve(JSON.parse(data.toString())));
     });
+
+  // The messages received until the socket closes, and how it closed
+  const messagesUntilClosed = (ws: WebSocket) => {
+    const messages: unknown[] = [];
+    ws.on("message", (data) => {
+      messages.push(JSON.parse(data.toString()));
+    });
+    return closed(ws).then((close) => ({ messages, ...close }));
+  };
 
   beforeEach(() => {
     vi.spyOn(logger, "err").mockImplementation(() => {});
@@ -134,6 +146,9 @@ describe("container logs WebSocket", () => {
   });
 
   afterEach(async () => {
+    // A test that failed before closing its socket must not hold the server
+    for (const client of sockets.clients) client.terminate();
+    sockets.close();
     await new Promise((resolve) => {
       server.close(resolve);
     });
@@ -244,7 +259,11 @@ describe("container logs WebSocket", () => {
     const received = nextMessage(ws);
     streams[0]?.destroy(new Error("Docker connection lost"));
 
-    await expect(received).resolves.toContain("The log stream stopped.");
+    await expect(received).resolves.toEqual({
+      type: "error",
+      code: "stream-failed",
+      message: "The log stream stopped.",
+    });
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining("Docker connection lost"),
     );
@@ -258,7 +277,15 @@ describe("container logs WebSocket", () => {
     const ws = open();
     ws.on("open", () => ws.send(JSON.stringify({ microserviceId: "svc" })));
 
-    await expect(closed(ws)).resolves.toEqual({
+    // FEA-10: the screen is told why, not only by the close reason
+    await expect(messagesUntilClosed(ws)).resolves.toEqual({
+      messages: [
+        {
+          type: "error",
+          code: "access-denied",
+          message: "Your account may not read the logs of the services.",
+        },
+      ],
       code: 1008,
       reason: "Access denied",
     });
@@ -277,7 +304,10 @@ describe("container logs WebSocket", () => {
     const received = nextMessage(ws);
     streams[0]?.write("line 1\n");
 
-    await expect(received).resolves.toBe("line 1\n");
+    await expect(received).resolves.toEqual({
+      type: "line",
+      text: "line 1\n",
+    });
     expect(deps.watchLogs).toHaveBeenCalledWith(
       expect.objectContaining({ data: "variamos_ms_languages" }),
     );
@@ -374,9 +404,11 @@ describe("container logs WebSocket", () => {
     const ws = open();
     ws.on("open", () => ws.send(message));
 
-    await expect(nextMessage(ws)).resolves.toContain(
-      "A valid microserviceId is required.",
-    );
+    await expect(nextMessage(ws)).resolves.toEqual({
+      type: "error",
+      code: "invalid-request",
+      message: "A valid microserviceId is required.",
+    });
     expect(deps.watchLogs).not.toHaveBeenCalled();
     ws.close();
   });
@@ -389,9 +421,110 @@ describe("container logs WebSocket", () => {
     });
     const ws = open();
 
-    await expect(closed(ws)).resolves.toEqual({
+    await expect(messagesUntilClosed(ws)).resolves.toEqual({
+      messages: [
+        {
+          type: "error",
+          code: "session-expired",
+          message: "Your session has expired: sign in again.",
+        },
+      ],
       code: 1008,
       reason: "Session expired",
     });
+  });
+
+  it("tells the end of the stream as a message, not as a line", async () => {
+    await start();
+    const ws = open();
+    ws.on("open", () => ws.send(JSON.stringify({ microserviceId: "svc" })));
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+
+    const received = nextMessage(ws);
+    streams[0]?.end();
+
+    await expect(received).resolves.toEqual({ type: "end" });
+    ws.close();
+  });
+
+  it.each([
+    [
+      "no container",
+      new ResponseModel<NodeJS.ReadableStream>("tx").withError(
+        DomainErrorCodes.ENTITY_NOT_FOUND,
+        "No container for svc.",
+      ),
+      { type: "error", code: "not-found", message: "No container for svc." },
+    ],
+    [
+      "no stream",
+      new ResponseModel<NodeJS.ReadableStream>("tx"),
+      {
+        type: "error",
+        code: "not-found",
+        message: "No logs found for the service svc.",
+      },
+    ],
+    [
+      "a failed request",
+      new ResponseModel<NodeJS.ReadableStream>("tx").withError(
+        DomainErrorCodes.SYSTEM_ERROR,
+        "",
+      ),
+      {
+        type: "error",
+        code: "read-failed",
+        message: "Could not read the logs.",
+      },
+    ],
+  ])(
+    "answers a typed error for %s, without the response model",
+    async (_label, response, expected) => {
+      await start({ watchLogs: vi.fn().mockResolvedValue(response) });
+      const ws = open();
+      ws.on("open", () => ws.send(JSON.stringify({ microserviceId: "svc" })));
+
+      await expect(nextMessage(ws)).resolves.toEqual(expected);
+      ws.close();
+    },
+  );
+
+  it("answers a typed error when the logs request throws", async () => {
+    await start({ watchLogs: vi.fn().mockRejectedValue(new Error("down")) });
+    const ws = open();
+    ws.on("open", () => ws.send(JSON.stringify({ microserviceId: "svc" })));
+
+    await expect(nextMessage(ws)).resolves.toEqual({
+      type: "error",
+      code: "read-failed",
+      message: "Could not read the logs.",
+    });
+    ws.close();
+  });
+
+  // SRV-21: nginx closes a socket silent for 60 s; the pings keep it open
+  it("pings an open socket while its logs are quiet", async () => {
+    await start({ heartbeatMs: 20 });
+    const ws = open();
+    let pings = 0;
+    ws.on("ping", () => {
+      pings += 1;
+    });
+    await opened(ws);
+
+    await vi.waitFor(() => expect(pings).toBeGreaterThanOrEqual(3));
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+    ws.close();
+  });
+
+  it("ends a socket that did not answer the previous ping", async () => {
+    await start({ heartbeatMs: 40 });
+    const ws = open("https://app.variamos.com", { autoPong: false });
+    const ended = closed(ws);
+    ws.on("open", () => ws.send(JSON.stringify({ microserviceId: "svc" })));
+
+    await expect(ended).resolves.toMatchObject({ code: 1006 });
+    await vi.waitFor(() => expect(streams[0]?.destroyed).toBe(true));
+    expect(sockets.clients.size).toBe(0);
   });
 });
