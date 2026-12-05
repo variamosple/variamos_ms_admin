@@ -16,6 +16,9 @@ const MAX_SERVICE_ID_LENGTH = 128;
 const POLICY_VIOLATION = 1008;
 const ACCESS_DENIED = "Your account may not read the logs of the services.";
 const SESSION_EXPIRED = "Your session has expired: sign in again.";
+const INTERNAL_ERROR = 1011;
+const SESSION_UNCHECKED =
+  "The session could not be checked again: resume to reconnect.";
 /**
  * The paths of the logs socket, once nginx has removed /variamos_ms_admin:
  * "/" in production (REACT_APP_ADMIN_WS_URL ends with /variamos_ms_admin/),
@@ -54,7 +57,44 @@ type LogsMessage =
 
 interface ContainerLogsAccess {
   errorCode?: unknown;
-  data?: { exp?: number } | null;
+  /** The session token: its account, when it was issued, when it expires. */
+  data?: { sub?: string; iat?: number; exp?: number } | null;
+}
+
+/**
+ * What the account allows once the token the socket was opened with has
+ * expired: "unchecked" when it could not be read.
+ */
+export type LogsSessionCheck =
+  | "allowed"
+  | "access-denied"
+  | "session-expired"
+  | "unchecked";
+
+/** The account read again for an open logs socket. */
+interface SessionAccounts {
+  sessionUser: (
+    request: RequestModel<string>,
+  ) => Promise<ResponseModel<{ permissions?: string[] }>>;
+}
+
+/**
+ * Reads the account again, as GET /auth/session-info does before it renews a
+ * session: a closed or missing account ends the session, an account without
+ * the logs permission is refused, a failed read is not a decision.
+ */
+export async function checkLogsSessionAgain(
+  accounts: SessionAccounts,
+  accountId: string,
+): Promise<LogsSessionCheck> {
+  const response = await accounts.sessionUser(
+    new RequestModel("checkLogsSessionAgain", accountId),
+  );
+  if (response.errorCode === DomainErrorCodes.SYSTEM_ERROR) return "unchecked";
+  if (response.errorCode || !response.data) return "session-expired";
+  return response.data.permissions?.includes(CONTAINER_LOGS_PERMISSION)
+    ? "allowed"
+    : "access-denied";
 }
 
 export interface ContainerLogsDependencies {
@@ -62,6 +102,12 @@ export interface ContainerLogsDependencies {
   isAllowedOrigin: (origin: string) => boolean;
   /** Checks the session token and the logs permission. */
   checkAccess: (token: string) => Promise<ContainerLogsAccess>;
+  /**
+   * Reads the account again when the token of the socket expires. The page
+   * renews its token only after it has expired (session-info, once a minute),
+   * which the open socket cannot see: the socket checks the account itself.
+   */
+  checkSessionAgain: (accountId: string) => Promise<LogsSessionCheck>;
   watchLogs: (
     request: RequestModel<string>,
   ) => Promise<ResponseModel<NodeJS.ReadableStream>>;
@@ -148,6 +194,13 @@ const closeWith = (ws: WebSocket, code: LogsErrorCode, message: string) => {
     POLICY_VIOLATION,
     code === "session-expired" ? "Session expired" : "Access denied",
   );
+};
+
+// The account could not be read again: the screen offers to reconnect, which
+// checks the session from the start
+const closeUnchecked = (ws: WebSocket) => {
+  sendMessage(ws, errorMessageOf("read-failed", SESSION_UNCHECKED));
+  ws.close(INTERNAL_ERROR, "Session not checked");
 };
 
 // The error of a failed log request, or "not found" when it found no logs
@@ -255,10 +308,63 @@ function keepSocketsAlive(
 }
 
 /**
+ * Keeps the socket while its session lives (ADM-socket-expiration). Each time
+ * the token's lifetime has passed, the account is read again: the socket goes
+ * on for another lifetime, or closes with the reason. A token without account
+ * or issue date closes at its expiry, as before.
+ */
+function watchSession(
+  ws: WebSocket,
+  session: { sub?: string; iat?: number; exp: number },
+  deps: Pick<ContainerLogsDependencies, "checkSessionAgain">,
+  now: () => number,
+): () => void {
+  let timer: NodeJS.Timeout | null = null;
+  const { sub, iat, exp } = session;
+  const lifetimeMs =
+    typeof iat === "number" && exp > iat ? (exp - iat) * 1000 : 0;
+
+  const checkAgain = async () => {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    if (!sub || lifetimeMs === 0) {
+      closeWith(ws, "session-expired", SESSION_EXPIRED);
+      return;
+    }
+    const check = await deps.checkSessionAgain(sub).catch((error: unknown) => {
+      logger.err(describeError(error));
+      return "unchecked" as const;
+    });
+    if (ws.readyState !== WebSocket.OPEN) return;
+    if (check === "allowed") wakeAt(now() + lifetimeMs);
+    else if (check === "unchecked") closeUnchecked(ws);
+    else
+      closeWith(
+        ws,
+        check,
+        check === "access-denied" ? ACCESS_DENIED : SESSION_EXPIRED,
+      );
+  };
+  const wakeAt = (atMs: number) => {
+    timer = setTimeout(
+      () => {
+        timer = null;
+        void checkAgain();
+      },
+      Math.max(0, atMs - now()),
+    );
+  };
+
+  wakeAt(exp * 1000);
+  return () => {
+    if (timer) clearTimeout(timer);
+  };
+}
+
+/**
  * Live container logs (EV-71 lot 1): the session must hold the logs
- * permission, the origin must be listed, the socket closes when the session
- * expires, and a connection follows one log stream at a time. Every frame is
- * a LogsMessage (FEA-10), and the sockets are pinged (SRV-21).
+ * permission, the origin must be listed, the socket stays open while the
+ * session lives, and a connection follows one log stream at a time. Every
+ * frame is a LogsMessage (FEA-10), and the sockets are pinged (SRV-21).
  */
 export function attachContainerLogsWebSocket(
   server: Server,
@@ -288,7 +394,7 @@ export function attachContainerLogsWebSocket(
 
   webSocketServer.on("connection", (ws: WebSocket, req: IncomingMessage) => {
     let stream: NodeJS.ReadableStream | null = null;
-    let expiryTimer: NodeJS.Timeout | null = null;
+    let stopWatchingSession: (() => void) | null = null;
     // Each request for logs takes a new number; a stream that arrives for an
     // older one, or after the socket closed, is destroyed at once (MET-08)
     let generation = 0;
@@ -307,10 +413,13 @@ export function attachContainerLogsWebSocket(
         return false;
       }
       const exp = access.data?.exp;
-      if (typeof exp === "number") {
-        expiryTimer = setTimeout(
-          () => closeWith(ws, "session-expired", SESSION_EXPIRED),
-          Math.max(0, exp * 1000 - now()),
+      // A socket closed during the check needs no watch: its close is past
+      if (typeof exp === "number" && ws.readyState === WebSocket.OPEN) {
+        stopWatchingSession = watchSession(
+          ws,
+          { sub: access.data?.sub, iat: access.data?.iat, exp },
+          deps,
+          now,
         );
       }
       return true;
@@ -365,7 +474,7 @@ export function attachContainerLogsWebSocket(
 
     ws.on("close", () => {
       stopStream();
-      if (expiryTimer) clearTimeout(expiryTimer);
+      stopWatchingSession?.();
     });
   });
 

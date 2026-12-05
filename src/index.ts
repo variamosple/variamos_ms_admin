@@ -46,6 +46,7 @@ import { encryptPlainSecrets } from "./DataProviders/Configuration/EncryptPlainS
 import {
   attachContainerLogsWebSocket,
   CONTAINER_LOGS_PERMISSION,
+  checkLogsSessionAgain,
 } from "./EntryPoints/ContainerLogsWebSocket.js";
 import { createBaseRouter } from "./EntryPoints/index.js";
 import { checkSessionSigning } from "./EntryPoints/sessionSigningCheck.js";
@@ -221,6 +222,8 @@ const containerLogsSockets = attachContainerLogsWebSocket(server, {
   isAllowedOrigin,
   checkAccess: (token) =>
     validateRolesAndPermissions(token, [CONTAINER_LOGS_PERMISSION]),
+  checkSessionAgain: (accountId) =>
+    checkLogsSessionAgain(productionRouterDependencies.users.query, accountId),
   watchLogs: (request) =>
     productionMicroServiceQueryUseCase.watchMicroServiceLogs(request),
 });
