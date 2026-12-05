@@ -43,6 +43,18 @@ const SKIP = (__ENV.SKIP || "").split(",").filter(Boolean);
 if (!PASSWORD) {
   throw new Error("PASSWORD is required: the one given to seed.sql or EMAIL");
 }
+// A real server takes a load chosen on purpose, never the defaults: 200
+// administrators for 15 min without a stop (INF-19). Local: this machine, or
+// a container of the test network, named without a dot.
+const host = /^\w+:\/\/(\[[^\]]+\]|[^/:]+)/.exec(BASE_URL)?.[1] ?? "";
+const local =
+  ["localhost", "127.0.0.1", "[::1]"].includes(host) ||
+  (host !== "" && !host.includes("."));
+if (!local && (!__ENV.PEAK || !(ABORT_P95 > 0))) {
+  throw new Error(
+    `${BASE_URL} is not local: give PEAK and ABORT_P95 (the procedure of the README)`,
+  );
+}
 if (SIGN_IN !== "once" && SIGN_IN !== "each") {
   throw new Error(`SIGN_IN is "once" or "each", not "${SIGN_IN}"`);
 }

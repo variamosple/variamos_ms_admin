@@ -62,4 +62,15 @@ describe("sensitive data in logs", () => {
 
     expect(offenders).toEqual([]);
   });
+
+  // A database error may repeat the value it compared, an address for one:
+  // a repository logs the name of the error only, errorName() (DOC-16)
+  it("no repository writes a raw error into a log line", () => {
+    const rawError = /logger\.\w+\(\s*`[^`]*\$\{(error|err|e)\}/;
+    const offenders = sourceFiles(path.join(srcDir, "DataProviders")).filter(
+      (file) => rawError.test(fs.readFileSync(file, "utf8")),
+    );
+
+    expect(offenders.map((file) => path.relative(srcDir, file))).toEqual([]);
+  });
 });

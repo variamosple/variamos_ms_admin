@@ -1,3 +1,4 @@
+import logger from "#src/common/logger.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { BcryptPasswordHasher } from "#src/Infrastructure/Security/BcryptPasswordHasher.js";
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
@@ -210,5 +211,25 @@ describe("UserRepositoryImpl account state", () => {
       expect(user?.isEnabled).toBe(false);
       expect(user?.isDeleted).toBe(false);
     });
+  });
+
+  // A database error may repeat the value it compared: only its name is
+  // written (DOC-16)
+  it("logs the name of an error of getUserByEmail, never the address", async () => {
+    vi.spyOn(UserModel, "findOne").mockRejectedValue(
+      new TypeError('invalid input for "someone@example.com"'),
+    );
+
+    const user = await repositories.accounts.getUserByEmail(
+      "someone@example.com",
+    );
+
+    expect(user).toBeNull();
+    expect(vi.mocked(logger.err)).toHaveBeenCalledWith(
+      "Error in getUserByEmail: TypeError",
+    );
+    expect(JSON.stringify(vi.mocked(logger.err).mock.calls)).not.toContain(
+      "someone@example.com",
+    );
   });
 });

@@ -6,7 +6,7 @@ This guide provides developers with the essential principles, standards, and com
 
 ## Testing Architecture
 
-The backend test suite is split into two main layers following Clean Architecture guidelines:
+`npm test` is the only command that runs the whole suite. The two commands below split it in two parts that, together, run every test file:
 
 1. **Unit Tests (Domain Layer)**:
    - Focus on business rules and core entities (`src/Domain`).
@@ -14,10 +14,21 @@ The backend test suite is split into two main layers following Clean Architectur
    - Tests must run fast and have high assertions accuracy.
    - *Command*: `npm run test:unit`
 
-2. **Integration Tests (EntryPoints/Infrastructure)**:
-   - Validate HTTP API endpoints and controllers (`src/EntryPoints`) and database persistence.
-   - Use `supertest` to trigger actual HTTP requests.
+2. **Integration Tests (everything outside `src/Domain`)**:
+   - Validate HTTP API endpoints and controllers (`src/EntryPoints`), with `supertest`.
+   - Validate the repositories, the migrations, the jobs, the sockets, the shutdown and the configuration (`src/DataProviders`, `src/Infrastructure`, `src/common` and the files at the root of `src`).
    - *Command*: `npm run test:integration`
+
+### Database tests
+
+The `*.integration.test.ts` files run on a real PostgreSQL, the version of production, and are skipped without one. Start a disposable database and give its address:
+
+```shell
+docker run -d --rm --name admin-test-pg -e POSTGRES_PASSWORD=pg -p 127.0.0.1:55432:5432 postgres:14.25-bookworm
+MIGRATIONS_TEST_DATABASE_URL=postgres://postgres:pg@localhost:55432/postgres npm test
+```
+
+The CI always runs them.
 
 ---
 

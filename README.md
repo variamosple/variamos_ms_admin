@@ -26,6 +26,7 @@
 2. **Initialize Environment Variables for Development:**
 
    - Copy `./env/development.env.example` to `./env/development.env`, which git ignores, and fill it in.
+   - Keep `CORS_ALLOWED_ORIGINS` set to the address of the local interface (`http://localhost:3000`): it lists the exact origins allowed to call the API, and without it the browser gets a CORS refusal on every call.
    - Set the `VARIAMOS_PRIVATE_KEY_PATH` in `./env/development.env`:
      ```env
      VARIAMOS_PRIVATE_KEY_PATH=./jwtRS256.key

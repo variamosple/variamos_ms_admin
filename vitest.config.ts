@@ -23,17 +23,45 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, "**/dist/**", "**/.stryker-tmp/**"],
     coverage: {
       provider: "v8",
-      include: ["src/Domain/**/*.ts", "src/EntryPoints/**/*.ts"],
+      include: [
+        "src/Domain/**/*.ts",
+        "src/EntryPoints/**/*.ts",
+        // The SQL, the migrations, the sockets, the shutdown and the
+        // configuration, tested on PostgreSQL in CI (EV-148, INF-05)
+        "src/DataProviders/**/*.ts",
+        "src/Infrastructure/**/*.ts",
+        "src/common/**/*.ts",
+        "src/server.ts",
+        "src/webSettings.ts",
+      ],
+      // The wiring of the process, run by nothing but the start
       exclude: ["src/EntryPoints/index.ts", "src/**/*.d.ts"],
       // lcov for SonarCloud, beside the reports of Vitest by default
       reporter: ["text", "html", "clover", "json", "lcov"],
-      // Just under the measure without PostgreSQL, as in CI (2026-10-23:
-      // 98.26 / 92.39 / 99.09 / 98.45). Raise them, never lower them (T-17).
+      // Each perimeter has its own thresholds: Vitest counts every file into
+      // the global ones. Raise them, never lower them (T-17).
       thresholds: {
-        statements: 97,
-        branches: 91,
-        functions: 98,
-        lines: 97,
+        // Just under the measure, as in CI (2026-10-23:
+        // 98.26 / 92.39 / 99.09 / 98.45)
+        "src/{Domain,EntryPoints}/**": {
+          statements: 97,
+          branches: 91,
+          functions: 98,
+          lines: 97,
+        },
+        // Just under the measure with PostgreSQL (2026-12-04:
+        // 81.72 / 75.20 / 89.91 / 81.61). Without it the database tests
+        // are skipped, so these only apply when it is given.
+        ...(process.env.MIGRATIONS_TEST_DATABASE_URL
+          ? {
+              "src/{DataProviders,Infrastructure,common}/**": {
+                statements: 81,
+                branches: 75,
+                functions: 89,
+                lines: 81,
+              },
+            }
+          : {}),
       },
     },
   },
