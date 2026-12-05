@@ -26,6 +26,7 @@ import {
   AccessJournalInstance,
   ActivityJournalInstance,
   ContainerResourceSamplerInstance,
+  ExpiredRowsInstances,
   KnownDeviceInstance,
   SecretConfigurationValueInstance,
   VisitRetentionInstance,
@@ -57,6 +58,7 @@ import {
 } from "./Infrastructure/database/Migrations/Migrator.js";
 import {
   closeWebSockets,
+  holdSignalsDuringStart,
   onShutdownSignals,
 } from "./Infrastructure/Lifecycle/GracefulShutdown.js";
 import { startBackgroundJobs } from "./Infrastructure/Scheduling/BackgroundJobs.js";
@@ -66,6 +68,12 @@ import { createServer } from "./server.js";
 // A missing, half set or malformed secret: in production, the server does
 // not start, instead of running on empty or known values, on test
 // credentials, or without a feature it seems to have (EV-45, EV-69)
+// docker stop during the start waits for the step under way, a migration
+// above all, instead of killing it in the middle (EV-148, INF-11)
+const startGuard = holdSignalsDuringStart({
+  exit: (code) => process.exit(code),
+});
+
 const secrets = checkSecrets(process.env, EnvVars.NodeEnv);
 for (const warning of secrets.warnings) logger.warn(`[CONFIG] ${warning}`);
 if (secrets.errors.length > 0) {
@@ -159,6 +167,7 @@ try {
         AccessJournalInstance,
         VisitRetentionInstance,
         KnownDeviceInstance,
+        ...ExpiredRowsInstances,
       ],
       BackgroundTasks.create,
     );
@@ -200,6 +209,9 @@ if (!SecretConfigurationValueInstance.canEncrypt()) {
   }
 }
 
+// A stop asked while starting: the database closes, the server never listens
+await startGuard.stopIfAsked(() => VARIAMOS_ORM.close());
+
 const server = app.listen(EnvVars.Port, async () => {
   logger.info(SERVER_START_MSG);
   if (!automaticWrites.allowed) return;
@@ -225,6 +237,7 @@ const containerLogsSockets = attachContainerLogsWebSocket(server, {
     productionMicroServiceQueryUseCase.watchMicroServiceLogs(request),
 });
 
+startGuard.release();
 // docker stop: the requests under way finish, then the database closes,
 // instead of the process dying in the middle of them (ADM-N21)
 onShutdownSignals(

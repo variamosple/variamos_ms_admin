@@ -19,16 +19,18 @@ describe("webSettingsFromEnv", () => {
     });
   });
 
-  it("reads the development flag and the package version on each call", () => {
+  it("reads the development flag and the version of the image on each call", () => {
     const settings = webSettingsFromEnv();
     vi.stubEnv("NODE_ENV", "development");
-    vi.stubEnv("npm_package_version", "9.9.9");
+    vi.stubEnv("APP_VERSION", "0123abc");
 
     expect(settings.isDevelopment()).toBe(true);
-    expect(settings.packageVersion()).toBe("9.9.9");
-    expect(settings.version).toBe(EnvVars.VERSION);
+    expect(settings.version()).toBe("0123abc");
 
     vi.unstubAllEnvs();
+    vi.stubEnv("APP_VERSION", "");
     expect(settings.isDevelopment()).toBe(false);
+    expect(settings.version()).toBe("unknown");
+    vi.unstubAllEnvs();
   });
 });

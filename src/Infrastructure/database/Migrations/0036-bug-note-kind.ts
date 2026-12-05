@@ -1,5 +1,9 @@
 import logger from "#src/common/logger.js";
-import type { MigrationContext, SchemaMigration } from "./MigrationContext.js";
+import {
+  type MigrationContext,
+  refuseRollback,
+  type SchemaMigration,
+} from "./MigrationContext.js";
 
 const MIGRATION = "0036-bug-note-kind";
 
@@ -35,11 +39,7 @@ export const bugNoteKind: SchemaMigration = {
       `[MIGRATION] ${MIGRATION}: each bug note says whether it is a comment or an audit trace`,
     );
   },
-  // The prefix stays in the text: the screen reads it again
-  down: async ({ context }: { context: MigrationContext }) => {
-    const { sequelize, schema } = context;
-    await sequelize.query(
-      `ALTER TABLE "${schema}"."bug_notes" DROP COLUMN IF EXISTS "kind"`,
-    );
-  },
+  // Nothing runs a rollback (EV-148, INF-18): a reverse step that is never
+  // run is never tested either
+  down: refuseRollback("bug note kind"),
 };

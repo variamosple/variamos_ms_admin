@@ -48,6 +48,9 @@ jobs:
           load: true
           tags: image-to-check
           file: ./Dockerfile
+          # The commit, given by /health (EV-148, INF-10)
+          build-args: |
+            GIT_SHA=${{ github.sha }}
 
       # Trivy (secrets, critical flaws that have a fix), then no environment
       # file and no key: the same check as in the pull requests
