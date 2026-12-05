@@ -7,7 +7,9 @@ import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import {
   attachContainerLogsWebSocket,
+  CONTAINER_LOGS_PERMISSION,
   type ContainerLogsDependencies,
+  checkLogsSessionAgain,
   MAX_LOGS_MESSAGE_BYTES,
   upgradeRefusal,
 } from "./ContainerLogsWebSocket.js";
@@ -72,6 +74,7 @@ describe("container logs WebSocket", () => {
   let url: string;
   let deps: ContainerLogsDependencies & {
     checkAccess: ReturnType<typeof vi.fn>;
+    checkSessionAgain: ReturnType<typeof vi.fn>;
     watchLogs: ReturnType<typeof vi.fn>;
   };
   const streams: PassThrough[] = [];
@@ -80,6 +83,7 @@ describe("container logs WebSocket", () => {
     deps = {
       isAllowedOrigin: ALLOWED,
       checkAccess: vi.fn().mockResolvedValue({ data: {} }),
+      checkSessionAgain: vi.fn().mockResolvedValue("allowed"),
       watchLogs: vi.fn().mockImplementation(async () => {
         const stream = new PassThrough();
         streams.push(stream);
@@ -413,25 +417,162 @@ describe("container logs WebSocket", () => {
     ws.close();
   });
 
+  // A session whose token expires 100 ms after the socket opens, and was
+  // issued one second before its expiry: the next check is a second later
+  const EXP = 2_000_000_000;
+  const expiringSession = (
+    checkSessionAgain: ContainerLogsDependencies["checkSessionAgain"],
+    data: { sub?: string; iat?: number; exp: number } = {
+      sub: "admin-1",
+      iat: EXP - 1,
+      exp: EXP,
+    },
+  ) => ({
+    checkAccess: vi.fn().mockResolvedValue({ data }),
+    checkSessionAgain: vi.fn(checkSessionAgain),
+    now: () => EXP * 1000 - 100,
+  });
+
+  const SESSION_EXPIRED_MESSAGE = {
+    type: "error",
+    code: "session-expired",
+    message: "Your session has expired: sign in again.",
+  };
+
   it("closes the socket when the session expires", async () => {
-    const exp = 2_000_000_000;
-    await start({
-      checkAccess: vi.fn().mockResolvedValue({ data: { exp } }),
-      now: () => exp * 1000 - 100,
+    await start(expiringSession(async () => "session-expired"));
+    const ws = open();
+
+    await expect(messagesUntilClosed(ws)).resolves.toEqual({
+      messages: [SESSION_EXPIRED_MESSAGE],
+      code: 1008,
+      reason: "Session expired",
     });
+    expect(deps.checkSessionAgain).toHaveBeenCalledWith("admin-1");
+  });
+
+  it("keeps the socket while the account may read the logs, checking it each token lifetime", async () => {
+    let checks = 0;
+    await start(
+      expiringSession(async () => {
+        checks += 1;
+        return checks < 2 ? "allowed" : "session-expired";
+      }),
+    );
+    const ws = open();
+    const opened = Date.now();
+
+    await expect(messagesUntilClosed(ws)).resolves.toEqual({
+      messages: [SESSION_EXPIRED_MESSAGE],
+      code: 1008,
+      reason: "Session expired",
+    });
+    // Open past the first expiry, closed at the second check, a lifetime later
+    expect(deps.checkSessionAgain).toHaveBeenCalledTimes(2);
+    expect(Date.now() - opened).toBeGreaterThanOrEqual(900);
+  });
+
+  it("closes the socket of an account that lost the logs permission", async () => {
+    await start(expiringSession(async () => "access-denied"));
     const ws = open();
 
     await expect(messagesUntilClosed(ws)).resolves.toEqual({
       messages: [
         {
           type: "error",
-          code: "session-expired",
-          message: "Your session has expired: sign in again.",
+          code: "access-denied",
+          message: "Your account may not read the logs of the services.",
         },
       ],
       code: 1008,
-      reason: "Session expired",
+      reason: "Access denied",
     });
+  });
+
+  it.each([
+    ["could not be read", async () => "unchecked" as const],
+    [
+      "threw",
+      async (): Promise<"allowed"> => {
+        throw new Error("database down");
+      },
+    ],
+  ])(
+    "lets the screen reconnect when the account %s",
+    async (_label, checkSessionAgain) => {
+      await start(expiringSession(checkSessionAgain));
+      const ws = open();
+
+      await expect(messagesUntilClosed(ws)).resolves.toEqual({
+        messages: [
+          {
+            type: "error",
+            code: "read-failed",
+            message:
+              "The session could not be checked again: resume to reconnect.",
+          },
+        ],
+        code: 1011,
+        reason: "Session not checked",
+      });
+    },
+  );
+
+  it.each([
+    ["no account", { iat: EXP - 1, exp: EXP }],
+    ["no issue date", { sub: "admin-1", exp: EXP }],
+  ])(
+    "closes at the expiry a token with %s, as before",
+    async (_label, data) => {
+      await start(expiringSession(async () => "allowed", data));
+      const ws = open();
+
+      await expect(messagesUntilClosed(ws)).resolves.toEqual({
+        messages: [SESSION_EXPIRED_MESSAGE],
+        code: 1008,
+        reason: "Session expired",
+      });
+      expect(deps.checkSessionAgain).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not watch the session of a socket closed during the access check", async () => {
+    type Access = Awaited<ReturnType<ContainerLogsDependencies["checkAccess"]>>;
+    let grant: (value: Access) => void = () => {};
+    await start({
+      ...expiringSession(async () => "allowed"),
+      checkAccess: vi.fn(
+        () =>
+          new Promise<Access>((resolve) => {
+            grant = resolve;
+          }),
+      ),
+    });
+    const ws = open();
+    await opened(ws);
+    const done = closed(ws);
+    ws.close();
+    await done;
+    grant({ data: { sub: "admin-1", iat: EXP - 1, exp: EXP } });
+
+    await new Promise((resolve) => {
+      setTimeout(resolve, 300);
+    });
+    expect(deps.checkSessionAgain).not.toHaveBeenCalled();
+  });
+
+  it("stops checking the session once the socket is closed", async () => {
+    await start(expiringSession(async () => "allowed"));
+    const ws = open();
+    await opened(ws);
+    const done = closed(ws);
+    ws.close();
+    await done;
+
+    await new Promise((resolve) => {
+      setTimeout(resolve, 300);
+    });
+    expect(deps.checkSessionAgain).not.toHaveBeenCalled();
   });
 
   it("tells the end of the stream as a message, not as a line", async () => {
@@ -526,5 +667,77 @@ describe("container logs WebSocket", () => {
     await expect(ended).resolves.toMatchObject({ code: 1006 });
     await vi.waitFor(() => expect(streams[0]?.destroyed).toBe(true));
     expect(sockets.clients.size).toBe(0);
+  });
+});
+
+describe("checkLogsSessionAgain", () => {
+  const accountsAnswering = (
+    response: ResponseModel<{ permissions?: string[] }>,
+  ) => ({ sessionUser: vi.fn().mockResolvedValue(response) });
+
+  it("allows an open account that holds the logs permission", async () => {
+    const accounts = accountsAnswering(
+      new ResponseModel<{ permissions?: string[] }>("tx").withResponse({
+        permissions: ["users::query", CONTAINER_LOGS_PERMISSION],
+      }),
+    );
+
+    await expect(checkLogsSessionAgain(accounts, "admin-1")).resolves.toBe(
+      "allowed",
+    );
+    expect(accounts.sessionUser.mock.calls[0]?.[0]).toMatchObject({
+      data: "admin-1",
+    });
+  });
+
+  it("refuses an account without the logs permission", async () => {
+    const accounts = accountsAnswering(
+      new ResponseModel<{ permissions?: string[] }>("tx").withResponse({
+        permissions: ["users::query"],
+      }),
+    );
+
+    await expect(checkLogsSessionAgain(accounts, "admin-1")).resolves.toBe(
+      "access-denied",
+    );
+  });
+
+  it.each([
+    [DomainErrorCodes.ENTITY_NOT_FOUND, "a missing account"],
+    [DomainErrorCodes.INVALID_INPUT, "a closed account"],
+  ])("ends the session of %s (%s)", async (code) => {
+    const accounts = accountsAnswering(
+      new ResponseModel<{ permissions?: string[] }>("tx").withError(
+        code,
+        "refused",
+      ),
+    );
+
+    await expect(checkLogsSessionAgain(accounts, "admin-1")).resolves.toBe(
+      "session-expired",
+    );
+  });
+
+  it("ends the session of an answer without account", async () => {
+    const accounts = accountsAnswering(
+      new ResponseModel<{ permissions?: string[] }>("tx"),
+    );
+
+    await expect(checkLogsSessionAgain(accounts, "admin-1")).resolves.toBe(
+      "session-expired",
+    );
+  });
+
+  it("decides nothing when the account could not be read", async () => {
+    const accounts = accountsAnswering(
+      new ResponseModel<{ permissions?: string[] }>("tx").withError(
+        DomainErrorCodes.SYSTEM_ERROR,
+        "Internal server error",
+      ),
+    );
+
+    await expect(checkLogsSessionAgain(accounts, "admin-1")).resolves.toBe(
+      "unchecked",
+    );
   });
 });
