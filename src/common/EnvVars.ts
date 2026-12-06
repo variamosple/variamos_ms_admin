@@ -110,5 +110,8 @@ export default {
     SERVICE_URL:
       process.env.NOTIFICATION_SERVICE_URL ?? "http://localhost:3000",
     INTERNAL_TOKEN: process.env.NOTIFICATION_INTERNAL_TOKEN ?? "",
+    // The session private key, which variamos-security also reads: it
+    // signs the RS256 form of the access tokens (ADR-0126)
+    SESSION_PRIVATE_KEY_PATH: process.env.VARIAMOS_PRIVATE_KEY_PATH ?? "",
   },
 } as const;

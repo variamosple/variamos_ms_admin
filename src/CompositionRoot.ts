@@ -356,9 +356,9 @@ const productionMicroServiceManagementUseCase =
     journal: WatchedActivityJournal,
   });
 
-// Short-lived tokens for the notification service (ADR-0001)
+// Short-lived tokens for the notification service (ADR-0001, ADR-0126)
 const productionNotificationAccessTokenIssuer =
-  new NotificationAccessTokenIssuer(EnvVars.NOTIFICATION.INTERNAL_TOKEN);
+  new NotificationAccessTokenIssuer(EnvVars.NOTIFICATION, JetLogger);
 
 // Uploads are kept in memory, within the size limit, until the use case has
 // checked the request and the file type; only then is the file written, under

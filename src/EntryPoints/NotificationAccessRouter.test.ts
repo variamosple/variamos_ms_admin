@@ -54,6 +54,27 @@ describe("GET /v1/notifications/access-token", () => {
     });
   });
 
+  // Both forms while the notification service moves to RS256 (ADR-0126):
+  // the clients keep sending `token`
+  it("gives the RS256 form beside the token when there is one", async () => {
+    const expiresAt = new Date("2026-10-16T12:15:00Z");
+    issuer.issue.mockResolvedValue({
+      token: "hs256.jwt.token",
+      expiresAt,
+      nextToken: "rs256.jwt.token",
+    });
+
+    const response = await request(appWithUser({ id: "user-42" }))
+      .get("/v1/notifications/access-token")
+      .expect(200);
+
+    expect(response.body.data).toEqual({
+      token: "hs256.jwt.token",
+      expiresAt: expiresAt.toISOString(),
+      nextToken: "rs256.jwt.token",
+    });
+  });
+
   it("answers 401 when the session has no user", async () => {
     const response = await request(appWithUser(undefined))
       .get("/v1/notifications/access-token")
