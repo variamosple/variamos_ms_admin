@@ -204,6 +204,18 @@ describe("UserAuthUseCase", () => {
     const signIn = (data?: Credentials) =>
       useCase.signIn(new RequestModel<Credentials>("tx-1", data));
 
+    // EV-146 lot 1 (AUTH-04)
+    it("looks the account up by the address cleaned", async () => {
+      accountPasswords.accountOpenedBy.mockResolvedValue(null);
+
+      await signIn(new Credentials("  Test@E.COM ", "Password123!"));
+
+      expect(accountPasswords.accountOpenedBy).toHaveBeenCalledWith(
+        { email: "test@e.com" },
+        "Password123!",
+      );
+    });
+
     it("records the sign-in of the account the password opens", async () => {
       const opened = account();
       const signedIn = User.builder().setId("user-123").build();
@@ -304,6 +316,15 @@ describe("UserAuthUseCase", () => {
       expect(mockUserRepository.linkGoogleIdentity).not.toHaveBeenCalled();
       expect(mockUserRepository.findOrCreateUser).not.toHaveBeenCalled();
       expect(mockUserRepository.recordSignIn).not.toHaveBeenCalled();
+    });
+
+    // EV-146 lot 1 (AUTH-04): the account of the address, whatever its case
+    it("looks the password account up by the Google address cleaned", async () => {
+      await signInWith(profile({ email: "Test@E.com" }));
+
+      expect(mockUserRepository.findPasswordAccount).toHaveBeenCalledWith({
+        email: "test@e.com",
+      });
     });
 
     it("opens the account linked to the Google account, whatever its address", async () => {

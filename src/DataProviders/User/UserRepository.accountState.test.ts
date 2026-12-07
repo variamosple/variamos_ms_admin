@@ -6,6 +6,7 @@ import { UserModel } from "./User.js";
 import { UserPasswordRepositoryImpl } from "./UserPasswordRepository.js";
 import { UserRepositoryImpl } from "./UserRepository.js";
 import { UserSignInRepositoryImpl } from "./UserSignInRepository.js";
+import { byAddress } from "./userRows.js";
 
 vi.mock("#src/common/logger.js");
 
@@ -144,7 +145,9 @@ describe("UserRepositoryImpl account state", () => {
 
       const account = await repositories.signIn.findPasswordAccount(by);
 
-      expect(findOne).toHaveBeenCalledWith({ where: by });
+      expect(findOne).toHaveBeenCalledWith(
+        "email" in by ? byAddress(by.email) : { where: by },
+      );
       expect(account?.passwordHash).toBe("$2b$04$hash");
       expect(account?.user).toMatchObject({
         id: "u1",

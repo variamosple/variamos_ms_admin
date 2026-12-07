@@ -1,3 +1,4 @@
+import { UniqueConstraintError } from "sequelize";
 import { mock } from "vitest-mock-extended";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
@@ -10,6 +11,7 @@ import { BcryptPasswordHasher } from "#src/Infrastructure/Security/BcryptPasswor
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { UserModel } from "./User.js";
 import { UserSignInRepositoryImpl } from "./UserSignInRepository.js";
+import { byAddress } from "./userRows.js";
 
 vi.mock("#src/common/logger.js");
 
@@ -44,17 +46,24 @@ describe("Google sign-in (signInWithGoogle)", () => {
     vi.spyOn(UserModel, "findOne").mockResolvedValue(null);
     return vi.spyOn(VARIAMOS_ORM, "query").mockResolvedValue([] as never);
   };
-  const stored = (flags: { isEnabled: boolean; isDeleted: boolean }) =>
-    vi.spyOn(UserModel, "findOrCreate").mockResolvedValue([
-      {
-        id: "u1",
-        user: "someone",
-        name: "Someone",
-        email: "someone@example.com",
-        ...flags,
-      } as unknown as UserModel,
-      false,
-    ]);
+  const account = (flags: { isEnabled: boolean; isDeleted: boolean }) =>
+    ({
+      id: "u1",
+      user: "someone",
+      name: "Someone",
+      email: "someone@example.com",
+      ...flags,
+    }) as unknown as UserModel;
+  // The account read by its address; the use case first looks for a
+  // password account with the same address, here none
+  const stored = (
+    flags: { isEnabled: boolean; isDeleted: boolean },
+    lookupsBefore = 0,
+  ) => {
+    const findOne = vi.spyOn(UserModel, "findOne");
+    for (let i = 0; i < lookupsBefore; i++) findOne.mockResolvedValueOnce(null);
+    return findOne.mockResolvedValue(account(flags));
+  };
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -90,7 +99,7 @@ describe("Google sign-in (signInWithGoogle)", () => {
     ],
   ])("refuses a %s account as forbidden", async (_label, flags, message) => {
     unknownEverywhere();
-    stored(flags);
+    stored(flags, 1);
     const update = vi.spyOn(UserModel, "update");
 
     const response = await useCase.signInWithGoogle(googleProfile);
@@ -103,7 +112,7 @@ describe("Google sign-in (signInWithGoogle)", () => {
   it("links and records the sign-in of an open account", async () => {
     // Also answers the roles and permissions of the signed in user
     const query = unknownEverywhere();
-    stored({ isEnabled: true, isDeleted: false });
+    stored({ isEnabled: true, isDeleted: false }, 1);
     const update = vi
       .spyOn(UserModel, "update")
       .mockResolvedValue([1] as never);
@@ -122,5 +131,69 @@ describe("Google sign-in (signInWithGoogle)", () => {
       { lastLogin: expect.any(Date) },
       { where: { id: "u1" } },
     );
+  });
+
+  // EV-146 lot 1: one living account per address, whatever its case
+  it("reads the account by its address in lower case, without creating one", async () => {
+    const findOne = stored({ isEnabled: true, isDeleted: false });
+    const create = vi.spyOn(UserModel, "create");
+
+    await repository.findOrCreateUser(
+      new RequestModel<User>("loginWithGoogle", {
+        email: "Someone@Example.com",
+        user: "someone",
+        name: "Someone",
+      } as User),
+    );
+
+    expect(findOne).toHaveBeenCalledWith(byAddress("someone@example.com"));
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("creates the account with its address cleaned when none has it", async () => {
+    vi.spyOn(UserModel, "findOne").mockResolvedValue(null);
+    const create = vi
+      .spyOn(UserModel, "create")
+      .mockResolvedValue(account({ isEnabled: true, isDeleted: false }));
+
+    const response = await repository.findOrCreateUser(
+      new RequestModel<User>("loginWithGoogle", {
+        email: " Someone@Example.com",
+        user: "someone",
+        name: "Someone",
+      } as User),
+    );
+
+    expect(response.data?.id).toBe("u1");
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: "someone@example.com",
+        isEnabled: true,
+        isDeleted: false,
+      }),
+    );
+  });
+
+  it("reads the account created meanwhile by a sign-in at the same time", async () => {
+    vi.spyOn(UserModel, "findOne")
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue(account({ isEnabled: true, isDeleted: false }));
+    vi.spyOn(UserModel, "create").mockRejectedValue(
+      new UniqueConstraintError({}),
+    );
+
+    const response = await repository.findOrCreateUser(googleUser);
+
+    expect(response.errorCode).toBeUndefined();
+    expect(response.data?.id).toBe("u1");
+  });
+
+  it("fails on any other error of the creation", async () => {
+    vi.spyOn(UserModel, "findOne").mockResolvedValue(null);
+    vi.spyOn(UserModel, "create").mockRejectedValue(new Error("down"));
+
+    const response = await repository.findOrCreateUser(googleUser);
+
+    expect(response.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
   });
 });

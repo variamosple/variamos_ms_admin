@@ -3,7 +3,7 @@ import { mock } from "vitest-mock-extended";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
-import type { Credentials } from "#src/Domain/User/Entity/Credentials.js";
+import { Credentials } from "#src/Domain/User/Entity/Credentials.js";
 import { AccountPasswordService } from "#src/Domain/User/Service/AccountPasswordService.js";
 import type { IPasswordHasher } from "#src/Domain/User/Service/IPasswordHasher.js";
 import { UserAuthUseCase } from "#src/Domain/User/UseCase/UserAuthUseCase.js";
@@ -11,6 +11,7 @@ import { BcryptPasswordHasher } from "#src/Infrastructure/Security/BcryptPasswor
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { UserModel } from "./User.js";
 import { UserSignInRepositoryImpl } from "./UserSignInRepository.js";
+import { byAddress } from "./userRows.js";
 
 vi.mock("#src/common/logger.js");
 
@@ -27,12 +28,9 @@ const signInWith = (hasher: IPasswordHasher, logger = mock<ILogger>()) => {
     config: { adminHomeUri: "" },
     accountPasswords: new AccountPasswordService(repository, hasher, logger),
   });
-  return (password = "Password1!") =>
+  return (password = "Password1!", email = "someone@example.com") =>
     useCase.signIn(
-      new RequestModel<Credentials>("signIn", {
-        email: "someone@example.com",
-        password,
-      } as Credentials),
+      new RequestModel<Credentials>("signIn", new Credentials(email, password)),
     );
 };
 
@@ -185,5 +183,39 @@ describe("Sign-in hash upgrade (EV-46)", () => {
     expect(response.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
     expect(hash).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
+  });
+});
+
+// EV-146 lot 1 (AUTH-04): an address typed in capitals opens the account,
+// instead of counting as a failure that may lock it
+describe("Sign-in with an address typed in capitals", () => {
+  const signIn = signInWith(
+    new BcryptPasswordHasher({ getCost: async () => 4 }),
+  );
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("finds the account by its address in lower case and signs in", async () => {
+    const hash = await bcrypt.hash("Password1!", 4);
+    const findOne = vi.spyOn(UserModel, "findOne").mockResolvedValue({
+      id: "u1",
+      user: "someone",
+      name: "Someone",
+      email: "someone@example.com",
+      password: hash,
+      isEnabled: true,
+      isDeleted: false,
+    } as unknown as UserModel);
+    vi.spyOn(UserModel, "update").mockResolvedValue([1] as never);
+    // Roles and permissions of the signed in user
+    vi.spyOn(VARIAMOS_ORM, "query").mockResolvedValue([] as never);
+
+    const response = await signIn("Password1!", "  SomeOne@Example.COM ");
+
+    expect(findOne).toHaveBeenCalledWith(byAddress("someone@example.com"));
+    expect(response.errorCode).toBeUndefined();
+    expect(response.data?.id).toBe("u1");
   });
 });

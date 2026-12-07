@@ -7,6 +7,7 @@ import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { IMailService } from "#src/Domain/Mail/IMailService.js";
+import { Email } from "#src/Domain/User/Entity/Email.js";
 import type { PasswordPolicy } from "#src/Domain/User/Entity/PasswordPolicy.js";
 import { SAME_PASSWORD } from "#src/Domain/User/Entity/PasswordUpdate.js";
 import type { PasswordResetOutcome } from "#src/Domain/User/IUserPasswordRepository.js";
@@ -104,7 +105,8 @@ export class UserPasswordUseCase {
     request: RequestModel<string>,
   ): Promise<ResponseModel<void>> {
     const response = new ResponseModel<void>(request.transactionId);
-    const email = request.data || "";
+    // An address typed in capitals reaches the same account (EV-146, AUTH-04)
+    const email = Email.clean(request.data);
     if (!email) {
       return await response.withErrorPromise(
         DomainErrorCodes.INVALID_INPUT,

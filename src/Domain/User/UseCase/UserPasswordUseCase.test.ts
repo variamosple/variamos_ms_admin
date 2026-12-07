@@ -64,6 +64,22 @@ describe("UserPasswordUseCase", () => {
   });
 
   describe("requestReset", () => {
+    // EV-146 lot 1 (AUTH-04): the address typed in capitals reaches the account
+    it("looks the account up by the address cleaned", async () => {
+      mockUserRepository.getUserByEmail.mockResolvedValue(null);
+
+      const res = await useCase.requestReset(
+        new RequestModel("tx-1", "  User@Example.COM "),
+      );
+
+      expect(res.errorCode).toBeUndefined();
+      await vi.waitFor(() =>
+        expect(mockUserRepository.getUserByEmail).toHaveBeenCalledWith(
+          "user@example.com",
+        ),
+      );
+    });
+
     it("should request password reset successfully when user is found and active", async () => {
       mockUserRepository.getUserByEmail.mockResolvedValue(mockUser);
       const createTokenSpy = vi
