@@ -42,6 +42,7 @@ import { bugNoteKind } from "./0036-bug-note-kind.js";
 import { guestSecret } from "./0037-guest-secret.js";
 import { yearlyVisitsCountryCode } from "./0038-yearly-visits-country-code.js";
 import { foreignKeyIndexes } from "./0039-foreign-key-indexes.js";
+import { activityLogsPermission } from "./0040-activity-logs-permission.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 
 // Applied in order at start-up, each one once; append new migrations here
@@ -85,6 +86,7 @@ export const ADMIN_MIGRATIONS: SchemaMigration[] = [
   guestSecret,
   yearlyVisitsCountryCode,
   foreignKeyIndexes,
+  activityLogsPermission,
 ];
 
 // The schema is shared with other services: a name of our own

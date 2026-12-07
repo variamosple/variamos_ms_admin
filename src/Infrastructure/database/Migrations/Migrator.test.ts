@@ -509,6 +509,7 @@ describe("createMigrator", () => {
       "0037-guest-secret",
       "0038-yearly-visits-country-code",
       "0039-foreign-key-indexes",
+      "0040-activity-logs-permission",
     ]);
   });
 });
