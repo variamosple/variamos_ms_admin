@@ -46,6 +46,8 @@ export const RATE_LIMITS = {
   // A token per page shown and a renewal every 14 minutes per open page
   notificationTokenPerAccount: { windowMs: 5 * MINUTE_MS, limit: 60 },
   recoveryLinkPerAccount: { windowMs: HOUR_MS, limit: 20 },
+  // Each one mails a 2FA code to an account without a password (AUTH-06)
+  mfaEmailCodePerAccount: { windowMs: HOUR_MS, limit: 5 },
   // A dispatch can reach every account
   notificationDispatchPerAccount: { windowMs: HOUR_MS, limit: 10 },
   // Asked before each dispatch is confirmed
@@ -62,6 +64,7 @@ export type AccountRateLimit =
   | "visitsPerAccount"
   | "notificationTokenPerAccount"
   | "recoveryLinkPerAccount"
+  | "mfaEmailCodePerAccount"
   | "notificationDispatchPerAccount"
   | "recipientCountPerAccount"
   | "recipientSearchPerAccount"

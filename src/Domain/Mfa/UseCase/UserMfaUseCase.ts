@@ -17,7 +17,13 @@ import type {
   IUserMfaRepository,
   UserMfaRecord,
 } from "#src/Domain/Mfa/Repository/IUserMfaRepository.js";
-import type { IAccountPasswordCheck } from "#src/Domain/User/Service/AccountPasswordService.js";
+import type { MfaEmailCodePurpose } from "#src/Domain/Mfa/Service/MfaEmailCodes.js";
+import type {
+  MfaProof,
+  MfaProofKind,
+  MfaProofRefusal,
+  MfaProofService,
+} from "#src/Domain/Mfa/Service/MfaProofService.js";
 
 const MFA_ISSUER = "VariaMos";
 
@@ -26,7 +32,25 @@ export interface MfaStatus {
   available: boolean;
   enabled: boolean;
   recoveryCodesRemaining: number;
+  /** What the account gives to turn it on or off (AUTH-06). */
+  proof: MfaProofKind;
 }
+
+/** A code mailed to an account without a password. */
+export interface MfaEmailCodeSent {
+  /** The address of the account, to be shown masked. */
+  sentTo: string;
+  validForSeconds: number;
+}
+
+const PROOF_REFUSALS: Readonly<Record<MfaProofRefusal, string>> = {
+  "wrong-password": "The password is incorrect.",
+  "no-password":
+    "This account has no password: ask for a code by email instead.",
+  "wrong-code": "The email code is incorrect or expired.",
+  "has-password": "This account confirms with its password.",
+  closed: "This account cannot change its two-factor authentication.",
+};
 
 export interface MfaEnrollment {
   otpauthUri: string;
@@ -41,7 +65,7 @@ export interface MfaRecoveryCodes {
 /** What the second factor of an account reads and writes. */
 export interface UserMfaUseCaseDependencies {
   mfaRepository: IUserMfaRepository;
-  passwordCheck: IAccountPasswordCheck;
+  proof: Pick<MfaProofService, "kindOf" | "sendCode" | "check" | "settle">;
   cipher: ISecretCipher;
   logger: ILogger;
   now?: () => number;
@@ -53,7 +77,7 @@ export interface UserMfaUseCaseDependencies {
  */
 export class UserMfaUseCase {
   private readonly mfaRepository: IUserMfaRepository;
-  private readonly passwordCheck: IAccountPasswordCheck;
+  private readonly proof: UserMfaUseCaseDependencies["proof"];
   private readonly cipher: ISecretCipher;
   private readonly logger: ILogger;
   private readonly now: () => number;
@@ -61,13 +85,13 @@ export class UserMfaUseCase {
   public constructor(dependencies: UserMfaUseCaseDependencies) {
     const {
       mfaRepository,
-      passwordCheck,
+      proof,
       cipher,
       logger,
       now = Date.now,
     } = dependencies;
     this.mfaRepository = mfaRepository;
-    this.passwordCheck = passwordCheck;
+    this.proof = proof;
     this.cipher = cipher;
     this.logger = logger;
     this.now = now;
@@ -87,36 +111,78 @@ export class UserMfaUseCase {
         recoveryCodesRemaining: enabled
           ? await this.mfaRepository.countUnusedRecoveryCodes(userId)
           : 0,
+        proof: (await this.proof.kindOf(userId)) ?? "password",
       });
     } catch (error) {
       return this.systemError(response, "status", error);
     }
   }
 
-  /** Checks the password, then draws a secret, kept until the first code. */
+  /**
+   * Mails a code to an account without a password, its proof for this step
+   * (AUTH-06). Refused when the step has nothing to do, so that no mail
+   * leaves for nothing.
+   */
+  public async sendEmailCode(
+    transactionId: string,
+    userId: string,
+    purpose: MfaEmailCodePurpose,
+  ): Promise<ResponseModel<MfaEmailCodeSent>> {
+    const response = new ResponseModel<MfaEmailCodeSent>(transactionId);
+    if (!this.cipher.isAvailable()) {
+      return this.unavailable(response);
+    }
+    try {
+      const enabled = Boolean(
+        (await this.mfaRepository.findByUser(userId))?.enabledAt,
+      );
+      if (purpose === "enrollment" && enabled) {
+        return this.alreadyOn(response);
+      }
+      if (purpose === "disable" && !enabled) {
+        return this.notOn(response);
+      }
+      const sending = await this.proof.sendCode(userId, purpose);
+      if (sending.sent) {
+        return response.withResponse({
+          sentTo: sending.to,
+          validForSeconds: Math.round(sending.validForMs / 1000),
+        });
+      }
+      if (sending.reason === "not-sent") {
+        return response.withError(
+          DomainErrorCodes.UNAVAILABLE,
+          "The email could not be sent. Please try again later.",
+        );
+      }
+      return this.refused(response, sending.reason);
+    } catch (error) {
+      return this.systemError(response, "sendEmailCode", error);
+    }
+  }
+
+  /**
+   * Checks the proof (the password, or the mailed code for an account
+   * without one), then draws a secret, kept until the first code.
+   */
   public async startEnrollment(
     transactionId: string,
     userId: string,
     email: string,
-    password: string,
+    proof: MfaProof,
   ): Promise<ResponseModel<MfaEnrollment>> {
     const response = new ResponseModel<MfaEnrollment>(transactionId);
     if (!this.cipher.isAvailable()) {
       return this.unavailable(response);
     }
     try {
-      if (!(await this.passwordCheck.verifyPassword(userId, password))) {
-        return response.withError(
-          DomainErrorCodes.INVALID_INPUT,
-          "The password is incorrect.",
-        );
+      const refusal = await this.proof.check(userId, "enrollment", proof);
+      if (refusal) {
+        return this.refused(response, refusal);
       }
       const record = await this.mfaRepository.findByUser(userId);
       if (record?.enabledAt) {
-        return response.withError(
-          DomainErrorCodes.DUPLICATE_ENTITY,
-          "Two-factor authentication is already on.",
-        );
+        return this.alreadyOn(response);
       }
       const secret = generateTotpSecret();
       const saved = await this.mfaRepository.savePending(
@@ -124,11 +190,9 @@ export class UserMfaUseCase {
         this.cipher.encrypt(secret, userId),
       );
       if (!saved) {
-        return response.withError(
-          DomainErrorCodes.DUPLICATE_ENTITY,
-          "Two-factor authentication is already on.",
-        );
+        return this.alreadyOn(response);
       }
+      this.proof.settle(userId);
       return response.withResponse({
         otpauthUri: otpauthUri(MFA_ISSUER, email, secret),
         secret: base32Encode(secret),
@@ -184,11 +248,14 @@ export class UserMfaUseCase {
     }
   }
 
-  /** Needs the password and a code from the app or a recovery code. */
+  /**
+   * Needs the proof (the password, or the mailed code for an account
+   * without one) and a code from the app or a recovery code.
+   */
   public async disable(
     transactionId: string,
     userId: string,
-    password: string,
+    proof: MfaProof,
     code: string,
   ): Promise<ResponseModel<void>> {
     const response = new ResponseModel<void>(transactionId);
@@ -196,23 +263,19 @@ export class UserMfaUseCase {
       return this.unavailable(response);
     }
     try {
-      if (!(await this.passwordCheck.verifyPassword(userId, password))) {
-        return response.withError(
-          DomainErrorCodes.INVALID_INPUT,
-          "The password is incorrect.",
-        );
+      const refusal = await this.proof.check(userId, "disable", proof);
+      if (refusal) {
+        return this.refused(response, refusal);
       }
       const record = await this.mfaRepository.findByUser(userId);
       if (!record?.enabledAt) {
-        return response.withError(
-          DomainErrorCodes.INVALID_INPUT,
-          "Two-factor authentication is not on.",
-        );
+        return this.notOn(response);
       }
       if (!(await this.verifySecondFactor(record, code))) {
         return this.wrongCode(response);
       }
       await this.mfaRepository.remove(userId);
+      this.proof.settle(userId);
       this.logger.info(
         `[MFA] Two-factor authentication off for user ${userId}`,
       );
@@ -247,6 +310,32 @@ export class UserMfaUseCase {
       this.logger.info(`[MFA] Recovery code used by user ${record.userId}`);
     }
     return usedRecoveryCode;
+  }
+
+  private refused<T>(
+    response: ResponseModel<T>,
+    refusal: MfaProofRefusal,
+  ): ResponseModel<T> {
+    return response.withError(
+      refusal === "closed"
+        ? DomainErrorCodes.FORBIDDEN
+        : DomainErrorCodes.INVALID_INPUT,
+      PROOF_REFUSALS[refusal],
+    );
+  }
+
+  private alreadyOn<T>(response: ResponseModel<T>): ResponseModel<T> {
+    return response.withError(
+      DomainErrorCodes.DUPLICATE_ENTITY,
+      "Two-factor authentication is already on.",
+    );
+  }
+
+  private notOn<T>(response: ResponseModel<T>): ResponseModel<T> {
+    return response.withError(
+      DomainErrorCodes.INVALID_INPUT,
+      "Two-factor authentication is not on.",
+    );
   }
 
   private wrongCode<T>(response: ResponseModel<T>): ResponseModel<T> {

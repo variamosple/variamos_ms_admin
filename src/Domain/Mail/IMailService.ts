@@ -23,6 +23,16 @@ export interface IMailService {
   /** Tells the owner that an administrator turned their second factor off. */
   sendMfaResetMail(to: string): Promise<boolean>;
   /**
+   * Mails the code an account without a password gives to turn its second
+   * factor on or off (AUTH-06). A queued mail still counts as sent.
+   */
+  sendMfaEmailCodeMail(
+    to: string,
+    code: string,
+    step: "enrollment" | "disable",
+    validForMs: number,
+  ): Promise<MailOutcome>;
+  /**
    * Tells the owner of an address that someone tried to create an account
    * with it, since the sign-up answer does not say so (UX-33).
    */

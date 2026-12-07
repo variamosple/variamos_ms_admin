@@ -39,6 +39,7 @@ const GUARDED: Record<string, string> = {
   "PUT /auth/my-account/default-country": "my-account::update",
   "PUT /auth/password-update": "my-account::update",
   "GET /auth/mfa": "my-account::query",
+  "POST /auth/mfa/email-code": "my-account::update",
   "POST /auth/mfa/enrollment": "my-account::update",
   "POST /auth/mfa/enrollment/confirm": "my-account::update",
   "POST /auth/mfa/disable": "my-account::update",

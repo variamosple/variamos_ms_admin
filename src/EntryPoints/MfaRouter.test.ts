@@ -15,7 +15,7 @@ const ANA = {
   id: "user-1",
   name: "Ana",
   user: "ana",
-  email: "ana@example.com",
+  email: "ana@example.test",
   roles: ["Viewer"],
 };
 
@@ -54,12 +54,18 @@ describe("MfaRouter", () => {
       ["my-account::update"],
       ["my-account::update"],
       ["my-account::update"],
+      ["my-account::update"],
     ]);
   });
 
   it("gives the status, never cached", async () => {
     useCase.status.mockResolvedValue(
-      ok({ available: true, enabled: false, recoveryCodesRemaining: 0 }),
+      ok({
+        available: true,
+        enabled: false,
+        recoveryCodesRemaining: 0,
+        proof: "email" as const,
+      }),
     );
 
     const response = await request(appWith(ANA).app).get(MFA_ROUTE).expect(200);
@@ -69,6 +75,7 @@ describe("MfaRouter", () => {
       available: true,
       enabled: false,
       recoveryCodesRemaining: 0,
+      proof: "email",
     });
     expect(useCase.status).toHaveBeenCalledWith("getMfaStatus", "user-1");
   });
@@ -100,8 +107,8 @@ describe("MfaRouter", () => {
     expect(useCase.startEnrollment).toHaveBeenCalledWith(
       "startMfaEnrollment",
       "user-1",
-      "ana@example.com",
-      "Right-pass-1",
+      "ana@example.test",
+      { password: "Right-pass-1" },
     );
   });
 
@@ -114,9 +121,15 @@ describe("MfaRouter", () => {
     [`${MFA_ROUTE}/enrollment`, { password: "  " }],
     [`${MFA_ROUTE}/disable`, { password: "x" }],
     [`${MFA_ROUTE}/disable`, { code: "123456" }],
+    [`${MFA_ROUTE}/enrollment`, { password: "x", emailCode: "12345678" }],
+    [`${MFA_ROUTE}/disable`, { password: "x", emailCode: "1", code: "1" }],
+    [`${MFA_ROUTE}/enrollment`, { emailCode: "" }],
+    [`${MFA_ROUTE}/email-code`, {}],
+    [`${MFA_ROUTE}/email-code`, { purpose: "sign-in" }],
   ])("refuses %s with %j", async (path, body) => {
     await request(appWith(ANA).app).post(path).send(body).expect(400);
 
+    expect(useCase.sendEmailCode).not.toHaveBeenCalled();
     expect(useCase.startEnrollment).not.toHaveBeenCalled();
     expect(useCase.confirmEnrollment).not.toHaveBeenCalled();
     expect(useCase.disable).not.toHaveBeenCalled();
@@ -145,7 +158,7 @@ describe("MfaRouter", () => {
       "startMfaEnrollment",
       "user-1",
       expect.anything(),
-      " Right-pass-1 ",
+      { password: " Right-pass-1 " },
     );
   });
 
@@ -165,6 +178,79 @@ describe("MfaRouter", () => {
 
     expect(refused.status).toBe(429);
     expect(useCase.confirmEnrollment).not.toHaveBeenCalled();
+  });
+
+  it("passes the mailed code as the proof, on and off (AUTH-06)", async () => {
+    useCase.startEnrollment.mockResolvedValue(
+      ok({ otpauthUri: "otpauth://totp/x", secret: "ABC" }),
+    );
+    useCase.disable.mockResolvedValue(ok(null));
+    const { app } = appWith(ANA);
+
+    await request(app)
+      .post(`${MFA_ROUTE}/enrollment`)
+      .send({ emailCode: "12345678" })
+      .expect(200);
+    await request(app)
+      .post(`${MFA_ROUTE}/disable`)
+      .send({ emailCode: "87654321", code: "654321" })
+      .expect(200);
+
+    expect(useCase.startEnrollment).toHaveBeenCalledWith(
+      "startMfaEnrollment",
+      "user-1",
+      "ana@example.test",
+      { emailCode: "12345678" },
+    );
+    expect(useCase.disable).toHaveBeenCalledWith(
+      "disableMfa",
+      "user-1",
+      { emailCode: "87654321" },
+      "654321",
+    );
+  });
+
+  it("mails a code for the session user and shows the address masked", async () => {
+    useCase.sendEmailCode.mockResolvedValue(
+      ok({ sentTo: "ana@example.test", validForSeconds: 600 }),
+    );
+
+    const response = await request(appWith(ANA).app)
+      .post(`${MFA_ROUTE}/email-code`)
+      .send({ purpose: "disable", userId: "someone-else" })
+      .expect(200);
+
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.body.data).toEqual({
+      sentTo: "a***@example.test",
+      validForSeconds: 600,
+    });
+    expect(useCase.sendEmailCode).toHaveBeenCalledWith(
+      "sendMfaEmailCode",
+      "user-1",
+      "disable",
+    );
+  });
+
+  it("limits the mails of an account", async () => {
+    useCase.sendEmailCode.mockResolvedValue(
+      ok({ sentTo: "ana@example.test", validForSeconds: 600 }),
+    );
+    const { app } = appWith(ANA);
+    const { limit } = RATE_LIMITS.mfaEmailCodePerAccount;
+    for (let i = 0; i < limit; i++) {
+      await request(app)
+        .post(`${MFA_ROUTE}/email-code`)
+        .send({ purpose: "enrollment" })
+        .expect(200);
+    }
+
+    const refused = await request(app)
+      .post(`${MFA_ROUTE}/email-code`)
+      .send({ purpose: "enrollment" });
+
+    expect(refused.status).toBe(429);
+    expect(useCase.sendEmailCode).toHaveBeenCalledTimes(limit);
   });
 
   it("confirms and turns off with the session user", async () => {
@@ -191,7 +277,7 @@ describe("MfaRouter", () => {
     expect(useCase.disable).toHaveBeenCalledWith(
       "disableMfa",
       "user-1",
-      "Right-pass-1",
+      { password: "Right-pass-1" },
       "654321",
     );
   });

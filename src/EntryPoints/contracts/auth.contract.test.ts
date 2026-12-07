@@ -43,6 +43,7 @@ import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { MfaSignInUseCase } from "#src/Domain/Mfa/UseCase/MfaSignInUseCase.js";
 import type { TrustedDeviceUseCase } from "#src/Domain/Mfa/UseCase/TrustedDeviceUseCase.js";
 import type {
+  MfaEmailCodeSent,
   MfaEnrollment,
   MfaRecoveryCodes,
   MfaStatus,
@@ -133,6 +134,11 @@ const mfaStatusSchema = z.looseObject({
   available: z.boolean(),
   enabled: z.boolean(),
   recoveryCodesRemaining: z.number(),
+  proof: z.enum(["password", "email"]),
+});
+const mfaEmailCodeSentSchema = z.looseObject({
+  sentTo: z.string(),
+  validForSeconds: z.number(),
 });
 const mfaEnrollmentSchema = z.looseObject({
   otpauthUri: z.string(),
@@ -385,6 +391,7 @@ describe("Sign-in and own-account routes keep the shape VariaMosAdmin reads", ()
           available: true,
           enabled: true,
           recoveryCodesRemaining: 8,
+          proof: "email",
         }),
       );
 
@@ -392,6 +399,39 @@ describe("Sign-in and own-account routes keep the shape VariaMosAdmin reads", ()
 
       expect(res.status).toBe(200);
       expectContract(envelope(mfaStatusSchema), res.body);
+    });
+
+    it("POST /auth/mfa/email-code", async () => {
+      mfa.sendEmailCode.mockResolvedValue(
+        new ResponseModel<MfaEmailCodeSent>("sendMfaEmailCode").withResponse({
+          sentTo: "jane@example.com",
+          validForSeconds: 600,
+        }),
+      );
+
+      const res = await request(app)
+        .post("/auth/mfa/email-code")
+        .send({ purpose: "enrollment" });
+
+      expect(res.status).toBe(200);
+      expectContract(envelope(mfaEmailCodeSentSchema), res.body);
+      expect(res.body.data.sentTo).toBe("j***@example.com");
+    });
+
+    it("POST /auth/mfa/enrollment with the mailed code", async () => {
+      mfa.startEnrollment.mockResolvedValue(
+        new ResponseModel<MfaEnrollment>("startMfaEnrollment").withResponse({
+          otpauthUri: "otpauth://totp/VariaMos:jane@example.com?secret=ABC",
+          secret: "ABC",
+        }),
+      );
+
+      const res = await request(app)
+        .post("/auth/mfa/enrollment")
+        .send({ emailCode: "12345678" });
+
+      expect(res.status).toBe(200);
+      expectContract(envelope(mfaEnrollmentSchema), res.body);
     });
 
     it("POST /auth/mfa/enrollment", async () => {

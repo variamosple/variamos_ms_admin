@@ -75,6 +75,41 @@ describe("MailServiceImpl messages", () => {
     expect(html).toContain("The VariaMos Team");
   });
 
+  it.each([
+    ["enrollment", "turn on"],
+    ["disable", "turn off"],
+  ] as const)(
+    "mails the %s code of an account without a password",
+    async (step, action) => {
+      const service = new MailServiceImpl(settings);
+      const send = vi
+        .spyOn(service, "sendMailOutcome")
+        .mockResolvedValue("queued");
+
+      await expect(
+        service.sendMfaEmailCodeMail(
+          "dan@example.test",
+          "01234567",
+          step,
+          600_000,
+        ),
+      ).resolves.toBe("queued");
+
+      const [to, subject, html] = send.mock.calls[0] as [
+        string,
+        string,
+        string,
+      ];
+      expect(to).toBe("dan@example.test");
+      expect(subject).toBe("VariaMos - Your confirmation code");
+      expect(html).toContain(
+        `Use this code to ${action} two-factor authentication`,
+      );
+      expect(html).toContain(">01234567</p>");
+      expect(html).toContain("<strong>10 minutes</strong>");
+    },
+  );
+
   it("points the owner of an address to sign-in and recovery", async () => {
     const service = new MailServiceImpl(settings);
     const send = vi.spyOn(service, "sendMail").mockResolvedValue(true);
