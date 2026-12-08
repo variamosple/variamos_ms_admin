@@ -1,9 +1,24 @@
 # DOKCERHUB: name of the organization's registry secrets, shared by many repositories
 # cspell:ignore DOKCERHUB
-# Docs for the Azure Web Apps Deploy action: https://github.com/Azure/webapps-deploy
-# More GitHub Actions for Azure: https://github.com/Azure/actions
-# Last updated: 20230623:22:32
-
+#
+# Builds, checks and deploys the service with the shared workflow of the
+# organization: https://github.com/variamosple/.github (EV-140)
+#
+# - The shared workflow is named by its commit (tag v2.2), not by a tag that
+#   can move, and gets only the secrets it reads, by their name.
+# - scan: block fails the run on a secret, a critical flaw that has a fix, or
+#   an environment or key file in the image, as scripts/scan-image.sh does in
+#   the pull requests (same Trivy, same file check). Nothing is published
+#   then, and production keeps its image.
+# - The image goes to the server by its digest: bin/deploy of variamos_server
+#   pulls that very image, writes the values below into its environment
+#   file, recreates this service only, waits until it is healthy and
+#   otherwise puts the previous environment file and image back. The run
+#   then checks /health through nginx, from the new container.
+# - The deploy key, VARIAMOS_AWS_PEM, exists only in the "production"
+#   environment of this repository, limited to main: it is passed by name,
+#   and the job of the shared workflow, which sets that environment, gets its
+#   value. Not passed, it would be an empty string, without error.
 name: variamos_ms_admin-main-aws-image
 
 on:
@@ -12,152 +27,47 @@ on:
       - main
   workflow_dispatch:
 
-# One deployment at a time (bin/deploy also holds a lock on the server). A run
-# waits for the one in progress; a newer push replaces a run still waiting.
-concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: false
-
 # Read only: the image goes to Docker Hub and the deployment through SSH,
 # neither with the token of GitHub (TRV-74)
 permissions:
   contents: read
 
 jobs:
-  build:
-    runs-on: "ubuntu-latest"
-    # The deploy key, its account and the host key live in this environment,
-    # limited to main (ADR-0004)
-    environment: production
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Log in to registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{vars.ACR_DOKCERHUB}}
-          username: ${{secrets.ACRUSERNAME_DOKCERHUB}}
-          password: ${{secrets.ACRUSERPASSWORD_DOKCERHUB}}
-
-      # The image is checked before it is published (SPC-2026-11-18-001, lot
-      # Q1): a secret, an environment file, a key or a critical flaw that has
-      # a fix stops the run here, and production keeps its image.
-      - name: Build the container image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          load: true
-          tags: image-to-check
-          file: ./Dockerfile
-
-      # Trivy (secrets, critical flaws that have a fix), then no environment
-      # file and no key: the same check as in the pull requests
-      - name: Check the image
-        run: |
-          bash scripts/scan-image.sh image-to-check
-
-      # The image pushed is the one checked, not a new build
-      - name: Push the container image to registry
-        env:
-          IMAGE: ${{vars.ACR_DOKCERHUB}}/${{secrets.ACRUSERNAME_DOKCERHUB}}/variamos_ms_admin:main
-        run: |
-          docker tag image-to-check "$IMAGE"
-          docker push "$IMAGE"
-
-      # One SSH call. The deploy key of this repository can only run
-      # "deploy SERVICE" on the server (forced command, variamos_server
-      # bin/deploy): it pulls the image, writes the values below into its
-      # environment file, recreates the service, waits until it is healthy
-      # and otherwise puts back the previous environment file and image. The
-      # rollback is the one of bin/deploy.
-      - name: Deploy changes into the server
-        env:
-          SSH_HOST: ${{ secrets.AWS_HOST }}
-          SSH_USER: ${{ secrets.AWS_USERNAME }}
-          SSH_KEY: ${{ secrets.VARIAMOS_AWS_PEM }}
-          SSH_HOST_KEY: ${{ vars.VARIAMOS_SSH_KNOWN_HOSTS }}
-          # Values of the application layer, under their name in the service
-          # (env/variamos_ms_admin.env.example of variamos_server, ADR-0004).
-          # DB_SCHEMA and NOTIFICATION_SERVICE_URL stay on the server.
-          # API_BASE_URL is read by no code and no longer sent (DOC-27): a
-          # name not sent keeps its value on the server.
-          V_GITHUB_TOKEN: ${{ secrets.ISSUES_PAT_TOKEN }}
-          V_GITHUB_APP_ID: ${{ vars.ISSUES_BOT_APP_ID }}
-          V_GITHUB_PRIVATE_KEY: ${{ secrets.ISSUES_BOT_PRIVATE_KEY }}
-          V_GITHUB_MANAGED_REPOS: ${{ vars.ISSUES_MANAGED_REPOS }}
-          V_GOOGLE_CLIENT_ID: ${{ vars.REACT_APP_GOOGLE_CLIENT_ID }}
-          V_GOOGLE_REDIRECT_URI: ${{ vars.REACT_APP_GOOGLE_REDIRECT_URI }}
-          V_LOGIN_REDIRECT_URI: ${{ vars.REACT_APP_LOGIN_URL }}
-          V_HOME_REDIRECT_URI: ${{ vars.REACT_APP_HOME_PAGE }}
-          V_SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-          V_SMTP_USER: ${{ secrets.SMTP_USER }}
-          V_SMTP_HOST: ${{ vars.SMTP_HOST }}
-          V_SMTP_PORT: ${{ vars.SMTP_PORT }}
-          V_SMTP_FROM: ${{ vars.SMTP_FROM }}
-          V_ADMIN_HOME_URI: ${{ vars.ADMIN_HOME_URI }}
-        run: |
-          set -euo pipefail
-          # Only the deploy account has the forced command: with another one,
-          # the values would reach a shell
-          if [ "$SSH_USER" != deploy ]; then
-            echo "::error::AWS_USERNAME must be deploy (environment production)"
-            exit 1
-          fi
-          if [ -z "$SSH_HOST_KEY" ]; then
-            echo "::error::VARIAMOS_SSH_KNOWN_HOSTS is not set (environment production)"
-            exit 1
-          fi
-          d=$(mktemp -d)
-          trap 'rm -rf "$d"' EXIT
-          printf '%s\n' "$SSH_KEY" > "$d/key"
-          chmod 600 "$d/key"
-          # The host key is checked: no address in the file, an alias instead
-          printf 'variamos-production %s\n' "$SSH_HOST_KEY" > "$d/known_hosts"
-          # Every value in base64: several lines, quotes and $ arrive as is.
-          # The file is complete before the call: a missing value stops here,
-          # and bin/deploy never receives part of the values.
-          for n in GITHUB_TOKEN GITHUB_APP_ID GITHUB_PRIVATE_KEY \
-            GITHUB_MANAGED_REPOS GOOGLE_CLIENT_ID GOOGLE_REDIRECT_URI \
-            LOGIN_REDIRECT_URI HOME_REDIRECT_URI SMTP_PASSWORD SMTP_USER \
-            SMTP_HOST SMTP_PORT SMTP_FROM ADMIN_HOME_URI; do
-            v="V_$n"
-            if [ -z "${!v}" ]; then missing="${missing:-} $n"; continue; fi
-            printf '%s:base64=%s\n' "$n" "$(printf '%s' "${!v}" | base64 -w0)"
-          done > "$d/values"
-          if [ -n "${missing:-}" ]; then
-            echo "::error::no GitHub value for:$missing; nothing is deployed"
-            exit 1
-          fi
-          ssh -i "$d/key" -o IdentitiesOnly=yes -o BatchMode=yes \
-            -o HostKeyAlias=variamos-production \
-            -o UserKnownHostsFile="$d/known_hosts" -o StrictHostKeyChecking=yes \
-            -o ServerAliveInterval=30 "$SSH_USER@$SSH_HOST" \
-            sudo /opt/variamos/bin/deploy variamos_ms_admin < "$d/values"
-
-      # bin/deploy already waited for a healthy container; this checks the
-      # public route through nginx. A failure here leaves the run red without
-      # rollback: the container is healthy, look at nginx first.
-      - name: Check the deployed service answers
-        env:
-          HEALTH_URL: https://app.variamos.com/variamos_ms_admin/health
-          SERVICE_NAME: variamos_ms_admin
-        run: |
-          deadline=$(( $(date +%s) + 300 ))
-          while :; do
-            body=$(curl -sS --max-time 10 "$HEALTH_URL" || true)
-            if echo "$body" | jq -e --arg name "$SERVICE_NAME" \
-              '.serviceName == $name and .status == "UP"' >/dev/null 2>&1; then
-              echo "$SERVICE_NAME is UP: $(echo "$body" | jq -c '{status, version, uptimeSeconds}')"
-              exit 0
-            fi
-            if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "::error::$SERVICE_NAME did not answer UP through nginx within 5 minutes"
-              echo "Last answer: $(echo "$body" | head -c 500)"
-              exit 1
-            fi
-            sleep 10
-          done
+  deploy:
+    uses: variamosple/.github/.github/workflows/deploy.yml@59d859bc99c59bdfa4282e9940cdcc8a526a598c # v2.2
+    with:
+      image: variamos_ms_admin
+      service: variamos_ms_admin
+      scan: block
+      health-url: https://app.variamos.com/variamos_ms_admin/health
+      health-name: variamos_ms_admin
+      # The commit, given by /health once the Dockerfile reads it (EV-148,
+      # INF-10; until then the argument is unused)
+      build-args: |
+        GIT_SHA=${{ github.sha }}
+    secrets:
+      ACRUSERNAME_DOKCERHUB: ${{ secrets.ACRUSERNAME_DOKCERHUB }}
+      ACRUSERPASSWORD_DOKCERHUB: ${{ secrets.ACRUSERPASSWORD_DOKCERHUB }}
+      AWS_HOST: ${{ secrets.AWS_HOST }}
+      VARIAMOS_AWS_PEM: ${{ secrets.VARIAMOS_AWS_PEM }}
+      # Values of the application layer, under their name in the service
+      # (env/variamos_ms_admin.env.example of variamos_server, ADR-0004),
+      # each through toJSON so that a key on several lines stays on one
+      # line. A value missing on GitHub fails the run before the build.
+      # DB_SCHEMA and NOTIFICATION_SERVICE_URL stay on the server; a name not
+      # sent keeps its value there.
+      DEPLOY_VALUES: |
+        GITHUB_TOKEN=${{ toJSON(secrets.ISSUES_PAT_TOKEN) }}
+        GITHUB_APP_ID=${{ toJSON(vars.ISSUES_BOT_APP_ID) }}
+        GITHUB_PRIVATE_KEY=${{ toJSON(secrets.ISSUES_BOT_PRIVATE_KEY) }}
+        GITHUB_MANAGED_REPOS=${{ toJSON(vars.ISSUES_MANAGED_REPOS) }}
+        GOOGLE_CLIENT_ID=${{ toJSON(vars.REACT_APP_GOOGLE_CLIENT_ID) }}
+        GOOGLE_REDIRECT_URI=${{ toJSON(vars.REACT_APP_GOOGLE_REDIRECT_URI) }}
+        LOGIN_REDIRECT_URI=${{ toJSON(vars.REACT_APP_LOGIN_URL) }}
+        HOME_REDIRECT_URI=${{ toJSON(vars.REACT_APP_HOME_PAGE) }}
+        SMTP_PASSWORD=${{ toJSON(secrets.SMTP_PASSWORD) }}
+        SMTP_USER=${{ toJSON(secrets.SMTP_USER) }}
+        SMTP_HOST=${{ toJSON(vars.SMTP_HOST) }}
+        SMTP_PORT=${{ toJSON(vars.SMTP_PORT) }}
+        SMTP_FROM=${{ toJSON(vars.SMTP_FROM) }}
+        ADMIN_HOME_URI=${{ toJSON(vars.ADMIN_HOME_URI) }}

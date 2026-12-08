@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Checks an image before it is merged or published (SPC-2026-11-18-001, lot
-# Q1), in the CI of the pull requests and in the publish workflow:
+# Checks an image before it is merged (SPC-2026-11-18-001, lot Q1), in the
+# CI of the pull requests. The publish workflow runs the same check in the
+# shared deploy workflow of variamosple/.github (scan: block, same Trivy,
+# same file pattern):
 #   - Trivy: a secret, or a critical flaw that has a fix, fails; the high
 #     flaws that have a fix are shown;
 #   - check-image-files.sh: no environment file and no key in the image.
