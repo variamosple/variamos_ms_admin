@@ -127,11 +127,29 @@ const mfaInput = z
   .max(MFA_INPUT_MAX)
   .refine((value) => value.trim() !== "");
 
-export const mfaPasswordBody = z.object({ password: mfaInput });
+// The proof before the factor changes: the password, or for an account
+// without one the code mailed to it (AUTH-06); exactly one of the two
+const mfaProofFields = {
+  password: mfaInput.optional(),
+  emailCode: mfaInput.optional(),
+};
+const oneProof = (body: { password?: string; emailCode?: string }) =>
+  (body.password === undefined) !== (body.emailCode === undefined);
+const ONE_PROOF = { message: "Give the password or the email code." };
+
+export const mfaProofBody = z
+  .object(mfaProofFields)
+  .refine(oneProof, ONE_PROOF);
 
 export const mfaCodeBody = z.object({ code: mfaInput });
 
-export const mfaDisableBody = z.object({ password: mfaInput, code: mfaInput });
+export const mfaDisableBody = z
+  .object({ ...mfaProofFields, code: mfaInput })
+  .refine(oneProof, ONE_PROOF);
+
+export const mfaEmailCodeBody = z.object({
+  purpose: z.enum(["enrollment", "disable"]),
+});
 
 // The accounts a bug is assigned to (DOC-26); an empty list leaves it to nobody
 export const bugAssigneesBody = z.object({

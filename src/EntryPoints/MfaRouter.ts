@@ -10,24 +10,33 @@ import {
 } from "express";
 import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import logger from "#src/common/logger.js";
+import { maskEmail } from "#src/common/maskEmail.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
+import type { MfaProof } from "#src/Domain/Mfa/Service/MfaProofService.js";
 import type { TrustedDeviceUseCase } from "#src/Domain/Mfa/UseCase/TrustedDeviceUseCase.js";
 import type { UserMfaUseCase } from "#src/Domain/Mfa/UseCase/UserMfaUseCase.js";
 import {
   mfaCodeBody,
   mfaDisableBody,
-  mfaPasswordBody,
+  mfaEmailCodeBody,
+  mfaProofBody,
 } from "./adminRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
-import { mfaFailureLimiter } from "./RateLimits.js";
+import { accountLimiter, mfaFailureLimiter } from "./RateLimits.js";
 import { checkedBody, validBody } from "./requestBody.js";
 
 export const MFA_ROUTE = "/auth/mfa";
 
 /** Longest value accepted for a password or a code. */
 export type PermissionGuard = (permissions: string[]) => RequestHandler;
+
+/** The proof of the body: the mailed code when sent, else the password. */
+const proofOf = (body: { password?: string; emailCode?: string }): MfaProof =>
+  body.emailCode === undefined
+    ? { password: body.password ?? "" }
+    : { emailCode: body.emailCode };
 
 const isGuest = (user: SessionUser) =>
   user.roles?.some((role) => role.toLowerCase() === "guest") ?? false;
@@ -83,18 +92,41 @@ export function createMfaRouter(
     handle("getMfaStatus", (user) => useCase.status("getMfaStatus", user.id)),
   );
 
+  // The proof of an account without a password, mailed to it (AUTH-06)
+  router.post(
+    "/email-code",
+    requirePermissions(["my-account::update"]),
+    accountLimiter("sendMfaEmailCode", "mfaEmailCodePerAccount"),
+    validBody(mfaEmailCodeBody, "sendMfaEmailCode"),
+    handle("sendMfaEmailCode", async (user, req) => {
+      const response = await useCase.sendEmailCode(
+        "sendMfaEmailCode",
+        user.id,
+        checkedBody(mfaEmailCodeBody, req).purpose,
+      );
+      // The page shows where the code went, never the whole address
+      if (response.data) {
+        response.data = {
+          ...response.data,
+          sentTo: maskEmail(response.data.sentTo),
+        };
+      }
+      return response;
+    }),
+  );
+
   router.post(
     "/enrollment",
     requirePermissions(["my-account::update"]),
     // After the limiter: a refused body counts as a failure, as before
     failureLimiter,
-    validBody(mfaPasswordBody, "startMfaEnrollment"),
+    validBody(mfaProofBody, "startMfaEnrollment"),
     handle("startMfaEnrollment", (user, req) =>
       useCase.startEnrollment(
         "startMfaEnrollment",
         user.id,
         user.email,
-        checkedBody(mfaPasswordBody, req).password,
+        proofOf(checkedBody(mfaProofBody, req)),
       ),
     ),
   );
@@ -119,8 +151,8 @@ export function createMfaRouter(
     failureLimiter,
     validBody(mfaDisableBody, "disableMfa"),
     handle("disableMfa", (user, req) => {
-      const { password, code } = checkedBody(mfaDisableBody, req);
-      return useCase.disable("disableMfa", user.id, password, code);
+      const body = checkedBody(mfaDisableBody, req);
+      return useCase.disable("disableMfa", user.id, proofOf(body), body.code);
     }),
   );
 

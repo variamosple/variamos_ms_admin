@@ -10,6 +10,7 @@ import {
   BackupAlertsInstance,
   ServiceAlertsInstance,
 } from "./CompositionAlerts.js";
+import { MfaUseCasesInstance } from "./CompositionMfa.js";
 import {
   AccessHierarchyRepositoryInstance,
   AccountPasswordServiceInstance,
@@ -32,8 +33,6 @@ import {
 } from "./CompositionRepositories.js";
 import { JournalReaderRepositoryImpl } from "./DataProviders/Activity/JournalReaderRepository.js";
 import { ScheduledConfigurationChangeRepositoryImpl } from "./DataProviders/Configuration/ScheduledConfigurationChangeRepository.js";
-import { TrustedDeviceRepositoryImpl } from "./DataProviders/Mfa/TrustedDeviceRepository.js";
-import { UserMfaRepositoryImpl } from "./DataProviders/Mfa/UserMfaRepository.js";
 import { NotificationRecipientDirectory } from "./DataProviders/Notification/NotificationRecipientDirectory.js";
 import { RecentResults } from "./DataProviders/RecentResults.js";
 import { AccountCountryRepositoryImpl } from "./DataProviders/User/AccountCountryRepository.js";
@@ -56,11 +55,6 @@ import { ScheduledConfigurationChangeUseCase } from "./Domain/Configuration/UseC
 import { RequestModel } from "./Domain/Core/Entity/RequestModel.js";
 import { CountriesQueryUseCase } from "./Domain/Countries/UseCase/CountriesQueryUseCase.js";
 import { MetricsQueryUseCase } from "./Domain/Metrics/UseCase/MetricsQueryUseCase.js";
-import { PendingMfaSignIns } from "./Domain/Mfa/Service/PendingMfaSignIns.js";
-import { MfaResetUseCase } from "./Domain/Mfa/UseCase/MfaResetUseCase.js";
-import { MfaSignInUseCase } from "./Domain/Mfa/UseCase/MfaSignInUseCase.js";
-import { TrustedDeviceUseCase } from "./Domain/Mfa/UseCase/TrustedDeviceUseCase.js";
-import { UserMfaUseCase } from "./Domain/Mfa/UseCase/UserMfaUseCase.js";
 import { boundedHealthCheckIntervalMs } from "./Domain/MicroService/Entity/HealthCheckInterval.js";
 import { MicroServiceManagementUseCase } from "./Domain/MicroService/UseCase/MicroServiceManagementUseCase.js";
 import { MicroServiceQueryUseCase } from "./Domain/MicroService/UseCase/MicroServiceQueryUseCase.js";
@@ -97,10 +91,6 @@ import {
   followHealthCheckInterval,
   HEALTH_CHECKS_TIMEOUT_MS,
 } from "./Infrastructure/Scheduling/BackgroundJobs.js";
-import {
-  AesGcmSecretCipher,
-  parseEncryptionKey,
-} from "./Infrastructure/Security/AesGcmSecretCipher.js";
 import { DiskStorageServiceInstance } from "./Infrastructure/Storage/DiskStorageService.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "./Infrastructure/VariamosORM.js";
 import { webSettingsFromEnv } from "./webSettings.js";
@@ -171,43 +161,6 @@ const productionUserManagementUseCase = new UserManagementUseCase(
   JetLogger,
   PasswordPolicyServiceInstance,
 );
-
-// Two-factor authentication (SPC-2026-10-17-001); off without a valid key
-// (a malformed key is reported, or stops production: checkSecrets)
-const mfaEncryptionKey = parseEncryptionKey(
-  EnvVars.Auth.APP.MFA_ENCRYPTION_KEY,
-);
-const userMfaRepository = new UserMfaRepositoryImpl(VARIAMOS_ORM, DB_SCHEMA);
-const mfaSecretCipher = new AesGcmSecretCipher(mfaEncryptionKey);
-const productionUserMfaUseCase = new UserMfaUseCase({
-  mfaRepository: userMfaRepository,
-  passwordCheck: AccountPasswordServiceInstance,
-  cipher: mfaSecretCipher,
-  logger: JetLogger,
-});
-// Browsers where the user chose not to be asked the code (lot 6)
-const productionTrustedDeviceUseCase = new TrustedDeviceUseCase(
-  new TrustedDeviceRepositoryImpl(VARIAMOS_ORM, DB_SCHEMA),
-  ConfigurationRepositoryInstance,
-  JetLogger,
-);
-// The code asked after the password, for accounts with a second factor
-const productionMfaSignInUseCase = new MfaSignInUseCase({
-  mfaRepository: userMfaRepository,
-  mfaUseCase: productionUserMfaUseCase,
-  cipher: mfaSecretCipher,
-  pending: new PendingMfaSignIns(),
-  trustedDevices: productionTrustedDeviceUseCase,
-  logger: JetLogger,
-});
-// An administrator turns off the second factor of an account that lost it
-const productionMfaResetUseCase = new MfaResetUseCase({
-  mfaRepository: userMfaRepository,
-  userRepository: UserRepositoriesInstance.accounts,
-  mailService: MailServiceInstance,
-  journal: WatchedActivityJournal,
-  logger: JetLogger,
-});
 
 const productionUserQueryUseCase = new UserQueryUseCase(
   UserRepositoriesInstance.accounts,
@@ -434,12 +387,7 @@ export const productionRouterDependencies: BaseRouterDependencies = {
     query: productionRoleQueryUseCase,
     permission: productionRolePermissionUseCase,
   },
-  mfa: {
-    user: productionUserMfaUseCase,
-    signIn: productionMfaSignInUseCase,
-    reset: productionMfaResetUseCase,
-    trustedDevices: productionTrustedDeviceUseCase,
-  },
+  mfa: MfaUseCasesInstance,
   notifications: {
     accessTokenIssuer: productionNotificationAccessTokenIssuer,
     dispatch: productionNotificationDispatchUseCase,
