@@ -2,6 +2,7 @@ import { mock } from "vitest-mock-extended";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { ISecretCipher } from "#src/Domain/Core/Secret/ISecretCipher.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
+import type { MailOutcome } from "#src/Domain/Mail/IMailService.js";
 import { hashRecoveryCode } from "#src/Domain/Mfa/Entity/RecoveryCodes.js";
 import {
   base32Decode,
@@ -13,6 +14,9 @@ import type {
   IUserMfaRepository,
   UserMfaRecord,
 } from "#src/Domain/Mfa/Repository/IUserMfaRepository.js";
+import { MfaEmailCodes } from "#src/Domain/Mfa/Service/MfaEmailCodes.js";
+import { MfaProofService } from "#src/Domain/Mfa/Service/MfaProofService.js";
+import type { PasswordAccount } from "#src/Domain/User/IUserSignInRepository.js";
 import { UserMfaUseCase } from "./UserMfaUseCase.js";
 
 /** Behaves as the SQL repository does, in memory. */
@@ -79,24 +83,66 @@ const fakeCipher = (available = true): ISecretCipher => ({
   },
 });
 
-const PASSWORD = "Right-pass-1";
+const RIGHT_PASSWORD = "Right-pass-1";
+const PASSWORD = { password: RIGHT_PASSWORD };
 const USER = "user-1";
+const GOOGLE_USER = "user-google";
+
+/** An open account, with a password or (a Google account) without one. */
+const accountOf = (id: string, passwordHash: string | null) =>
+  ({
+    user: {
+      id,
+      email: `${id}@example.test`,
+      isEnabled: true,
+      isDeleted: false,
+    },
+    passwordHash,
+  }) as unknown as PasswordAccount;
 
 describe("UserMfaUseCase", () => {
   let now: number;
   let repository: InMemoryUserMfaRepository;
   let useCase: UserMfaUseCase;
-  const userRepository = {
+  let proof: MfaProofService;
+  let codes: MfaEmailCodes;
+  const mailService = {
+    sendMfaEmailCodeMail: vi.fn(
+      async (
+        _to: string,
+        _code: string,
+        _step: string,
+        _validForMs: number,
+      ): Promise<MailOutcome> => "sent",
+    ),
+  };
+  const passwordCheck = {
     verifyPassword: async (_userId: string, password: string) =>
-      password === PASSWORD,
+      password === RIGHT_PASSWORD,
+  };
+  const accounts = {
+    findPasswordAccount: async (by: { email: string } | { id: string }) => {
+      if (!("id" in by)) return null;
+      if (by.id === GOOGLE_USER) return accountOf(by.id, null);
+      return accountOf(by.id, "$2b$hash");
+    },
   };
 
   beforeEach(() => {
     now = 1_800_000_000_000;
+    mailService.sendMfaEmailCodeMail.mockClear();
     repository = new InMemoryUserMfaRepository();
+    codes = new MfaEmailCodes(() => now);
+    proof = new MfaProofService({
+      accounts,
+      passwordCheck,
+      codes,
+      mailService,
+      logger: mock<ILogger>(),
+    });
     useCase = new UserMfaUseCase({
       mfaRepository: repository,
-      passwordCheck: userRepository,
+      proof,
       cipher: fakeCipher(),
       logger: mock<ILogger>(),
       now: () => now,
@@ -112,7 +158,7 @@ describe("UserMfaUseCase", () => {
     const started = await useCase.startEnrollment(
       "t",
       USER,
-      "ana@example.com",
+      "ana@example.test",
       PASSWORD,
     );
     const secret = base32Decode(started.data?.secret ?? "");
@@ -129,6 +175,7 @@ describe("UserMfaUseCase", () => {
       available: true,
       enabled: false,
       recoveryCodesRemaining: 0,
+      proof: "password",
     });
   });
 
@@ -136,12 +183,12 @@ describe("UserMfaUseCase", () => {
     const started = await useCase.startEnrollment(
       "t",
       USER,
-      "ana@example.com",
+      "ana@example.test",
       PASSWORD,
     );
     expect(started.errorCode).toBeUndefined();
     expect(started.data?.otpauthUri).toMatch(
-      /^otpauth:\/\/totp\/VariaMos:ana%40example\.com\?secret=[A-Z2-7]{32}&issuer=VariaMos/,
+      /^otpauth:\/\/totp\/VariaMos:ana%40example\.test\?secret=[A-Z2-7]{32}&issuer=VariaMos/,
     );
     expect((await useCase.status("t", USER)).data?.enabled).toBe(false);
 
@@ -157,6 +204,7 @@ describe("UserMfaUseCase", () => {
       available: true,
       enabled: true,
       recoveryCodesRemaining: 10,
+      proof: "password",
     });
   });
 
@@ -178,8 +226,8 @@ describe("UserMfaUseCase", () => {
     const started = await useCase.startEnrollment(
       "t",
       USER,
-      "ana@example.com",
-      "wrong",
+      "ana@example.test",
+      { password: "wrong" },
     );
 
     expect(started.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
@@ -187,7 +235,7 @@ describe("UserMfaUseCase", () => {
   });
 
   it("refuses a wrong first code and keeps the enrollment pending", async () => {
-    await useCase.startEnrollment("t", USER, "ana@example.com", PASSWORD);
+    await useCase.startEnrollment("t", USER, "ana@example.test", PASSWORD);
 
     const confirmed = await useCase.confirmEnrollment("t", USER, "000000");
 
@@ -208,7 +256,7 @@ describe("UserMfaUseCase", () => {
     const again = await useCase.startEnrollment(
       "t",
       USER,
-      "ana@example.com",
+      "ana@example.test",
       PASSWORD,
     );
 
@@ -225,7 +273,7 @@ describe("UserMfaUseCase", () => {
     const again = await useCase.startEnrollment(
       "t",
       USER,
-      "ana@example.com",
+      "ana@example.test",
       PASSWORD,
     );
 
@@ -238,7 +286,7 @@ describe("UserMfaUseCase", () => {
     const started = await useCase.startEnrollment(
       "t",
       USER,
-      "ana@example.com",
+      "ana@example.test",
       PASSWORD,
     );
     const code = totpCode(
@@ -336,7 +384,7 @@ describe("UserMfaUseCase", () => {
         await useCase.disable(
           "t",
           USER,
-          "wrong",
+          { password: "wrong" },
           totpCode(secret, totpStep(now)),
         )
       ).message,
@@ -363,14 +411,14 @@ describe("UserMfaUseCase", () => {
   it("is unavailable without an encryption key", async () => {
     const withoutKey = new UserMfaUseCase({
       mfaRepository: repository,
-      passwordCheck: userRepository,
+      proof,
       cipher: fakeCipher(false),
       logger: mock<ILogger>(),
     });
 
     expect((await withoutKey.status("t", USER)).data?.available).toBe(false);
     expect(
-      (await withoutKey.startEnrollment("t", USER, "a@b.c", PASSWORD))
+      (await withoutKey.startEnrollment("t", USER, "a@example.test", PASSWORD))
         .errorCode,
     ).toBe(DomainErrorCodes.UNAVAILABLE);
     expect(repository.factors.size).toBe(0);
@@ -385,5 +433,182 @@ describe("UserMfaUseCase", () => {
 
     expect(status.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
     expect(status.message).toBe("Internal server error");
+  });
+
+  describe("an account without a password (AUTH-06)", () => {
+    /** The code of the last mail sent. */
+    const mailedCode = () =>
+      mailService.sendMfaEmailCodeMail.mock.calls.at(-1)?.[1] as string;
+
+    const sendCode = (purpose: "enrollment" | "disable") =>
+      useCase.sendEmailCode("t", GOOGLE_USER, purpose);
+
+    const enrollByMail = async () => {
+      await sendCode("enrollment");
+      const started = await useCase.startEnrollment(
+        "t",
+        GOOGLE_USER,
+        "g@example.test",
+        { emailCode: mailedCode() },
+      );
+      const secret = base32Decode(started.data?.secret ?? "");
+      await useCase.confirmEnrollment(
+        "t",
+        GOOGLE_USER,
+        totpCode(secret, totpStep(now)),
+      );
+      return secret;
+    };
+
+    it("says the proof is a mailed code", async () => {
+      expect((await useCase.status("t", GOOGLE_USER)).data?.proof).toBe(
+        "email",
+      );
+    });
+
+    it("mails an eight-digit code to the address of the account", async () => {
+      const sent = await sendCode("enrollment");
+
+      expect(sent.data).toEqual({
+        sentTo: `${GOOGLE_USER}@example.test`,
+        validForSeconds: 600,
+      });
+      expect(mailService.sendMfaEmailCodeMail).toHaveBeenCalledWith(
+        `${GOOGLE_USER}@example.test`,
+        expect.stringMatching(/^\d{8}$/),
+        "enrollment",
+        600_000,
+      );
+    });
+
+    it("turns the factor on with the mailed code, which then stops working", async () => {
+      await sendCode("enrollment");
+      const code = mailedCode();
+
+      const started = await useCase.startEnrollment(
+        "t",
+        GOOGLE_USER,
+        "g@example.test",
+        { emailCode: code },
+      );
+
+      expect(started.errorCode).toBeUndefined();
+      expect(codes.verify(GOOGLE_USER, "enrollment", code)).toBe(false);
+    });
+
+    it("explains that a password cannot be the proof", async () => {
+      const started = await useCase.startEnrollment(
+        "t",
+        GOOGLE_USER,
+        "g@example.test",
+        { password: "anything" },
+      );
+
+      expect(started.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+      expect(started.message).toBe(
+        "This account has no password: ask for a code by email instead.",
+      );
+      expect(repository.factors.size).toBe(0);
+    });
+
+    it("refuses a wrong, expired or other-step code", async () => {
+      await sendCode("enrollment");
+      const code = mailedCode();
+      const start = (emailCode: string) =>
+        useCase.startEnrollment("t", GOOGLE_USER, "g@example.test", {
+          emailCode,
+        });
+
+      expect((await start("00000000")).message).toBe(
+        "The email code is incorrect or expired.",
+      );
+      expect(
+        (await useCase.disable("t", GOOGLE_USER, { emailCode: code }, "1"))
+          .message,
+      ).toBe("The email code is incorrect or expired.");
+      now += 10 * 60 * 1000;
+      expect((await start(code)).errorCode).toBe(
+        DomainErrorCodes.INVALID_INPUT,
+      );
+      expect(repository.factors.size).toBe(0);
+    });
+
+    it("turns the factor off with a new mailed code and a code from the app", async () => {
+      const secret = await enrollByMail();
+      nextStep();
+      await sendCode("disable");
+      const emailCode = mailedCode();
+
+      // A wrong code from the app does not cost the mailed code
+      expect(
+        (await useCase.disable("t", GOOGLE_USER, { emailCode }, "000000"))
+          .message,
+      ).toBe("The code is incorrect.");
+      const disabled = await useCase.disable(
+        "t",
+        GOOGLE_USER,
+        { emailCode },
+        totpCode(secret, totpStep(now)),
+      );
+
+      expect(disabled.errorCode).toBeUndefined();
+      expect((await useCase.status("t", GOOGLE_USER)).data?.enabled).toBe(
+        false,
+      );
+      expect(codes.verify(GOOGLE_USER, "disable", emailCode)).toBe(false);
+    });
+
+    it("does not accept the enrollment code to turn the factor off", async () => {
+      const secret = await enrollByMail();
+      await sendCode("enrollment");
+      nextStep();
+
+      expect(
+        (
+          await useCase.disable(
+            "t",
+            GOOGLE_USER,
+            { emailCode: mailedCode() },
+            totpCode(secret, totpStep(now)),
+          )
+        ).message,
+      ).toBe("The email code is incorrect or expired.");
+    });
+
+    it("sends nothing when the step has nothing to do", async () => {
+      expect((await sendCode("disable")).message).toBe(
+        "Two-factor authentication is not on.",
+      );
+      await enrollByMail();
+      mailService.sendMfaEmailCodeMail.mockClear();
+
+      expect((await sendCode("enrollment")).errorCode).toBe(
+        DomainErrorCodes.DUPLICATE_ENTITY,
+      );
+      expect(mailService.sendMfaEmailCodeMail).not.toHaveBeenCalled();
+    });
+
+    it("drops the code when the mail is lost", async () => {
+      mailService.sendMfaEmailCodeMail.mockResolvedValueOnce("abandoned");
+
+      const sent = await sendCode("enrollment");
+
+      expect(sent.errorCode).toBe(DomainErrorCodes.UNAVAILABLE);
+      expect(codes.verify(GOOGLE_USER, "enrollment", mailedCode())).toBe(false);
+    });
+  });
+
+  it("keeps the password as the proof of an account that has one", async () => {
+    const sent = await useCase.sendEmailCode("t", USER, "enrollment");
+
+    expect(sent.message).toBe("This account confirms with its password.");
+    expect(mailService.sendMfaEmailCodeMail).not.toHaveBeenCalled();
+    expect(
+      (
+        await useCase.startEnrollment("t", USER, "ana@example.test", {
+          emailCode: "12345678",
+        })
+      ).message,
+    ).toBe("This account confirms with its password.");
   });
 });

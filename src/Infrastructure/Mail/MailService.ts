@@ -245,6 +245,32 @@ export class MailServiceImpl implements IMailService {
   }
 
   /**
+   * Mails the code an account without a password gives to turn its second
+   * factor on or off (AUTH-06)
+   */
+  public async sendMfaEmailCodeMail(
+    to: string,
+    code: string,
+    step: "enrollment" | "disable",
+    validForMs: number,
+  ): Promise<MailOutcome> {
+    const action = step === "enrollment" ? "turn on" : "turn off";
+    const subject = "VariaMos - Your confirmation code";
+    const html = renderMail(`
+            <h2 style="color: #212529; font-size: 20px; margin-top: 0; font-weight: 600;">Hello,</h2>
+            <p style="font-size: 15px; line-height: 1.6; color: #495057;">
+              Use this code to ${action} two-factor authentication on your <strong>VariaMos</strong> account. It is valid for <strong>${describeDuration(validForMs)}</strong> and works once:
+            </p>
+            <p style="text-align: center; margin: 30px 0; font-size: 28px; font-weight: 700; letter-spacing: 6px; color: #212529;">${escapeHtml(code)}</p>
+            <p style="font-size: 15px; line-height: 1.6; color: #495057;">
+              If you did not ask for it, you can ignore this email: your account has not changed. The request came from a session open on your account, so you may also want to sign out of the devices you do not use.
+            </p>
+
+`);
+    return await this.sendMailOutcome(to, subject, html);
+  }
+
+  /**
    * Tells the owner of an address that someone tried to create an account
    * with it
    */
