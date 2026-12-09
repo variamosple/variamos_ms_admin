@@ -4,6 +4,7 @@ import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { errorName } from "#src/Domain/Core/Error/errorMessage.js";
+import { epochSecondsOf } from "#src/Domain/Session/SessionLimits.js";
 import { accountRefusalOf } from "#src/Domain/User/Entity/AccountAccess.js";
 import {
   type PasswordUpdate,
@@ -15,6 +16,7 @@ import type {
 } from "#src/Domain/User/IUserPasswordRepository.js";
 import type { IPasswordHasher } from "#src/Domain/User/Service/IPasswordHasher.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
+import { cutSessions } from "../Session/SessionCutoffRepository.js";
 import { UserModel } from "./User.js";
 
 /** Passwords: changed by their owner, or reset with a single-use token. */
@@ -69,6 +71,7 @@ export class UserPasswordRepositoryImpl implements IUserPasswordRepository {
         );
         await this.forgetTrustedDevices(String(dbUser.id), transaction);
         await this.closeResetLinks(String(dbUser.id), transaction);
+        await this.endSessions(String(dbUser.id), transaction);
       });
     } catch (error) {
       logger.err("Error in updateUserPassword:");
@@ -109,6 +112,23 @@ export class UserPasswordRepositoryImpl implements IUserPasswordRepository {
       `UPDATE "${DB_SCHEMA}"."password_reset_tokens" SET "used_at" = NOW()
        WHERE "user_id" = :userId AND "used_at" IS NULL`,
       { replacements: { userId }, transaction },
+    );
+  }
+
+  /**
+   * A new password ends every session of the account opened before it
+   * (EV-163, ADR-0139). The browser that changed its own password gets a
+   * new token afterwards, of this second or a later one: it is kept.
+   */
+  private async endSessions(
+    userId: string,
+    transaction: Transaction,
+  ): Promise<void> {
+    await cutSessions(
+      VARIAMOS_ORM,
+      DB_SCHEMA,
+      { userId, atSeconds: epochSecondsOf(Date.now()) },
+      transaction,
     );
   }
 
@@ -240,6 +260,7 @@ export class UserPasswordRepositoryImpl implements IUserPasswordRepository {
       );
       await this.forgetTrustedDevices(userId, transaction);
       await this.closeResetLinks(userId, transaction);
+      await this.endSessions(userId, transaction);
 
       await transaction.commit();
       return "reset";

@@ -10,7 +10,12 @@ import {
 import cookieParser from "cookie-parser";
 import express from "express";
 import request from "supertest";
-import { canRenewSession, renewableSession } from "./renewableSession.js";
+import { SESSION_MAX_AGE_SECONDS } from "#src/Domain/Session/SessionLimits.js";
+import {
+  canRenewSession,
+  renewableSession,
+  renewalRefusalOf,
+} from "./renewableSession.js";
 
 const MINUTE_MS = 60 * 1000;
 // Shorter than in production: the session lives 15 minutes, its cookie 1 h
@@ -45,6 +50,47 @@ describe("canRenewSession", () => {
 
   it("refuses a token without issue time", () => {
     expect(canRenewSession(undefined, COOKIE_MAX_AGE_MS, 0)).toBe(false);
+  });
+});
+
+describe("renewalRefusalOf (EV-163)", () => {
+  const signIn = 1_000_000;
+  const now = (signIn + SESSION_MAX_AGE_SECONDS) * 1000;
+
+  it("renews within the cookie lifetime and the maximum age", () => {
+    expect(
+      renewalRefusalOf(
+        { iat: now / 1000 - 60, auth_time: signIn },
+        COOKIE_MAX_AGE_MS,
+        now,
+      ),
+    ).toBeNull();
+  });
+
+  it("refuses a session signed in more than 7 days ago", () => {
+    expect(
+      renewalRefusalOf(
+        { iat: now / 1000 - 60, auth_time: signIn },
+        COOKIE_MAX_AGE_MS,
+        now + 1,
+      ),
+    ).toBe("session-too-old");
+  });
+
+  it("refuses first a session past its cookie lifetime", () => {
+    expect(
+      renewalRefusalOf(
+        { iat: signIn, auth_time: signIn },
+        COOKIE_MAX_AGE_MS,
+        now,
+      ),
+    ).toBe("session-expired");
+  });
+
+  it("renews a token without auth_time", () => {
+    expect(
+      renewalRefusalOf({ iat: now / 1000 - 60 }, COOKIE_MAX_AGE_MS, now),
+    ).toBeNull();
   });
 });
 
@@ -107,6 +153,39 @@ describe("renewableSession (ADM-N19)", () => {
 
     expect(response.status).toBe(401);
     expect(response.body.errorCode).toBe("UNAUTHORIZED_ACCESS");
+  });
+
+  it("refuses a session signed in more than 7 days ago (EV-163)", async () => {
+    const signedIn =
+      Math.floor(start.getTime() / 1000) - SESSION_MAX_AGE_SECONDS;
+    const token = (await createJwt(sessionUser, undefined, {
+      authTime: signedIn,
+    })) as string;
+    vi.setSystemTime(start.getTime() + 16 * MINUTE_MS);
+
+    const response = await request(appBehind())
+      .get("/probe")
+      .set("Cookie", `authToken=${token}`);
+
+    expect(response.status).toBe(401);
+    expect(response.body.data).toEqual({ reason: "session-too-old" });
+  });
+
+  it("tells a session cut by its account that it has ended (EV-163)", async () => {
+    const app = express();
+    app.use(cookieParser());
+    app.use((_req, res, next) => {
+      res.locals.sessionEnded = true;
+      next();
+    });
+    app.get("/probe", renewableSession(COOKIE_MAX_AGE_MS), (_req, res) => {
+      res.json({});
+    });
+
+    const response = await request(app).get("/probe");
+
+    expect(response.status).toBe(401);
+    expect(response.body.data).toEqual({ reason: "session-ended" });
   });
 
   it("refuses a forged or missing session", async () => {

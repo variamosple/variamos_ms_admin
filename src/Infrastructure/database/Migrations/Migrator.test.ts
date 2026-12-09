@@ -511,6 +511,7 @@ describe("createMigrator", () => {
       "0039-foreign-key-indexes",
       "0040-activity-logs-permission",
       "0041-user-email-lower-unique",
+      "0042-user-session-cutoff",
     ]);
   });
 });

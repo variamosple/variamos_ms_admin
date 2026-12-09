@@ -31,6 +31,7 @@ import { MicroServiceRepositoryImpl } from "./DataProviders/MicroService/MicroSe
 import { PermissionRepositoryImpl } from "./DataProviders/Permission/PermissionRepository.js";
 import { RolePermissionRepositoryImpl } from "./DataProviders/Role/RolePermissionRepository.js";
 import { RoleRepositoryImpl } from "./DataProviders/Role/RoleRepository.js";
+import { SessionCutoffRepositoryImpl } from "./DataProviders/Session/SessionCutoffRepository.js";
 import { GuestSecretRepositoryImpl } from "./DataProviders/User/GuestSecretRepository.js";
 import { UserPasswordRepositoryImpl } from "./DataProviders/User/UserPasswordRepository.js";
 import { UserRepositoryImpl } from "./DataProviders/User/UserRepository.js";
@@ -140,6 +141,8 @@ export const UserRepositoriesInstance = {
   accounts: new UserRepositoryImpl(),
   signIn: new UserSignInRepositoryImpl(PasswordHasherInstance),
   passwords: new UserPasswordRepositoryImpl(PasswordHasherInstance),
+  // Table user_session_cutoff (EV-163, ADR-0139)
+  sessions: new SessionCutoffRepositoryImpl(VARIAMOS_ORM, DB_SCHEMA),
 } satisfies UserRepositories;
 // Whether a password opens an account: decided in the domain (EV-98)
 export const AccountPasswordServiceInstance = new AccountPasswordService(

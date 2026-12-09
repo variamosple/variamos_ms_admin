@@ -50,6 +50,7 @@ import {
   checkLogsSessionAgain,
 } from "./EntryPoints/ContainerLogsWebSocket.js";
 import { createBaseRouter } from "./EntryPoints/index.js";
+import { isCutSession } from "./EntryPoints/sessionCutoff.js";
 import { checkSessionSigning } from "./EntryPoints/sessionSigningCheck.js";
 import { startJournalPurge } from "./Infrastructure/Activity/JournalPurge.js";
 import {
@@ -232,10 +233,17 @@ const server = app.listen(EnvVars.Port, async () => {
 
 const containerLogsSockets = attachContainerLogsWebSocket(server, {
   isAllowedOrigin,
-  checkAccess: (token) =>
-    validateRolesAndPermissions(token, [CONTAINER_LOGS_PERMISSION]),
-  checkSessionAgain: (accountId) =>
-    checkLogsSessionAgain(productionRouterDependencies.users.query, accountId),
+  // A session cut by its account opens no socket; an open socket ends at
+  // its next check once its session is cut or past 7 days (EV-163)
+  checkAccess: async (token) =>
+    (await isCutSession(productionRouterDependencies.sessionCutoffs, token))
+      ? { errorCode: 401 }
+      : validateRolesAndPermissions(token, [CONTAINER_LOGS_PERMISSION]),
+  checkSessionAgain: (accountId, times) =>
+    checkLogsSessionAgain(productionRouterDependencies.users.query, accountId, {
+      times,
+      cutoffs: productionRouterDependencies.sessionCutoffs,
+    }),
   watchLogs: (request) =>
     productionMicroServiceQueryUseCase.watchMicroServiceLogs(request),
 });

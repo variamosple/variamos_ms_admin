@@ -66,6 +66,7 @@ import {
   DuplicateAddressesError,
   USER_EMAIL_INDEX,
 } from "./0041-user-email-lower-unique.js";
+import { USER_SESSION_CUTOFF_TABLE } from "./0042-user-session-cutoff.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 import {
   ADMIN_MIGRATIONS,
@@ -195,6 +196,7 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
         USER_DISPLAY_PREFERENCES_TABLE,
         KNOWN_DEVICES_TABLE,
         GUEST_SECRET_TABLE,
+        USER_SESSION_CUTOFF_TABLE,
       ].sort((a, b) => a.localeCompare(b)),
     );
   });
@@ -315,6 +317,7 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
       USER_DISPLAY_PREFERENCES_TABLE,
       KNOWN_DEVICES_TABLE,
       GUEST_SECRET_TABLE,
+      USER_SESSION_CUTOFF_TABLE,
     ]);
     expect({
       ...(after as object),

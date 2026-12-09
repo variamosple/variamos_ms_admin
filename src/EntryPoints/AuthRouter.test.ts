@@ -83,6 +83,7 @@ const noMfaSignIn = {
 
 import type { IAccessJournal } from "#src/Domain/Activity/IAccessJournal.js";
 import type { IActivityJournal } from "#src/Domain/Activity/IActivityJournal.js";
+import type { ISessionCutoffRepository } from "#src/Domain/Session/ISessionCutoffRepository.js";
 import { webSettingsFromEnv } from "#src/webSettings.js";
 import type { AuthWebSettings } from "./authWeb.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
@@ -244,6 +245,7 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
         passwords: mock<
           IUserRepository & IUserSignInRepository & IUserPasswordRepository
         >(),
+        sessions: mock<ISessionCutoffRepository>(),
       },
       mock<IActivityJournal>(),
       mock<ILogger>(),
@@ -2587,6 +2589,7 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
       expect(createJwt).toHaveBeenCalledWith(
         expect.objectContaining({ roles: [] }),
         undefined,
+        { authTime: undefined },
       );
     });
 
@@ -3314,10 +3317,12 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
       });
 
       const calls = vi.mocked(hasPermissions).mock.calls;
-      expect(calls).toHaveLength(3);
-      expect(calls[0]?.[0]).toEqual(["my-account::query"]);
-      expect(calls[1]?.[0]).toEqual(["my-account::update"]);
+      expect(calls).toHaveLength(4);
+      // POST /sign-out-everywhere (EV-163), then the account routes
+      expect(calls[0]?.[0]).toEqual(["my-account::update"]);
+      expect(calls[1]?.[0]).toEqual(["my-account::query"]);
       expect(calls[2]?.[0]).toEqual(["my-account::update"]);
+      expect(calls[3]?.[0]).toEqual(["my-account::update"]);
     });
 
     it("should handle local redirect origin containing fallback hostname but is actually external (Line 43)", async () => {

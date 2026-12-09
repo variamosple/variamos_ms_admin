@@ -23,6 +23,7 @@ import type { IRolePermissionRepository } from "#src/Domain/Role/Repository/IRol
 import type { IRoleRepository } from "#src/Domain/Role/Repository/IRoleRepository.js";
 import { RoleManagementUseCase } from "#src/Domain/Role/UseCase/RoleManagementUseCase.js";
 import { RolePermissionUseCase } from "#src/Domain/Role/UseCase/RolePermissionUseCase.js";
+import type { ISessionCutoffRepository } from "#src/Domain/Session/ISessionCutoffRepository.js";
 import { User } from "#src/Domain/User/Entity/User.js";
 import { UserRole } from "#src/Domain/User/Entity/UserRole.js";
 import type { IUserPasswordRepository } from "#src/Domain/User/IUserPasswordRepository.js";
@@ -58,7 +59,11 @@ const users = (j: Journal) => {
   repo.disableUser.mockResolvedValue(ok());
   repo.deleteUser.mockResolvedValue(ok());
   return new UserManagementUseCase(
-    { accounts: repo, passwords: mock<IUserPasswordRepository>() },
+    {
+      accounts: repo,
+      passwords: mock<IUserPasswordRepository>(),
+      sessions: mock<ISessionCutoffRepository>(),
+    },
     j,
     mock<ILogger>(),
   );
@@ -131,6 +136,7 @@ const mfaReset = (j: Journal) => {
     mfaRepository: mfa,
     userRepository: userRepo,
     mailService: mail,
+    sessions: mock<ISessionCutoffRepository>(),
     journal: j,
     logger: mock<ILogger>(),
   });

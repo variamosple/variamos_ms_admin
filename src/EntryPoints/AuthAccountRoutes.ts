@@ -20,6 +20,7 @@ import {
 } from "./authRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
+import { sessionKeeper } from "./keepSession.js";
 import { passwordChangeLimiter, WRONG_PASSWORD_LOCAL } from "./RateLimits.js";
 import { readBody } from "./requestBody.js";
 
@@ -134,6 +135,11 @@ const updatePassword =
       // Counted by passwordChangeLimiter
       res.locals[WRONG_PASSWORD_LOCAL] =
         response.message === WRONG_CURRENT_PASSWORD;
+      // The other sessions are cut with the password; this browser keeps
+      // its own, with a new token (EV-163, ADR-0139)
+      if (!response.errorCode) {
+        await sessionKeeper(ctx)(req, res);
+      }
 
       const status = mapDomainErrorToHttpStatus(response.errorCode);
       res.status(status).json(response);

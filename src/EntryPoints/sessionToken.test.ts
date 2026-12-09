@@ -26,8 +26,23 @@ describe("createSessionJwt (EV-129)", () => {
     await expect(createSessionJwt(account, "app.variamos.com")).resolves.toBe(
       "header.payload.signature",
     );
-    expect(createJwt).toHaveBeenCalledWith(account, "app.variamos.com");
+    expect(createJwt).toHaveBeenCalledWith(account, "app.variamos.com", {
+      authTime: undefined,
+    });
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  // A renewal keeps the time of the sign-in (EV-163, ADR-0139)
+  test("passes on the time of the sign-in it is given", async () => {
+    vi.mocked(createJwt).mockResolvedValue("header.payload.signature");
+
+    await createSessionJwt(account, "app.variamos.com", {
+      authTime: 1_800_000_000,
+    });
+
+    expect(createJwt).toHaveBeenCalledWith(account, "app.variamos.com", {
+      authTime: 1_800_000_000,
+    });
   });
 
   test("stays quiet at the warning size", async () => {

@@ -9,6 +9,13 @@ import type { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import { fieldOf } from "#src/Domain/Core/Value/fieldOf.js";
+import type { ISessionCutoffRepository } from "#src/Domain/Session/ISessionCutoffRepository.js";
+import {
+  isCutOff,
+  isPastMaxAge,
+  type SessionTimes,
+  sessionStartOf,
+} from "#src/Domain/Session/SessionLimits.js";
 
 /** Same permission as GET /v1/micro-services/:id/logs. */
 export const CONTAINER_LOGS_PERMISSION = "micro-services::query";
@@ -57,8 +64,16 @@ type LogsMessage =
 
 interface ContainerLogsAccess {
   errorCode?: unknown;
-  /** The session token: its account, when it was issued, when it expires. */
-  data?: { sub?: string; iat?: number; exp?: number } | null;
+  /**
+   * The session token: its account, when it was issued, when it expires,
+   * and when its account signed in (auth_time, EV-163).
+   */
+  data?: {
+    sub?: string;
+    iat?: number;
+    exp?: number;
+    auth_time?: number;
+  } | null;
 }
 
 /**
@@ -70,6 +85,15 @@ export type LogsSessionCheck =
   | "access-denied"
   | "session-expired"
   | "unchecked";
+
+/**
+ * What ends an open logs socket besides its account (EV-163, ADR-0139):
+ * the times of the token it was opened with, and the cutoffs.
+ */
+interface SessionEnding {
+  times: SessionTimes;
+  cutoffs: Pick<ISessionCutoffRepository, "cutoffOf">;
+}
 
 /** The account read again for an open logs socket. */
 interface SessionAccounts {
@@ -86,7 +110,19 @@ interface SessionAccounts {
 export async function checkLogsSessionAgain(
   accounts: SessionAccounts,
   accountId: string,
+  ending?: SessionEnding,
 ): Promise<LogsSessionCheck> {
+  // As session-info: past 7 days, or cut by its account, it has ended
+  if (ending) {
+    const { times, cutoffs } = ending;
+    if (isPastMaxAge(times.auth_time)) return "session-expired";
+    try {
+      const cutoff = await cutoffs.cutoffOf(accountId);
+      if (isCutOff(sessionStartOf(times), cutoff)) return "session-expired";
+    } catch {
+      return "unchecked";
+    }
+  }
   const response = await accounts.sessionUser(
     new RequestModel("checkLogsSessionAgain", accountId),
   );
@@ -107,7 +143,10 @@ export interface ContainerLogsDependencies {
    * renews its token only after it has expired (session-info, once a minute),
    * which the open socket cannot see: the socket checks the account itself.
    */
-  checkSessionAgain: (accountId: string) => Promise<LogsSessionCheck>;
+  checkSessionAgain: (
+    accountId: string,
+    times: SessionTimes,
+  ) => Promise<LogsSessionCheck>;
   watchLogs: (
     request: RequestModel<string>,
   ) => Promise<ResponseModel<NodeJS.ReadableStream>>;
@@ -315,12 +354,12 @@ function keepSocketsAlive(
  */
 function watchSession(
   ws: WebSocket,
-  session: { sub?: string; iat?: number; exp: number },
+  session: { sub?: string; iat?: number; exp: number; auth_time?: number },
   deps: Pick<ContainerLogsDependencies, "checkSessionAgain">,
   now: () => number,
 ): () => void {
   let timer: NodeJS.Timeout | null = null;
-  const { sub, iat, exp } = session;
+  const { sub, iat, exp, auth_time } = session;
   const lifetimeMs =
     typeof iat === "number" && exp > iat ? (exp - iat) * 1000 : 0;
 
@@ -330,10 +369,12 @@ function watchSession(
       closeWith(ws, "session-expired", SESSION_EXPIRED);
       return;
     }
-    const check = await deps.checkSessionAgain(sub).catch((error: unknown) => {
-      logger.err(describeError(error));
-      return "unchecked" as const;
-    });
+    const check = await deps
+      .checkSessionAgain(sub, { iat, auth_time })
+      .catch((error: unknown) => {
+        logger.err(describeError(error));
+        return "unchecked" as const;
+      });
     if (ws.readyState !== WebSocket.OPEN) return;
     if (check === "allowed") wakeAt(now() + lifetimeMs);
     else if (check === "unchecked") closeUnchecked(ws);
@@ -417,7 +458,12 @@ export function attachContainerLogsWebSocket(
       if (typeof exp === "number" && ws.readyState === WebSocket.OPEN) {
         stopWatchingSession = watchSession(
           ws,
-          { sub: access.data?.sub, iat: access.data?.iat, exp },
+          {
+            sub: access.data?.sub,
+            iat: access.data?.iat,
+            exp,
+            auth_time: access.data?.auth_time,
+          },
           deps,
           now,
         );

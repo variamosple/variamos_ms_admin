@@ -46,6 +46,7 @@ const productionUserMfaUseCase = new UserMfaUseCase({
     logger: JetLogger,
   }),
   cipher: mfaSecretCipher,
+  sessions: UserRepositoriesInstance.sessions,
   logger: JetLogger,
 });
 // Browsers where the user chose not to be asked the code (lot 6)
@@ -68,6 +69,7 @@ const productionMfaResetUseCase = new MfaResetUseCase({
   mfaRepository: userMfaRepository,
   userRepository: UserRepositoriesInstance.accounts,
   mailService: MailServiceInstance,
+  sessions: UserRepositoriesInstance.sessions,
   journal: WatchedActivityJournal,
   logger: JetLogger,
 });
