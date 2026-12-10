@@ -41,6 +41,7 @@ import { protectedRoles } from "./0035-protected-roles.js";
 import { bugNoteKind } from "./0036-bug-note-kind.js";
 import { guestSecret } from "./0037-guest-secret.js";
 import { yearlyVisitsCountryCode } from "./0038-yearly-visits-country-code.js";
+import { foreignKeyIndexes } from "./0039-foreign-key-indexes.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 
 // Applied in order at start-up, each one once; append new migrations here
@@ -83,6 +84,7 @@ export const ADMIN_MIGRATIONS: SchemaMigration[] = [
   bugNoteKind,
   guestSecret,
   yearlyVisitsCountryCode,
+  foreignKeyIndexes,
 ];
 
 // The schema is shared with other services: a name of our own
@@ -155,12 +157,60 @@ export async function readDatabaseEnvironment(
   return rows[0]?.value || null;
 }
 
+// The lock of the admin migrations on one schema: a number of its own, that
+// another service of the shared schema does not take, and the schema
+// (EV-148, INF-11)
+const MIGRATION_LOCK_KEY = 148_039;
+const LOCK_POLL_MS = 1000;
+
+/**
+ * Runs `run` while holding the lock of the admin migrations on `schema`. A
+ * second instance that starts at the same time (the kit and a workstation,
+ * or two replicas one day) waits for the first, then finds nothing left to
+ * apply. The lock belongs to a transaction of its own that writes nothing:
+ * it ends with it, even when the process dies. The migrations run on the
+ * other connections. The second instance tries again every second instead
+ * of waiting in one statement: a waiting statement holds a snapshot, for
+ * which CREATE INDEX CONCURRENTLY in the first instance would wait in turn.
+ */
+export async function withMigrationLock<T>(
+  sequelize: Sequelize,
+  schema: string,
+  run: () => Promise<T>,
+  pollMs = LOCK_POLL_MS,
+): Promise<T> {
+  return await sequelize.transaction(async (transaction) => {
+    for (let waiting = false; ; waiting = true) {
+      const [row] = await sequelize.query<{ taken: boolean }>(
+        "SELECT pg_try_advisory_xact_lock(:key, hashtext(:schema)) AS taken",
+        {
+          replacements: { key: MIGRATION_LOCK_KEY, schema },
+          type: QueryTypes.SELECT,
+          transaction,
+        },
+      );
+      if (row?.taken) break;
+      if (!waiting) {
+        logger.info(
+          "[MIGRATION] Another instance is migrating: waiting for it to end",
+        );
+      }
+      await new Promise((resolve) => {
+        setTimeout(resolve, pollMs);
+      });
+    }
+    return await run();
+  });
+}
+
 // Returns the names of the migrations applied by this run
 export async function runMigrations(
   sequelize: Sequelize,
   schema: string,
   migrations?: SchemaMigration[],
 ): Promise<string[]> {
-  const applied = await createMigrator(sequelize, schema, migrations).up();
+  const applied = await withMigrationLock(sequelize, schema, () =>
+    createMigrator(sequelize, schema, migrations).up(),
+  );
   return applied.map((migration) => migration.name);
 }

@@ -41,8 +41,7 @@ jobs:
       scan: block
       health-url: https://app.variamos.com/variamos_ms_admin/health
       health-name: variamos_ms_admin
-      # The commit, given by /health once the Dockerfile reads it (EV-148,
-      # INF-10; until then the argument is unused)
+      # The commit, given by /health and /version (EV-148, INF-10)
       build-args: |
         GIT_SHA=${{ github.sha }}
     secrets:

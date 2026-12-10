@@ -1,5 +1,9 @@
 import logger from "#src/common/logger.js";
-import type { MigrationContext, SchemaMigration } from "./MigrationContext.js";
+import {
+  type MigrationContext,
+  refuseRollback,
+  type SchemaMigration,
+} from "./MigrationContext.js";
 
 export const BUG_ORIGINAL_COLUMNS = [
   "original_title",
@@ -40,14 +44,7 @@ export const bugOriginalReport: SchemaMigration = {
       "[MIGRATION] 0034-bug-original-report: each bug keeps the title and text first reported",
     );
   },
-  // Loses the originals of the bugs reworded since: a backup of bugs is
-  // taken before the deployment (H-bkp-ev19)
-  down: async ({ context }: { context: MigrationContext }) => {
-    const { sequelize, schema } = context;
-    await sequelize.query(
-      `ALTER TABLE "${schema}"."bugs"
-         DROP COLUMN IF EXISTS "original_title",
-         DROP COLUMN IF EXISTS "original_description"`,
-    );
-  },
+  // Nothing runs a rollback (EV-148, INF-18): a reverse step that is never
+  // run is never tested either
+  down: refuseRollback("bug original report"),
 };

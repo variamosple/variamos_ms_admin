@@ -17,6 +17,10 @@ import { BugRepositoryImpl } from "./DataProviders/Bug/BugRepository.js";
 import { ConfigurationRepositoryImpl } from "./DataProviders/Configuration/ConfigurationRepository.js";
 import { SecretConfigurationValue } from "./DataProviders/Configuration/SecretConfigurationValue.js";
 import { CountriesRepositoryImpl } from "./DataProviders/Countries/CountriesRepository.js";
+import {
+  EXPIRY_RULES,
+  ExpiredRowsRepositoryImpl,
+} from "./DataProviders/Maintenance/ExpiredRowsRepository.js";
 import { MetricsRepositoryImpl } from "./DataProviders/Metrics/MetricsRepository.js";
 import { ContainerResourceSampler } from "./DataProviders/MicroService/ContainerResourceSampler.js";
 import { dockerOptionsOf } from "./DataProviders/MicroService/dockerOptions.js";
@@ -163,6 +167,10 @@ export const VisitRetentionInstance = new VisitRetentionRepositoryImpl(
 export const GuestSecretInstance = new GuestSecretRepositoryImpl(
   VARIAMOS_ORM,
   DB_SCHEMA,
+);
+// Tables that grew without bound, purged with the journals (EV-148, INF-18)
+export const ExpiredRowsInstances = EXPIRY_RULES.map(
+  (rule) => new ExpiredRowsRepositoryImpl(VARIAMOS_ORM, DB_SCHEMA, rule),
 );
 // Browsers seen on each account (EV-88, 2026-11-17): table admin_known_devices
 export const KnownDeviceInstance = new KnownDeviceRepositoryImpl(

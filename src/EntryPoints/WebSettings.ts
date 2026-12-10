@@ -7,10 +7,8 @@ import type { AuthWebSettings } from "./authWeb.js";
  */
 export interface WebSettings {
   auth: AuthWebSettings;
-  /** The version /version gives. */
-  version: string;
-  /** The version /health gives; npm sets it when it starts the service. */
-  packageVersion: () => string;
+  /** The commit of the image, given by /version and /health. */
+  version: () => string;
   /** Whether the menu points to the local sites; read on each request. */
   isDevelopment: () => boolean;
 }

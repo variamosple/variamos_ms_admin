@@ -36,6 +36,11 @@ EXPOSE 4000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
   CMD ["sh", "-c", "wget -q -O /dev/null http://127.0.0.1:${PORT:-4000}/health"]
 
+# The commit the image is built from, given by /health and /version (EV-148,
+# INF-10). The workflows pass it; a build without it answers "unknown". Last,
+# so that the layers above stay in the cache from one commit to the next
+ARG GIT_SHA=""
+ENV APP_VERSION=$GIT_SHA
 
 # node itself, not npm: as process 1 it gets the SIGTERM of docker stop and
 # shuts down cleanly (ADM-N21). The same command as the "start" script of

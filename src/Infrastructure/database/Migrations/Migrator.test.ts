@@ -297,7 +297,7 @@ describe("bug schedule keys migration", () => {
 
 // Checked on PostgreSQL by Migrator.integration.test.ts
 describe("bug issue unique index migration", () => {
-  it("adds the index in the configured schema, and removes it when reverted", async () => {
+  it("adds the index in the configured schema", async () => {
     const { sequelize, statements } = fakeSequelize([]);
     const params = {
       name: bugIssueUniqueIndex.name,
@@ -305,21 +305,18 @@ describe("bug issue unique index migration", () => {
     };
 
     await bugIssueUniqueIndex.up(params);
-    await bugIssueUniqueIndex.down?.(params);
 
     expect(statements[0]).toContain(
       `CREATE UNIQUE INDEX IF NOT EXISTS "${BUG_ISSUE_INDEX}"`,
     );
     expect(statements[0]).toContain('ON "custom"."bugs"');
-    expect(statements[1]).toBe(
-      `DROP INDEX IF EXISTS "custom"."${BUG_ISSUE_INDEX}"`,
-    );
+    expect(statements).toHaveLength(1);
   });
 });
 
 // Checked on PostgreSQL by Migrator.integration.test.ts
 describe("visit day index migration", () => {
-  it("indexes the day of the visits when the schema holds them, and removes it when reverted", async () => {
+  it("indexes the day of the visits when the schema holds them", async () => {
     // Not fakeSequelize: it takes any to_regclass for a probe of its own
     const query = vi.fn().mockResolvedValue([]);
     const sequelize = { query } as unknown as Sequelize;
@@ -329,7 +326,6 @@ describe("visit day index migration", () => {
     };
 
     await visitDayIndex.up(params);
-    await visitDayIndex.down?.(params);
     const statements = query.mock.calls.map(([sql]) => String(sql));
 
     expect(statements[0]).toContain(`IF to_regclass('"custom".page_visit')`);
@@ -337,9 +333,7 @@ describe("visit day index migration", () => {
       `CREATE INDEX IF NOT EXISTS "${VISIT_DAY_INDEX}"`,
     );
     expect(statements[0]).toContain('ON "custom".page_visit (visit_date)');
-    expect(statements[1]).toBe(
-      `DROP INDEX IF EXISTS "custom"."${VISIT_DAY_INDEX}"`,
-    );
+    expect(statements).toHaveLength(1);
   });
 });
 
@@ -409,21 +403,6 @@ describe("health check interval category migration", () => {
       key: HEALTH_CHECK_INTERVAL_KEY,
       from: "general",
       to: "monitoring",
-    });
-  });
-
-  it("moves it back to general when reverted", async () => {
-    const { sequelize, calls } = recordingSequelize();
-
-    await healthCheckIntervalCategory.down?.({
-      name: healthCheckIntervalCategory.name,
-      context: { sequelize, schema: "custom" },
-    });
-
-    expect(calls[0]?.replacements).toEqual({
-      key: HEALTH_CHECK_INTERVAL_KEY,
-      from: "monitoring",
-      to: "general",
     });
   });
 });
@@ -529,6 +508,7 @@ describe("createMigrator", () => {
       "0036-bug-note-kind",
       "0037-guest-secret",
       "0038-yearly-visits-country-code",
+      "0039-foreign-key-indexes",
     ]);
   });
 });

@@ -1,5 +1,9 @@
 import logger from "#src/common/logger.js";
-import type { MigrationContext, SchemaMigration } from "./MigrationContext.js";
+import {
+  type MigrationContext,
+  refuseRollback,
+  type SchemaMigration,
+} from "./MigrationContext.js";
 
 export const SCHEDULED_CHANGES_TABLE = "scheduled_configuration_changes";
 
@@ -48,10 +52,7 @@ export const scheduledConfigurationChanges: SchemaMigration = {
       `[MIGRATION] 0019-scheduled-configuration-changes: table ${SCHEDULED_CHANGES_TABLE} ready`,
     );
   },
-  down: async ({ context }: { context: MigrationContext }) => {
-    const { sequelize, schema } = context;
-    await sequelize.query(
-      `DROP TABLE IF EXISTS "${schema}"."${SCHEDULED_CHANGES_TABLE}"`,
-    );
-  },
+  // Nothing runs a rollback (EV-148, INF-18): a reverse step that is never
+  // run is never tested either
+  down: refuseRollback("scheduled configuration changes"),
 };

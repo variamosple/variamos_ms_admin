@@ -1,6 +1,10 @@
 import { QueryTypes, type Transaction } from "sequelize";
 import logger from "#src/common/logger.js";
-import type { MigrationContext, SchemaMigration } from "./MigrationContext.js";
+import {
+  type MigrationContext,
+  refuseRollback,
+  type SchemaMigration,
+} from "./MigrationContext.js";
 
 export const PERMISSION_NAME_CHECK = "permission_name_format";
 
@@ -68,21 +72,9 @@ export const permissionNameFormat: SchemaMigration = {
       );
     }
   },
-  down: async ({ context }: { context: MigrationContext }) => {
-    const { sequelize, schema } = context;
-    const [row] = await sequelize.query<{ exists: boolean }>(
-      "SELECT to_regclass(:table) IS NOT NULL AS exists",
-      {
-        replacements: { table: `"${schema}"."permission"` },
-        type: QueryTypes.SELECT,
-      },
-    );
-    if (row?.exists) {
-      await sequelize.query(
-        `ALTER TABLE "${schema}"."permission" DROP CONSTRAINT IF EXISTS "${PERMISSION_NAME_CHECK}"`,
-      );
-    }
-  },
+  // Nothing runs a rollback (EV-148, INF-18): a reverse step that is never
+  // run is never tested either
+  down: refuseRollback("permission name format"),
 };
 
 const addCheck = (

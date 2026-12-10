@@ -1,5 +1,9 @@
 import logger from "#src/common/logger.js";
-import type { MigrationContext, SchemaMigration } from "./MigrationContext.js";
+import {
+  type MigrationContext,
+  refuseRollback,
+  type SchemaMigration,
+} from "./MigrationContext.js";
 
 export const GOOGLE_IDENTITY_TABLE = "user_google_identity";
 
@@ -27,10 +31,7 @@ export const googleIdentity: SchemaMigration = {
       `[MIGRATION] 0017-google-identity: table ${GOOGLE_IDENTITY_TABLE} ready`,
     );
   },
-  down: async ({ context }: { context: MigrationContext }) => {
-    const { sequelize, schema } = context;
-    await sequelize.query(
-      `DROP TABLE IF EXISTS "${schema}"."${GOOGLE_IDENTITY_TABLE}"`,
-    );
-  },
+  // Nothing runs a rollback (EV-148, INF-18): a reverse step that is never
+  // run is never tested either
+  down: refuseRollback("Google identity"),
 };
