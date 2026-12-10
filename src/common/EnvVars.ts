@@ -1,6 +1,10 @@
 /* cspell:disable */
 import { numberFromEnv } from "./numberFromEnv.js";
 
+// The name read is the name a rejected value is reported under (ADR-0060)
+const envNumber = (name: string, fallback: number) =>
+  numberFromEnv(name, process.env[name], fallback);
+
 /**
  * Environments variables declared here.
  */
@@ -18,13 +22,13 @@ export default {
   },
   // The port of the image and of nginx: without PORT, Node took a random
   // port and nothing reached the service (EV-148, INF-04)
-  Port: numberFromEnv(process.env.PORT, 4000),
+  Port: envNumber("PORT", 4000),
   DB: {
     USER: process.env.DB_USER ?? "db_user_test",
     HOST: process.env.DB_HOST ?? "db_host_test",
     PASSWORD: process.env.DB_PASSWORD ?? "",
     DATABASE: process.env.DB_DATABASE ?? "db_database_test",
-    PORT: numberFromEnv(process.env.DB_PORT, 5432),
+    PORT: envNumber("DB_PORT", 5432),
     SSL: process.env.DB_SSL === "true",
     SCHEMA: process.env.DB_SCHEMA ?? "variamos",
   },
@@ -51,7 +55,7 @@ export default {
       httpOnly: true,
       signed: true,
       path: process.env.COOKIE_PATH ?? "",
-      maxAge: numberFromEnv(process.env.COOKIE_EXP_IN_MS, 0),
+      maxAge: envNumber("COOKIE_EXP_IN_MS", 0),
       domain: process.env.COOKIE_DOMAIN ?? "",
       secure: process.env.SECURE_COOKIE === "true",
     },
@@ -66,11 +70,11 @@ export default {
       HOME_REDIRECT_URI: process.env.HOME_REDIRECT_URI,
       LOGIN_REDIRECT_URI: process.env.LOGIN_REDIRECT_URI,
       ADMIN_HOME_URI: process.env.ADMIN_HOME_URI ?? "http://localhost:3000",
-      PASSWORD_RESET_EXPIRY_IN_MS: numberFromEnv(
-        process.env.PASSWORD_RESET_EXPIRY_IN_MS,
+      PASSWORD_RESET_EXPIRY_IN_MS: envNumber(
+        "PASSWORD_RESET_EXPIRY_IN_MS",
         60 * 60 * 1000,
       ),
-      BCRYPT_SALT_ROUNDS: numberFromEnv(process.env.BCRYPT_SALT_ROUNDS, 10),
+      BCRYPT_SALT_ROUNDS: envNumber("BCRYPT_SALT_ROUNDS", 10),
       // 32 bytes in base64; empty, two-factor enrollment is unavailable
       MFA_ENCRYPTION_KEY: process.env.MFA_ENCRYPTION_KEY ?? "",
       // 32 bytes in base64; empty, secret configurations cannot be changed
@@ -87,14 +91,11 @@ export default {
     STATUS_FILE: process.env.BACKUP_STATUS_FILE ?? "",
   },
   MONITORING: {
-    HEALTH_CHECK_INTERVAL_MS: numberFromEnv(
-      process.env.HEALTH_CHECK_INTERVAL_MS,
-      30000,
-    ),
+    HEALTH_CHECK_INTERVAL_MS: envNumber("HEALTH_CHECK_INTERVAL_MS", 30000),
   },
   SMTP: {
     HOST: process.env.SMTP_HOST ?? "smtp-relay.brevo.com",
-    PORT: numberFromEnv(process.env.SMTP_PORT, 587),
+    PORT: envNumber("SMTP_PORT", 587),
     USER: process.env.SMTP_USER ?? "",
     PASSWORD: process.env.SMTP_PASSWORD ?? "",
     FROM: process.env.SMTP_FROM ?? '"VariaMos" <noreply@variamos.com>',
