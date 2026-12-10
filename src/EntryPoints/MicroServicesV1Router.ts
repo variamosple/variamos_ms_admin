@@ -5,6 +5,7 @@ import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { MicroServiceFilter } from "#src/Domain/MicroService/Entity/MicroServiceFilter.js";
 import type { MicroServiceManagementUseCase } from "#src/Domain/MicroService/UseCase/MicroServiceManagementUseCase.js";
 import type { MicroServiceQueryUseCase } from "#src/Domain/MicroService/UseCase/MicroServiceQueryUseCase.js";
+import { signedInUser } from "./actor.js";
 import {
   microServiceCheckBody,
   microServiceConfigurationBody,
@@ -35,13 +36,11 @@ const AUDIT_LINES = 50;
 const MAX_AUDIT_LINES = 200;
 
 /**
- * Actor recorded in the audit log for an action: the caller's e-mail, as for
- * configuration updates, otherwise their identifier.
+ * Actor recorded in the activity journal and in the actions of a service:
+ * the identifier of the signed-in user, never the e-mail (ADR-0038, EV-162).
+ * The screens show the name of the account it points to.
  */
-function actorOf(req: Request): string {
-  const user = req.user;
-  return user?.email || user?.id || "unknown";
-}
+const actorOf = (req: Request): string => signedInUser(req).id;
 
 const queryMicroService =
   (microServiceQueryUseCase: MicroServiceQueryUseCase): RequestHandler =>
@@ -176,9 +175,9 @@ const updateMicroServiceConfiguration =
     const transactionId = "updateMicroServiceConfiguration";
     const { name, key } = req.params;
     const { value } = checkedBody(microServiceConfigurationBody, req);
-    const operatorId = actorOf(req);
 
     try {
+      const operatorId = actorOf(req);
       const request = new RequestModel<{
         serviceName: string;
         key: string;

@@ -5,6 +5,7 @@ import { AesGcmSecretCipher } from "#src/Infrastructure/Security/AesGcmSecretCip
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { ConfigurationModel } from "../Configuration/Configuration.js";
 import { SecretConfigurationValue } from "../Configuration/SecretConfigurationValue.js";
+import { UserModel } from "../User/User.js";
 import { MicroServiceAuditLogModel } from "./MicroServiceAuditLogModel.js";
 import { MicroServiceConfigRepositoryImpl } from "./MicroServiceConfigRepository.js";
 import { MicroServiceControlRepositoryImpl } from "./MicroServiceControlRepository.js";
@@ -373,5 +374,67 @@ describe("microservice configurations and secrets", () => {
     expect(json).not.toContain(SECRET_VALUE);
     expect(response.data?.[0]?.details.newValue).toBe("********");
     expect(response.data?.[1]?.details.newValue).toBe("587");
+  });
+
+  it("gives the name of the account that acted, by its identifier (EV-162)", async () => {
+    const accountId = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+    vi.spyOn(MicroServiceAuditLogModel, "findAll").mockResolvedValue([
+      {
+        id: 1,
+        serviceName: "variamos_ms_notifications",
+        actionType: "START",
+        details: {},
+        performedBy: accountId,
+        createdAt: new Date(),
+      },
+      {
+        id: 2,
+        serviceName: "variamos_ms_notifications",
+        actionType: "STOP",
+        details: {},
+        performedBy: "admin@example.com",
+        createdAt: new Date(),
+      },
+    ] as never);
+    vi.spyOn(ConfigurationModel, "findAll").mockResolvedValue([] as never);
+    const accounts = vi
+      .spyOn(UserModel, "findAll")
+      .mockResolvedValue([{ id: accountId, name: "Ada Admin" }] as never);
+
+    const response = await new MicroServiceControlRepositoryImpl({
+      docker: { socketPath: "/nonexistent/docker.sock" },
+    }).queryAuditLogs(
+      new RequestModel("tx", { serviceName: "variamos_ms_notifications" }),
+    );
+
+    // Only an identifier is looked up: the column refuses anything else
+    expect(accounts).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: [accountId] } }),
+    );
+    expect(response.data?.[0]?.performedByName).toBe("Ada Admin");
+    expect(response.data?.[1]?.performedByName).toBeUndefined();
+  });
+
+  it("looks no account up when no row holds an identifier", async () => {
+    vi.spyOn(MicroServiceAuditLogModel, "findAll").mockResolvedValue([
+      {
+        id: 1,
+        serviceName: "variamos_ms_notifications",
+        actionType: "START",
+        details: {},
+        performedBy: "unknown",
+        createdAt: new Date(),
+      },
+    ] as never);
+    vi.spyOn(ConfigurationModel, "findAll").mockResolvedValue([] as never);
+    const accounts = vi.spyOn(UserModel, "findAll");
+
+    await new MicroServiceControlRepositoryImpl({
+      docker: { socketPath: "/nonexistent/docker.sock" },
+    }).queryAuditLogs(
+      new RequestModel("tx", { serviceName: "variamos_ms_notifications" }),
+    );
+
+    expect(accounts).not.toHaveBeenCalled();
   });
 });

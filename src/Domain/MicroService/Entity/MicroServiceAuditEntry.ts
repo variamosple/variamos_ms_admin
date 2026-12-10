@@ -6,7 +6,10 @@ export interface MicroServiceAuditEntryFields {
   serviceName: string;
   actionType: string;
   details: Record<string, unknown>;
+  /** The identifier of the account that acted (an e-mail in older rows) */
   performedBy: string;
+  /** The name of that account; absent when no account has that identifier */
+  performedByName?: string;
   createdAt: Date;
 }
 
@@ -16,12 +19,14 @@ export class MicroServiceAuditEntry {
   public readonly actionType: string;
   public readonly details: Record<string, unknown>;
   public readonly performedBy: string;
+  public readonly performedByName: string | undefined;
   public readonly createdAt: Date;
 
   public constructor(fields: MicroServiceAuditEntryFields) {
     const { id, serviceName, actionType, details, performedBy, createdAt } =
       fields;
     this.id = id;
+    this.performedByName = fields.performedByName;
     this.serviceName = serviceName;
     this.actionType = actionType;
     this.details = details;
@@ -56,6 +61,7 @@ export class MicroServiceAuditEntry {
       actionType: this.actionType,
       details: { ...this.details, newValue: SECRET_MASK },
       performedBy: this.performedBy,
+      performedByName: this.performedByName,
       createdAt: this.createdAt,
     });
   }

@@ -1037,6 +1037,77 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     });
   });
 
+  // EV-162 lot 1 (ADR-0038): the actions on a service name the account
+  describe("actions on a service by account identifier (0043)", () => {
+    const BEFORE_0043 = ADMIN_MIGRATIONS.filter(
+      (m) => m.name < "0043-service-actions-by-account",
+    );
+
+    it("rewrites an address into the identifier of its account, and leaves the rest", async () => {
+      const schema = "t43_actors";
+      await createSchema(schema);
+      await sequelize.query(`ALTER TABLE "${schema}"."user"
+        ADD COLUMN "email" text NOT NULL,
+        ADD COLUMN "is_deleted" boolean NOT NULL DEFAULT false`);
+      await sequelize.query(
+        `INSERT INTO "${schema}"."user" ("id", "email", "is_deleted") VALUES
+           ('living', 'ops@example.com', false),
+           ('old-ops', 'ops@example.com', true),
+           ('gone', 'gone@example.com', true),
+           ('twice-a', 'twice@example.com', true),
+           ('twice-b', 'twice@example.com', true)`,
+      );
+      await migrate(schema, BEFORE_0043);
+      const performers = [
+        "Ops@Example.com ",
+        "gone@example.com",
+        "twice@example.com",
+        "nobody@example.com",
+        "living",
+        "unknown",
+      ];
+      for (const [i, performer] of performers.entries()) {
+        await sequelize.query(
+          `INSERT INTO "${schema}"."microservice_audit_logs"
+             ("service_name", "action_type", "details", "performed_by", "created_at")
+           VALUES ('svc', 'START', '{}', :performer, now() - make_interval(secs => :i))`,
+          { replacements: { performer, i } },
+        );
+      }
+
+      await migrate(schema);
+
+      expect(
+        (
+          await sequelize.query<{ performed_by: string }>(
+            `SELECT "performed_by" FROM "${schema}"."microservice_audit_logs"
+              ORDER BY "id"`,
+            { type: QueryTypes.SELECT },
+          )
+        ).map((row) => row.performed_by),
+      ).toEqual([
+        // The living account, not the deleted one with the same address
+        "living",
+        // The only account, deleted, that had the address
+        "gone",
+        // Two deleted accounts: which one acted is not known
+        "twice@example.com",
+        // No account: left to the purge of a year
+        "nobody@example.com",
+        "living",
+        "unknown",
+      ]);
+    });
+
+    it("skips a schema whose user table has no address", async () => {
+      await createSchema("t43_bare");
+
+      expect(await migrate("t43_bare")).toContain(
+        "0043-service-actions-by-account",
+      );
+    });
+  });
+
   it("gives a new account its default roles, and every statistics function (EV-90)", async () => {
     await createSchema("t15_signup");
     await createPermissionTables("t15_signup", []);

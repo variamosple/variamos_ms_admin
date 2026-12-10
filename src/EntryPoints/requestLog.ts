@@ -30,10 +30,25 @@ function routeOf(req: Request): string {
 
 const pathOf = (req: Request): string => req.originalUrl.split("?")[0] ?? "/";
 
+// $request_id of nginx, which the gateway writes in place of any value the
+// client sent (ADR-0137): 32 hexadecimal characters
+const REQUEST_ID = /^[0-9a-f]{32}$/;
+
+/**
+ * The identifier of the line nginx wrote for this request, so that both
+ * lines can be found together (EV-139, EV-162). A value of another shape did
+ * not come from the gateway: it is left out rather than written.
+ */
+function requestIdOf(req: Request): string {
+  const id = req.get("x-request-id");
+  return id !== undefined && REQUEST_ID.test(id) ? ` request=${id}` : "";
+}
+
 /**
  * One line per answer, once it is sent: method, route, status and duration
- * (ADM-N41). No address, account, header, body or query string. A server
- * error is written as an error, a slow or abandoned answer as a warning.
+ * (ADM-N41), then the identifier the gateway gave the request. No address,
+ * account, other header, body or query string. A server error is written as
+ * an error, a slow or abandoned answer as a warning.
  */
 export function requestLog(logger: ILogger) {
   return (req: Request, res: Response, next: NextFunction): void => {
@@ -48,7 +63,7 @@ export function requestLog(logger: ILogger) {
       const ms = Math.round(performance.now() - start);
       const sent = res.writableFinished;
       const status = sent ? String(res.statusCode) : "aborted";
-      const line = `HTTP ${req.method} ${routeOf(req)} ${status} ${ms} ms`;
+      const line = `HTTP ${req.method} ${routeOf(req)} ${status} ${ms} ms${requestIdOf(req)}`;
       if (sent && res.statusCode >= 500) logger.err(line);
       else if (!sent || ms >= SLOW_REQUEST_MS) logger.warn(line);
       else logger.info(line);

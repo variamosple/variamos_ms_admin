@@ -159,6 +159,14 @@ try {
     databaseEnvironment: await readDatabaseEnvironment(VARIAMOS_ORM),
     allowRemote: process.env[ALLOW_REMOTE_WRITES_VARIABLE],
   });
+  // The production database outside production: its requests would write
+  // there too, on a schema that may not be this one (ADR-0143)
+  if (!automaticWrites.allowed && automaticWrites.refuseToStart) {
+    logger.err(
+      `[DATABASE] ${automaticWrites.reason} and NODE_ENV is not production: the server does not start. Set ${ALLOW_REMOTE_WRITES_VARIABLE}=true to start it anyway, writes included.`,
+    );
+    process.exit(1);
+  }
   if (automaticWrites.allowed) {
     const applied = await runMigrations(VARIAMOS_ORM, DB_SCHEMA);
     logger.info(`[MIGRATION] ${applied.length} migration(s) applied`);
