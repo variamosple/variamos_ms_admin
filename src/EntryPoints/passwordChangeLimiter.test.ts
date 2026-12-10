@@ -1,6 +1,9 @@
 import express from "express";
 import supertest from "supertest";
-import { WRONG_CURRENT_PASSWORD } from "#src/Domain/User/Entity/PasswordUpdate.js";
+import {
+  NO_PASSWORD_TO_CHANGE,
+  WRONG_CURRENT_PASSWORD,
+} from "#src/Domain/User/Entity/PasswordUpdate.js";
 import {
   passwordChangeLimiter,
   RATE_LIMITS,
@@ -70,6 +73,14 @@ describe("passwordChangeLimiter (AUTH-09)", () => {
       message: "Password must be between 8 and 64 characters long.",
       status: 400,
     });
+
+    for (let i = 0; i < limit + 3; i++) {
+      expect((await change(app)).status).toBe(400);
+    }
+  });
+
+  it("does not count the refusal of an account without a password (EV-162)", async () => {
+    const app = createApp({ message: NO_PASSWORD_TO_CHANGE, status: 400 });
 
     for (let i = 0; i < limit + 3; i++) {
       expect((await change(app)).status).toBe(400);

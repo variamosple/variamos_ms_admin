@@ -49,6 +49,7 @@ import type {
   MfaStatus,
   UserMfaUseCase,
 } from "#src/Domain/Mfa/UseCase/UserMfaUseCase.js";
+import type { MyAccount } from "#src/Domain/User/Entity/MyAccount.js";
 import { PasswordPolicy } from "#src/Domain/User/Entity/PasswordPolicy.js";
 import { User } from "#src/Domain/User/Entity/User.js";
 import type { UserAuthUseCase } from "#src/Domain/User/UseCase/UserAuthUseCase.js";
@@ -122,6 +123,8 @@ const userSchema = z.looseObject({
   createdAt: isoDate,
   lastLogin: z.optional(z.nullable(isoDate)),
 });
+// "My account": the account, and whether it has a password (EV-162)
+const myAccountSchema = userSchema.extend({ hasPassword: z.boolean() });
 const passwordPolicySchema = z.looseObject({
   minLength: z.number(),
   maxLength: z.number(),
@@ -350,26 +353,25 @@ describe("Sign-in and own-account routes keep the shape VariaMosAdmin reads", ()
 
   it("GET /auth/my-account", async () => {
     queries.myAccount.mockResolvedValue(
-      new ResponseModel<User>("myAccount").withResponse(
-        User.builder()
-          .setId("user-1")
-          .setName("Jane Doe")
-          .setEmail("jane@example.com")
-          .setUser("jane")
-          .setCountryCode("CO")
-          .setCountryName("Colombia")
-          .setIsEnabled(true)
-          .setIsDeleted(false)
-          .setCreatedAt(new Date("2026-01-10T08:00:00Z"))
-          .setLastLogin(new Date("2026-11-02T08:00:00Z"))
-          .build(),
-      ),
+      new ResponseModel<MyAccount>("myAccount").withResponse({
+        id: "user-1",
+        name: "Jane Doe",
+        email: "jane@example.com",
+        user: "jane",
+        countryCode: "CO",
+        countryName: "Colombia",
+        isEnabled: true,
+        isDeleted: false,
+        createdAt: new Date("2026-01-10T08:00:00Z"),
+        lastLogin: new Date("2026-11-02T08:00:00Z"),
+        hasPassword: false,
+      }),
     );
 
     const res = await request(app).get("/auth/my-account");
 
     expect(res.status).toBe(200);
-    expectContract(envelope(userSchema), res.body);
+    expectContract(envelope(myAccountSchema), res.body);
   });
 
   it("GET /auth/password-policy", async () => {

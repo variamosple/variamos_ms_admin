@@ -1,7 +1,10 @@
 import bcrypt from "bcrypt";
 import type { Transaction } from "sequelize";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
-import { PasswordUpdate } from "#src/Domain/User/Entity/PasswordUpdate.js";
+import {
+  NO_PASSWORD_TO_CHANGE,
+  PasswordUpdate,
+} from "#src/Domain/User/Entity/PasswordUpdate.js";
 import type { UserRegistration } from "#src/Domain/User/Entity/UserRegistration.js";
 import { BcryptPasswordHasher } from "#src/Infrastructure/Security/BcryptPasswordHasher.js";
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
@@ -111,6 +114,33 @@ describe("UserRepositoryImpl hashes new passwords with the configured cost", () 
     );
 
     expect(response.message).toBe("Current password is incorrect.");
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("refuses a change on an account created through Google, without comparing (EV-162)", async () => {
+    vi.spyOn(UserModel, "findOne").mockResolvedValue({
+      id: "u1",
+      password: null,
+      isEnabled: true,
+      isDeleted: false,
+    } as unknown as UserModel);
+    const verify = vi.spyOn(hasher, "verify");
+    const update = vi.spyOn(UserModel, "update");
+
+    const response = await repositories.passwords.updateUserPassword(
+      new RequestModel(
+        "passwordUpdate",
+        PasswordUpdate.builder()
+          .setId("u1")
+          .setCurrentPassword("Any-password-1")
+          .setNewPassword("New-password-1")
+          .setPasswordConfirmation("New-password-1")
+          .build(),
+      ),
+    );
+
+    expect(response.message).toBe(NO_PASSWORD_TO_CHANGE);
+    expect(verify).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
   });
 

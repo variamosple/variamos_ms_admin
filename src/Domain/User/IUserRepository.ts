@@ -24,4 +24,6 @@ export interface IUserRepository {
     request: RequestModel<PersonalInformationUpdate>,
   ): Promise<ResponseModel<void>>;
   getUserByEmail(email: string): Promise<User | null>;
+  /** Whether the account has a password; false for a Google one without. */
+  hasPassword(userId: string): Promise<boolean>;
 }

@@ -193,6 +193,14 @@ export class UserRepositoryImpl
     return response;
   }
 
+  public async hasPassword(userId: string): Promise<boolean> {
+    const row = await UserModel.findOne({
+      where: { id: userId },
+      attributes: ["password"],
+    });
+    return Boolean(row?.password);
+  }
+
   public async disableUser(
     request: RequestModel<string>,
   ): Promise<ResponseModel<void>> {

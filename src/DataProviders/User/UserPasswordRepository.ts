@@ -7,6 +7,7 @@ import { errorName } from "#src/Domain/Core/Error/errorMessage.js";
 import { epochSecondsOf } from "#src/Domain/Session/SessionLimits.js";
 import { accountRefusalOf } from "#src/Domain/User/Entity/AccountAccess.js";
 import {
+  NO_PASSWORD_TO_CHANGE,
   type PasswordUpdate,
   WRONG_CURRENT_PASSWORD,
 } from "#src/Domain/User/Entity/PasswordUpdate.js";
@@ -45,6 +46,13 @@ export class UserPasswordRepositoryImpl implements IUserPasswordRepository {
         return response.withError(
           DomainErrorCodes.ENTITY_NOT_FOUND,
           "User not found.",
+        );
+      }
+
+      if (!dbUser.password) {
+        return response.withError(
+          DomainErrorCodes.INVALID_INPUT,
+          NO_PASSWORD_TO_CHANGE,
         );
       }
 
