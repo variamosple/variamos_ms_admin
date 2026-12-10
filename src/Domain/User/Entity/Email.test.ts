@@ -72,4 +72,17 @@ describe("Email Value Object", () => {
     expect(email1.equals(email2)).toBe(true);
     expect(email1.equals(email3)).toBe(false);
   });
+
+  // EV-146 lot 1 (AUTH-04): every address received is compared cleaned
+  describe("clean", () => {
+    it.each([
+      ["  Ana@Example.COM ", "ana@example.com"],
+      ["ana@example.com", "ana@example.com"],
+      ["", ""],
+      [null, ""],
+      [undefined, ""],
+    ])("cleans %j into %j", (value, cleaned) => {
+      expect(Email.clean(value)).toBe(cleaned);
+    });
+  });
 });

@@ -59,6 +59,7 @@
     "hashtext",
     "xact",
     "PGPASSWORD",
+    "btrim",
     "totp",
     "otpauth",
     "ciphertext",

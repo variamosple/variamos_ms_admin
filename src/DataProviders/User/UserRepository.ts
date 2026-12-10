@@ -19,6 +19,7 @@ import { likeOf } from "../likeOf.js";
 import { type UserAttributes, UserModel } from "./User.js";
 import {
   accountOf,
+  byAddress,
   storedAccountState,
   withRolesAndPermissions,
 } from "./userRows.js";
@@ -257,9 +258,7 @@ export class UserRepositoryImpl
 
   public async getUserByEmail(email: string): Promise<User | null> {
     try {
-      const dbUser = await UserModel.findOne({
-        where: { email },
-      });
+      const dbUser = await UserModel.findOne(byAddress(email));
 
       if (!dbUser) {
         return null;

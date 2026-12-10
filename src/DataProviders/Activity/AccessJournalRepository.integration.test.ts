@@ -41,12 +41,15 @@ describe.skipIf(!url)("Access journal on PostgreSQL (T-24)", () => {
     await sequelize.query(`CREATE SCHEMA "${SCHEMA}"`);
     await sequelize.query(
       `CREATE TABLE "${SCHEMA}"."user" ("id" text PRIMARY KEY, "email" text,
-         "is_enabled" boolean, "is_deleted" boolean)`,
+         "is_enabled" boolean, "is_deleted" boolean,
+         "created_at" timestamptz NOT NULL DEFAULT now())`,
     );
+    // user-0, deleted before user-1 was opened, kept its address (EV-146)
     await sequelize.query(
       `INSERT INTO "${SCHEMA}"."user" VALUES
-         ('user-1', 'Ana@Example.com', true, false),
-         ('user-2', 'off@example.com', false, false)`,
+         ('user-0', 'ana@example.com', false, true, now() - interval '1 year'),
+         ('user-1', 'Ana@Example.com', true, false, now()),
+         ('user-2', 'off@example.com', false, false, now())`,
     );
     const connection = new Sequelize(url as string, { logging: false });
     try {
@@ -97,7 +100,8 @@ describe.skipIf(!url)("Access journal on PostgreSQL (T-24)", () => {
   });
 
   it("finds the account of an e-mail, whatever its case", async () => {
-    expect(await journal.accountByEmail("ana@example.com")).toEqual({
+    // The living account, before the deleted one that kept the address
+    expect(await journal.accountByEmail(" ANA@example.com ")).toEqual({
       id: "user-1",
       active: true,
     });

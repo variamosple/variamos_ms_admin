@@ -62,6 +62,10 @@ import {
   ACTIVITY_LOGS_PERMISSION,
   USERS_QUERY_PERMISSION,
 } from "./0040-activity-logs-permission.js";
+import {
+  DuplicateAddressesError,
+  USER_EMAIL_INDEX,
+} from "./0041-user-email-lower-unique.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 import {
   ADMIN_MIGRATIONS,
@@ -889,6 +893,144 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
 
       expect(await rowsOfBoth()).toEqual(before);
       expect(await countOf("t40_done")).toEqual([{ count: 1 }]);
+    });
+  });
+
+  // EV-146 lot 1 (AUTH-04, INF-15, AUTH-20, decision of 2026-12-06 on the duplicate)
+  describe("one living account per address (0041)", () => {
+    // The columns of the shared user table that 0041 reads
+    const createAccounts = async (
+      schema: string,
+      rows: [id: string, email: string, deleted: boolean][],
+    ) => {
+      await createSchema(schema);
+      await sequelize.query(`ALTER TABLE "${schema}"."user"
+        ADD COLUMN "email" text NOT NULL,
+        ADD COLUMN "is_deleted" boolean NOT NULL DEFAULT false`);
+      for (const [id, email, deleted] of rows) {
+        await sequelize.query(
+          `INSERT INTO "${schema}"."user" ("id", "email", "is_deleted")
+           VALUES (:id, :email, :deleted)`,
+          { replacements: { id, email, deleted } },
+        );
+      }
+    };
+    const addressesOf = async (schema: string) =>
+      sequelize.query<{ id: string; email: string }>(
+        `SELECT "id", "email" FROM "${schema}"."user" ORDER BY "id"`,
+        { type: QueryTypes.SELECT },
+      );
+    const indexOf = async (schema: string) =>
+      sequelize.query<{ valid: boolean; definition: string }>(
+        `SELECT i.indisvalid AS "valid", pg_get_indexdef(i.indexrelid) AS "definition"
+           FROM pg_index i
+           JOIN pg_class c ON c.oid = i.indexrelid
+          WHERE c.relnamespace = :schema::regnamespace AND c.relname = :name`,
+        {
+          replacements: { schema, name: USER_EMAIL_INDEX },
+          type: QueryTypes.SELECT,
+        },
+      );
+    const applied = async (schema: string) =>
+      (
+        await sequelize.query<{ name: string }>(
+          `SELECT "name" FROM "${schema}"."${ADMIN_MIGRATIONS_TABLE}"`,
+          { type: QueryTypes.SELECT },
+        )
+      ).map((row) => row.name);
+
+    it("refuses while two living accounts share an address, and changes no address", async () => {
+      await createAccounts("t41_shared", [
+        ["a", "Same@Example.com", false],
+        ["b", " same@example.com", false],
+        ["c", "Other@Example.com", false],
+      ]);
+
+      // umzug wraps the error of the migration
+      await expect(migrate("t41_shared")).rejects.toMatchObject({
+        cause: expect.any(DuplicateAddressesError),
+      });
+      await expect(migrate("t41_shared")).rejects.toMatchObject({
+        cause: {
+          message: expect.stringContaining(
+            "1 address(es) shared by 2 living accounts",
+          ),
+        },
+      });
+
+      expect(await applied("t41_shared")).not.toContain(
+        "0041-user-email-lower-unique",
+      );
+      expect(await indexOf("t41_shared")).toEqual([]);
+      expect(await addressesOf("t41_shared")).toEqual([
+        { id: "a", email: "Same@Example.com" },
+        { id: "b", email: " same@example.com" },
+        { id: "c", email: "Other@Example.com" },
+      ]);
+    });
+
+    it("cleans the living addresses, keeps the deleted ones, and builds the index", async () => {
+      // As production after the server block: the extra account is deleted
+      await createAccounts("t41_clean", [
+        ["a", "Same@Example.com", false],
+        ["b", " same@example.com", true],
+        ["c", "other@example.com ", false],
+      ]);
+
+      await migrate("t41_clean");
+
+      expect(await applied("t41_clean")).toContain(
+        "0041-user-email-lower-unique",
+      );
+      expect(await addressesOf("t41_clean")).toEqual([
+        { id: "a", email: "same@example.com" },
+        { id: "b", email: " same@example.com" },
+        { id: "c", email: "other@example.com" },
+      ]);
+      expect(await indexOf("t41_clean")).toEqual([
+        {
+          valid: true,
+          definition:
+            'CREATE UNIQUE INDEX user_email_lower_key ON t41_clean."user" ' +
+            "USING btree (lower(email)) WHERE (NOT is_deleted)",
+        },
+      ]);
+      // Another living account with the same address, in capitals: refused
+      await expect(
+        sequelize.query(
+          `INSERT INTO "t41_clean"."user" ("id", "email") VALUES ('d', 'OTHER@example.com')`,
+        ),
+      ).rejects.toMatchObject({
+        name: "SequelizeUniqueConstraintError",
+        parent: { constraint: USER_EMAIL_INDEX },
+      });
+      // A deleted one may keep it
+      await sequelize.query(
+        `INSERT INTO "t41_clean"."user" ("id", "email", "is_deleted")
+         VALUES ('e', 'other@example.com', true)`,
+      );
+    });
+
+    it("builds again an index left invalid by a build cut short", async () => {
+      await createAccounts("t41_invalid", [
+        ["a", "same@example.com", false],
+        ["b", "same@example.com", false],
+      ]);
+      // A former build that failed on the duplicate leaves an invalid index
+      await expect(
+        sequelize.query(
+          `CREATE UNIQUE INDEX CONCURRENTLY "${USER_EMAIL_INDEX}"
+             ON "t41_invalid"."user" (lower("email")) WHERE NOT "is_deleted"`,
+        ),
+      ).rejects.toThrow();
+      expect(await indexOf("t41_invalid")).toMatchObject([{ valid: false }]);
+      await sequelize.query(
+        `UPDATE "t41_invalid"."user" SET "is_deleted" = true WHERE "id" = 'b'`,
+      );
+
+      await migrate("t41_invalid");
+
+      expect(await indexOf("t41_invalid")).toMatchObject([{ valid: true }]);
     });
   });
 

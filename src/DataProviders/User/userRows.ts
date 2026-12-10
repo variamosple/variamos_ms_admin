@@ -1,5 +1,6 @@
-import { QueryTypes } from "sequelize";
+import { col, fn, type Order, QueryTypes, where } from "sequelize";
 import { CountryCode } from "#src/Domain/Countries/Entity/CountryCode.js";
+import { Email } from "#src/Domain/User/Entity/Email.js";
 import { User } from "#src/Domain/User/Entity/User.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import type { PermissionModel } from "../Permission/Permission.js";
@@ -15,6 +16,22 @@ export const storedAccountState = (
 ) => ({
   isEnabled: dbUser.isEnabled === true,
   isDeleted: dbUser.isDeleted === true,
+});
+
+// A living account before a deleted one that kept its address
+const LIVING_FIRST: Order = [
+  ["isDeleted", "ASC"],
+  ["createdAt", "ASC"],
+];
+
+/**
+ * Finds an account by its address, cleaned, as the unique index on
+ * lower(email) reads it (EV-146 lot 1, AUTH-04, INF-15). A deleted account
+ * may keep the address of a living one: the living one comes first.
+ */
+export const byAddress = (email: string) => ({
+  where: where(fn("lower", col("email")), Email.clean(email)),
+  order: LIVING_FIRST,
 });
 
 /** The user, the state of its account and its country, as stored. */

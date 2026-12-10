@@ -16,8 +16,11 @@ export class Email {
     return local.length > 0 && domain.slice(1, -1).includes(".");
   }
 
-  /** The address as stored once cleaned: trimmed and in lower case. */
-  private static clean(value: string | null | undefined): string {
+  /**
+   * The address as stored once cleaned: trimmed and in lower case. Every
+   * address received is compared in this form (EV-146 lot 1, AUTH-04).
+   */
+  public static clean(value: string | null | undefined): string {
     return (value || "").trim().toLowerCase();
   }
 

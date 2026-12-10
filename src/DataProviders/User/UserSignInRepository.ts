@@ -1,8 +1,9 @@
-import { QueryTypes, type Transaction } from "sequelize";
+import { QueryTypes, type Transaction, UniqueConstraintError } from "sequelize";
 import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
+import { Email } from "#src/Domain/User/Entity/Email.js";
 import { User } from "#src/Domain/User/Entity/User.js";
 import type { UserRegistration } from "#src/Domain/User/Entity/UserRegistration.js";
 import type {
@@ -12,7 +13,7 @@ import type {
 import type { IPasswordHasher } from "#src/Domain/User/Service/IPasswordHasher.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { UserModel } from "./User.js";
-import { accountOf, withRolesAndPermissions } from "./userRows.js";
+import { accountOf, byAddress, withRolesAndPermissions } from "./userRows.js";
 
 /** Sign-up and sign-in, with a password or with Google. */
 export class UserSignInRepositoryImpl implements IUserSignInRepository {
@@ -38,25 +39,32 @@ export class UserSignInRepositoryImpl implements IUserSignInRepository {
       // Hashed before the check, so that a taken address does not answer
       // faster than a free one (the sign-up answer is the same for both)
       const hashedPassword = await this.passwordHasher.hash(password);
-      const dbUser = await UserModel.findOne({
-        where: { email },
-      });
+      // Any account, deleted or not, keeps its address taken
+      const dbUser = await UserModel.findOne(byAddress(email));
 
       if (dbUser) {
         logger.warn("User already registered");
         return response.withError(DomainErrorCodes.DUPLICATE_ENTITY, "");
       }
 
-      const newUser = await UserModel.create({
-        user: name,
-        name,
-        email,
-        password: hashedPassword,
-        isEnabled: true,
-        isDeleted: false,
-        createdAt: new Date(),
-        lastLogin: new Date(),
-      });
+      let newUser: UserModel;
+      try {
+        newUser = await UserModel.create({
+          user: name,
+          name,
+          email: Email.clean(email),
+          password: hashedPassword,
+          isEnabled: true,
+          isDeleted: false,
+          createdAt: new Date(),
+          lastLogin: new Date(),
+        });
+      } catch (error) {
+        // Taken meanwhile by another sign-up: the unique index refuses it
+        if (!(error instanceof UniqueConstraintError)) throw error;
+        logger.warn("User already registered");
+        return response.withError(DomainErrorCodes.DUPLICATE_ENTITY, "");
+      }
 
       response.data = User.builder()
         .setId(newUser.id)
@@ -108,9 +116,9 @@ export class UserSignInRepositoryImpl implements IUserSignInRepository {
   public async findPasswordAccount(
     by: { email: string } | { id: string },
   ): Promise<PasswordAccount | null> {
-    const dbUser = await UserModel.findOne({
-      where: "email" in by ? { email: by.email } : { id: by.id },
-    });
+    const dbUser = await UserModel.findOne(
+      "email" in by ? byAddress(by.email) : { where: { id: by.id } },
+    );
     return dbUser
       ? {
           user: accountOf(dbUser),
@@ -164,18 +172,9 @@ export class UserSignInRepositoryImpl implements IUserSignInRepository {
         );
       }
 
-      const [dbUser] = await UserModel.findOrCreate({
-        where: { email },
-        defaults: {
-          user,
-          email,
-          name,
-          isEnabled: true,
-          isDeleted: false,
-          createdAt: new Date(),
-          lastLogin: new Date(),
-        },
-      });
+      const dbUser =
+        (await UserModel.findOne(byAddress(email))) ??
+        (await this.createGoogleAccount({ user, email, name }));
 
       // The use case refuses a closed account, then records the sign-in
       response.data = accountOf(dbUser);
@@ -189,6 +188,33 @@ export class UserSignInRepositoryImpl implements IUserSignInRepository {
     }
 
     return response;
+  }
+
+  // Two first Google sign-ins at once: the unique index on lower(email)
+  // refuses the second account, which reads the first one instead
+  private async createGoogleAccount(data: {
+    user: string;
+    email: string;
+    name: string;
+  }): Promise<UserModel> {
+    const email = Email.clean(data.email);
+    try {
+      return await UserModel.create({
+        ...data,
+        email,
+        isEnabled: true,
+        isDeleted: false,
+        createdAt: new Date(),
+        lastLogin: new Date(),
+      });
+    } catch (error) {
+      const existing =
+        error instanceof UniqueConstraintError
+          ? await UserModel.findOne(byAddress(email))
+          : null;
+      if (!existing) throw error;
+      return existing;
+    }
   }
 
   public async findGoogleAccount(googleSub: string): Promise<User | null> {

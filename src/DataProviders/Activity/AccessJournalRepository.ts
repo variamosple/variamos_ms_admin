@@ -9,6 +9,7 @@ import type { IJournalPurge } from "#src/Domain/Activity/IJournalPurge.js";
 import type { IAddressHistory } from "#src/Domain/Activity/NewDeviceAlerts.js";
 import { errorName } from "#src/Domain/Core/Error/errorMessage.js";
 import { accountRefusalOf } from "#src/Domain/User/Entity/AccountAccess.js";
+import { Email } from "#src/Domain/User/Entity/Email.js";
 import { rowCountOf } from "../queryResults.js";
 
 // Same value as the trigger of migration 0006
@@ -64,8 +65,13 @@ export class AccessJournalRepositoryImpl
         is_deleted: boolean;
       }>(
         `SELECT "id", "is_enabled", "is_deleted" FROM "${this.schema}"."user"
-          WHERE lower("email") = lower(:email) LIMIT 1`,
-        { replacements: { email }, type: QueryTypes.SELECT },
+          WHERE lower("email") = :email
+          ORDER BY "is_deleted", "created_at" LIMIT 1`,
+        // As the unique index reads it; a living account before a deleted one
+        {
+          replacements: { email: Email.clean(email) },
+          type: QueryTypes.SELECT,
+        },
       );
       return row
         ? {

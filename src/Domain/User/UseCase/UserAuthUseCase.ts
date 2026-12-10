@@ -8,6 +8,7 @@ import type { IMailService } from "#src/Domain/Mail/IMailService.js";
 import type { IGuestRoleRepository } from "#src/Domain/Role/Repository/IGuestRoleRepository.js";
 import { refuseClosedAccount } from "#src/Domain/User/Entity/AccountAccess.js";
 import type { Credentials } from "#src/Domain/User/Entity/Credentials.js";
+import { Email } from "#src/Domain/User/Entity/Email.js";
 import {
   decideGoogleSignIn,
   type GoogleAccountMatch,
@@ -293,7 +294,7 @@ export class UserAuthUseCase {
     const linked = await this.userRepository.findGoogleAccount(profile.sub);
     if (linked) return { linked, byEmail: null, match: { kind: "linked" } };
     const byEmail = await this.userRepository.findPasswordAccount({
-      email: profile.email,
+      email: Email.clean(profile.email),
     });
     if (!byEmail) return { linked, byEmail, match: { kind: "none" } };
     return {

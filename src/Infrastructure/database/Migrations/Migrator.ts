@@ -43,6 +43,7 @@ import { guestSecret } from "./0037-guest-secret.js";
 import { yearlyVisitsCountryCode } from "./0038-yearly-visits-country-code.js";
 import { foreignKeyIndexes } from "./0039-foreign-key-indexes.js";
 import { activityLogsPermission } from "./0040-activity-logs-permission.js";
+import { userEmailLowerUnique } from "./0041-user-email-lower-unique.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 
 // Applied in order at start-up, each one once; append new migrations here
@@ -87,6 +88,7 @@ export const ADMIN_MIGRATIONS: SchemaMigration[] = [
   yearlyVisitsCountryCode,
   foreignKeyIndexes,
   activityLogsPermission,
+  userEmailLowerUnique,
 ];
 
 // The schema is shared with other services: a name of our own
