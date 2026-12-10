@@ -7,6 +7,8 @@ import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { IMailService } from "#src/Domain/Mail/IMailService.js";
 import type { IUserMfaRepository } from "#src/Domain/Mfa/Repository/IUserMfaRepository.js";
+import type { ISessionCutoffRepository } from "#src/Domain/Session/ISessionCutoffRepository.js";
+import { epochSecondsOf } from "#src/Domain/Session/SessionLimits.js";
 import type { IUserRepository } from "#src/Domain/User/IUserRepository.js";
 
 export interface AccountMfaStatus {
@@ -23,6 +25,8 @@ export interface MfaResetUseCaseDependencies {
   mfaRepository: Pick<IUserMfaRepository, "findByUser" | "remove">;
   userRepository: Pick<IUserRepository, "queryById">;
   mailService: Pick<IMailService, "sendMfaResetMail">;
+  /** Ends the sessions of the account before its factor is removed (EV-163). */
+  sessions: Pick<ISessionCutoffRepository, "cutAll">;
   journal: IActivityJournal;
   logger: ILogger;
 }
@@ -39,15 +43,23 @@ export class MfaResetUseCase {
   >;
   private readonly userRepository: Pick<IUserRepository, "queryById">;
   private readonly mailService: Pick<IMailService, "sendMfaResetMail">;
+  private readonly sessions: Pick<ISessionCutoffRepository, "cutAll">;
   private readonly journal: IActivityJournal;
   private readonly logger: ILogger;
 
   public constructor(dependencies: MfaResetUseCaseDependencies) {
-    const { mfaRepository, userRepository, mailService, journal, logger } =
-      dependencies;
+    const {
+      mfaRepository,
+      userRepository,
+      mailService,
+      sessions,
+      journal,
+      logger,
+    } = dependencies;
     this.mfaRepository = mfaRepository;
     this.userRepository = userRepository;
     this.mailService = mailService;
+    this.sessions = sessions;
     this.journal = journal;
     this.logger = logger;
   }
@@ -108,6 +120,9 @@ export class MfaResetUseCase {
         );
       }
 
+      // Whoever holds the lost factor's sessions signs in again: first, so
+      // that the factor is never removed with them still open (ADR-0139)
+      await this.sessions.cutAll(userId, epochSecondsOf(Date.now()));
       await this.mfaRepository.remove(userId);
       this.logger.info(
         `[MFA] Two-factor authentication of user ${userId} turned off by administrator ${adminId}`,

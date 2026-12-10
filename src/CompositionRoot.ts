@@ -398,6 +398,7 @@ export const productionRouterDependencies: BaseRouterDependencies = {
   countries: productionCountriesQueryUseCase,
   configuration: productionConfigurationUseCase,
   scheduledConfiguration: productionScheduledConfigurationChangeUseCase,
+  sessionCutoffs: UserRepositoriesInstance.sessions,
   upload: productionUpload,
   accessGuard: productionAccessHierarchyUseCase,
   accountLockout: AccountLockoutInstance,

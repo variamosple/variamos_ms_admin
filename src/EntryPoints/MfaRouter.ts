@@ -24,6 +24,7 @@ import {
 } from "./adminRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
+import type { SessionKeeper } from "./keepSession.js";
 import { accountLimiter, mfaFailureLimiter } from "./RateLimits.js";
 import { checkedBody, validBody } from "./requestBody.js";
 
@@ -48,7 +49,11 @@ const isGuest = (user: SessionUser) =>
 const handle =
   (
     transactionId: string,
-    work: (user: SessionUser, req: Request) => Promise<ResponseModel<unknown>>,
+    work: (
+      user: SessionUser,
+      req: Request,
+      res: Response,
+    ) => Promise<ResponseModel<unknown>>,
   ) =>
   async (req: Request, res: Response) => {
     // Secrets and recovery codes must not stay in any cache
@@ -66,7 +71,7 @@ const handle =
       return;
     }
     try {
-      const response = await work(user, req);
+      const response = await work(user, req, res);
       res.status(mapDomainErrorToHttpStatus(response.errorCode)).json(response);
     } catch (error) {
       sendError(res, error, transactionId);
@@ -81,6 +86,7 @@ const handle =
 export function createMfaRouter(
   useCase: UserMfaUseCase,
   trustedDevices: Pick<TrustedDeviceUseCase, "forgetAll">,
+  keepSession: SessionKeeper,
   requirePermissions: PermissionGuard = hasPermissions,
 ): Router {
   const router = Router();
@@ -150,9 +156,19 @@ export function createMfaRouter(
     requirePermissions(["my-account::update"]),
     failureLimiter,
     validBody(mfaDisableBody, "disableMfa"),
-    handle("disableMfa", (user, req) => {
+    handle("disableMfa", async (user, req, res) => {
       const body = checkedBody(mfaDisableBody, req);
-      return useCase.disable("disableMfa", user.id, proofOf(body), body.code);
+      const response = await useCase.disable(
+        "disableMfa",
+        user.id,
+        proofOf(body),
+        body.code,
+      );
+      // The other sessions are cut; this browser keeps its own (EV-163)
+      if (!response.errorCode) {
+        await keepSession(req, res);
+      }
+      return response;
     }),
   );
 

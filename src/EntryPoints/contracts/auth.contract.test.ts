@@ -179,6 +179,7 @@ app.use(
   createMfaRouter(
     mfa,
     mock<Pick<TrustedDeviceUseCase, "forgetAll">>(),
+    async () => true,
     () => (req, _res, next) => {
       req.user = SIGNED_IN;
       next();

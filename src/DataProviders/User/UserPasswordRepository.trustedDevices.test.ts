@@ -147,4 +147,48 @@ describe("UserPasswordRepositoryImpl forgets the trusted browsers", () => {
     expect(forgetCalls()).toHaveLength(0);
     expect(closeCalls()).toHaveLength(0);
   });
+  // A new password ends the sessions opened before it (EV-163, ADR-0139)
+  const cutCalls = () =>
+    (query.mock.calls as [string, object][]).filter(([sql]) =>
+      sql.includes("user_session_cutoff"),
+    );
+
+  it("ends the sessions of the account when the user changes the password", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-10T09:00:00.750Z"));
+    query.mockResolvedValue([[], 0] as never);
+    const update = PasswordUpdate.builder()
+      .setId("u1")
+      .setCurrentPassword("Old-password-1")
+      .setNewPassword("New-password-1")
+      .setPasswordConfirmation("New-password-1")
+      .build();
+
+    try {
+      await repository.updateUserPassword(
+        new RequestModel("passwordUpdate", update),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(cutCalls()).toHaveLength(1);
+    expect(cutCalls()[0]?.[1]).toMatchObject({
+      replacements: { userId: "u1", atSeconds: 1_796_893_200 },
+      transaction,
+    });
+  });
+
+  it("ends the sessions of the account after a reset", async () => {
+    query.mockImplementation((async (sql: string) =>
+      sql.includes("RETURNING") ? [{ userId: "u1" }] : [[], 0]) as never);
+
+    await repository.resetPasswordWithToken("token-hash", "New-password-1");
+
+    expect(cutCalls()).toHaveLength(1);
+    expect(cutCalls()[0]?.[1]).toMatchObject({
+      replacements: { userId: "u1" },
+      transaction,
+    });
+  });
 });

@@ -5,6 +5,7 @@ import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { IMailService } from "#src/Domain/Mail/IMailService.js";
 import type { IGuestRoleRepository } from "#src/Domain/Role/Repository/IGuestRoleRepository.js";
+import type { ISessionCutoffRepository } from "#src/Domain/Session/ISessionCutoffRepository.js";
 import { PasswordPolicy } from "#src/Domain/User/Entity/PasswordPolicy.js";
 import { PasswordUpdate } from "#src/Domain/User/Entity/PasswordUpdate.js";
 import type { UserRegistration } from "#src/Domain/User/Entity/UserRegistration.js";
@@ -70,7 +71,11 @@ describe("configured password policy in the use cases", () => {
 
   it("password change refuses it too", async () => {
     const useCase = new UserManagementUseCase(
-      { accounts: users, passwords: users },
+      {
+        accounts: users,
+        passwords: users,
+        sessions: mock<ISessionCutoffRepository>(),
+      },
       activityJournal,
       mock<ILogger>(),
       strict,

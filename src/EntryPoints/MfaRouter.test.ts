@@ -10,6 +10,8 @@ import { RATE_LIMITS } from "./RateLimits.js";
 
 const useCase = mock<UserMfaUseCase>();
 const trustedDevices = { forgetAll: vi.fn(async (_userId: string) => 2) };
+// Gives the browser a new token after its owner turned the factor off
+const keepSession = vi.fn(async () => true);
 
 const ANA = {
   id: "user-1",
@@ -31,7 +33,10 @@ function appWith(user?: object) {
   };
   const app = express();
   app.use(express.json());
-  app.use(MFA_ROUTE, createMfaRouter(useCase, trustedDevices, guard));
+  app.use(
+    MFA_ROUTE,
+    createMfaRouter(useCase, trustedDevices, keepSession, guard),
+  );
   return { app, required };
 }
 
@@ -210,6 +215,27 @@ describe("MfaRouter", () => {
     );
   });
 
+  // Its other sessions end with the factor; this browser keeps its own
+  // (EV-163, ADR-0139)
+  it("keeps this browser's session once the factor is off, only then", async () => {
+    const { app } = appWith(ANA);
+    useCase.disable.mockResolvedValueOnce(
+      failed(DomainErrorCodes.INVALID_INPUT, "The code is incorrect."),
+    );
+    await request(app)
+      .post(`${MFA_ROUTE}/disable`)
+      .send({ password: "x", code: "000000" })
+      .expect(400);
+    expect(keepSession).not.toHaveBeenCalled();
+
+    useCase.disable.mockResolvedValueOnce(ok(null));
+    await request(app)
+      .post(`${MFA_ROUTE}/disable`)
+      .send({ password: "x", code: "654321" })
+      .expect(200);
+    expect(keepSession).toHaveBeenCalledOnce();
+  });
+
   it("mails a code for the session user and shows the address masked", async () => {
     useCase.sendEmailCode.mockResolvedValue(
       ok({ sentTo: "ana@example.test", validForSeconds: 600 }),
@@ -332,7 +358,10 @@ describe("MfaRouter", () => {
     };
     const app = express();
     app.use(express.json());
-    app.use(MFA_ROUTE, createMfaRouter(useCase, trustedDevices, guard));
+    app.use(
+      MFA_ROUTE,
+      createMfaRouter(useCase, trustedDevices, keepSession, guard),
+    );
     const confirm = (user: string) =>
       request(app)
         .post(`${MFA_ROUTE}/enrollment/confirm`)

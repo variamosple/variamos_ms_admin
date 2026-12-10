@@ -7,6 +7,7 @@ import type {
   IUserMfaRepository,
   UserMfaRecord,
 } from "#src/Domain/Mfa/Repository/IUserMfaRepository.js";
+import type { ISessionCutoffRepository } from "#src/Domain/Session/ISessionCutoffRepository.js";
 import { User } from "#src/Domain/User/Entity/User.js";
 import type { IUserRepository } from "#src/Domain/User/IUserRepository.js";
 import { MfaResetUseCase } from "./MfaResetUseCase.js";
@@ -39,14 +40,23 @@ function setUp(record: UserMfaRecord | null) {
   const mailService = mock<IMailService>();
   mailService.sendMfaResetMail.mockResolvedValue(true);
   const logger = mock<ILogger>();
+  const sessions = mock<ISessionCutoffRepository>();
   const useCase = new MfaResetUseCase({
     mfaRepository,
     userRepository,
     mailService,
+    sessions,
     journal: activityJournal,
     logger,
   });
-  return { useCase, mfaRepository, userRepository, mailService, logger };
+  return {
+    useCase,
+    mfaRepository,
+    userRepository,
+    mailService,
+    sessions,
+    logger,
+  };
 }
 
 describe("MfaResetUseCase", () => {
@@ -97,17 +107,48 @@ describe("MfaResetUseCase", () => {
       );
     });
 
+    // Whoever holds the lost factor's sessions signs in again (EV-163)
+    it("ends the sessions of the account before the factor is removed", async () => {
+      const { useCase, mfaRepository, sessions } = setUp(ON);
+      const order: string[] = [];
+      sessions.cutAll.mockImplementation(async () => {
+        order.push("cut");
+      });
+      mfaRepository.remove.mockImplementation(async () => {
+        order.push("removed");
+      });
+
+      await useCase.reset("t", "user-2", "admin-1");
+
+      expect(sessions.cutAll).toHaveBeenCalledWith(
+        "user-2",
+        expect.any(Number),
+      );
+      expect(order).toEqual(["cut", "removed"]);
+    });
+
+    it("keeps the factor when the sessions cannot be cut", async () => {
+      const { useCase, mfaRepository, sessions } = setUp(ON);
+      sessions.cutAll.mockRejectedValue(new Error("database down"));
+
+      const response = await useCase.reset("t", "user-2", "admin-1");
+
+      expect(response.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+      expect(mfaRepository.remove).not.toHaveBeenCalled();
+    });
+
     it.each([
       ["absent", null],
       ["pending, not confirmed", { ...ON, enabledAt: null }],
     ])("answers not found for a factor %s", async (_label, record) => {
-      const { useCase, mfaRepository, mailService } = setUp(record);
+      const { useCase, mfaRepository, mailService, sessions } = setUp(record);
 
       const response = await useCase.reset("t", "user-2", "admin-1");
 
       expect(response.errorCode).toBe(DomainErrorCodes.ENTITY_NOT_FOUND);
       expect(mfaRepository.remove).not.toHaveBeenCalled();
       expect(mailService.sendMfaResetMail).not.toHaveBeenCalled();
+      expect(sessions.cutAll).not.toHaveBeenCalled();
     });
 
     it("keeps the factor when the account cannot be read", async () => {

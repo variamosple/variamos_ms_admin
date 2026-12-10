@@ -57,6 +57,7 @@ interface TestApiResponse<T> {
 
 import type { IActivityJournal } from "#src/Domain/Activity/IActivityJournal.js";
 import type { IMailService } from "#src/Domain/Mail/IMailService.js";
+import type { ISessionCutoffRepository } from "#src/Domain/Session/ISessionCutoffRepository.js";
 import type { IUserPasswordRepository } from "#src/Domain/User/IUserPasswordRepository.js";
 import type { IUserRepository } from "#src/Domain/User/IUserRepository.js";
 import type { IUserSignInRepository } from "#src/Domain/User/IUserSignInRepository.js";
@@ -100,6 +101,7 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         passwords: mock<
           IUserRepository & IUserSignInRepository & IUserPasswordRepository
         >(),
+        sessions: mock<ISessionCutoffRepository>(),
       },
       mock<IActivityJournal>(),
       mock<ILogger>(),

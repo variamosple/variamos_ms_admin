@@ -1,4 +1,4 @@
-import { mock } from "vitest-mock-extended";
+import { type MockProxy, mock } from "vitest-mock-extended";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { ISecretCipher } from "#src/Domain/Core/Secret/ISecretCipher.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
@@ -16,6 +16,7 @@ import type {
 } from "#src/Domain/Mfa/Repository/IUserMfaRepository.js";
 import { MfaEmailCodes } from "#src/Domain/Mfa/Service/MfaEmailCodes.js";
 import { MfaProofService } from "#src/Domain/Mfa/Service/MfaProofService.js";
+import type { ISessionCutoffRepository } from "#src/Domain/Session/ISessionCutoffRepository.js";
 import type { PasswordAccount } from "#src/Domain/User/IUserSignInRepository.js";
 import { UserMfaUseCase } from "./UserMfaUseCase.js";
 
@@ -103,6 +104,7 @@ const accountOf = (id: string, passwordHash: string | null) =>
 describe("UserMfaUseCase", () => {
   let now: number;
   let repository: InMemoryUserMfaRepository;
+  let sessions: MockProxy<ISessionCutoffRepository>;
   let useCase: UserMfaUseCase;
   let proof: MfaProofService;
   let codes: MfaEmailCodes;
@@ -132,6 +134,7 @@ describe("UserMfaUseCase", () => {
     now = 1_800_000_000_000;
     mailService.sendMfaEmailCodeMail.mockClear();
     repository = new InMemoryUserMfaRepository();
+    sessions = mock<ISessionCutoffRepository>();
     codes = new MfaEmailCodes(() => now);
     proof = new MfaProofService({
       accounts,
@@ -144,6 +147,7 @@ describe("UserMfaUseCase", () => {
       mfaRepository: repository,
       proof,
       cipher: fakeCipher(),
+      sessions,
       logger: mock<ILogger>(),
       now: () => now,
     });
@@ -324,6 +328,24 @@ describe("UserMfaUseCase", () => {
     expect(disabled.errorCode).toBeUndefined();
     expect((await useCase.status("t", USER)).data?.enabled).toBe(false);
     expect(repository.codes.has(USER)).toBe(false);
+    // Its sessions end with it (EV-163): at the time of the use case
+    expect(sessions.cutAll).toHaveBeenCalledWith(USER, Math.floor(now / 1000));
+  });
+
+  it("keeps the factor when the sessions cannot be cut", async () => {
+    const { secret } = await enroll();
+    nextStep();
+    sessions.cutAll.mockRejectedValue(new Error("database down"));
+
+    const disabled = await useCase.disable(
+      "t",
+      USER,
+      PASSWORD,
+      totpCode(secret, totpStep(now)),
+    );
+
+    expect(disabled.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+    expect((await useCase.status("t", USER)).data?.enabled).toBe(true);
   });
 
   it("refuses the code already used to turn the factor on", async () => {
@@ -393,6 +415,7 @@ describe("UserMfaUseCase", () => {
       "The code is incorrect.",
     );
     expect((await useCase.status("t", USER)).data?.enabled).toBe(true);
+    expect(sessions.cutAll).not.toHaveBeenCalled();
   });
 
   it("does not decrypt a secret copied to another account", async () => {
@@ -413,6 +436,7 @@ describe("UserMfaUseCase", () => {
       mfaRepository: repository,
       proof,
       cipher: fakeCipher(false),
+      sessions,
       logger: mock<ILogger>(),
     });
 

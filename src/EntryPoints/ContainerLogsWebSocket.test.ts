@@ -448,7 +448,10 @@ describe("container logs WebSocket", () => {
       code: 1008,
       reason: "Session expired",
     });
-    expect(deps.checkSessionAgain).toHaveBeenCalledWith("admin-1");
+    expect(deps.checkSessionAgain).toHaveBeenCalledWith("admin-1", {
+      iat: EXP - 1,
+      auth_time: undefined,
+    });
   });
 
   it("keeps the socket while the account may read the logs, checking it each token lifetime", async () => {
@@ -726,6 +729,59 @@ describe("checkLogsSessionAgain", () => {
     await expect(checkLogsSessionAgain(accounts, "admin-1")).resolves.toBe(
       "session-expired",
     );
+  });
+
+  // As session-info: a cut session or one past 7 days ends (EV-163)
+  describe("with the times of the socket's token", () => {
+    const allowed = () =>
+      accountsAnswering(
+        new ResponseModel<{ permissions?: string[] }>("tx").withResponse({
+          permissions: [CONTAINER_LOGS_PERMISSION],
+        }),
+      );
+    const signIn = Math.floor(Date.now() / 1000) - 60;
+
+    it("keeps a session signed in after the cut", async () => {
+      const cutoffs = { cutoffOf: vi.fn().mockResolvedValue(signIn - 1) };
+
+      await expect(
+        checkLogsSessionAgain(allowed(), "admin-1", {
+          times: { auth_time: signIn, iat: signIn },
+          cutoffs,
+        }),
+      ).resolves.toBe("allowed");
+      expect(cutoffs.cutoffOf).toHaveBeenCalledWith("admin-1");
+    });
+
+    it("ends a session signed in before the cut", async () => {
+      const accounts = allowed();
+
+      await expect(
+        checkLogsSessionAgain(accounts, "admin-1", {
+          times: { iat: signIn },
+          cutoffs: { cutoffOf: vi.fn().mockResolvedValue(signIn + 1) },
+        }),
+      ).resolves.toBe("session-expired");
+      expect(accounts.sessionUser).not.toHaveBeenCalled();
+    });
+
+    it("ends a session signed in more than 7 days ago", async () => {
+      await expect(
+        checkLogsSessionAgain(allowed(), "admin-1", {
+          times: { auth_time: signIn - 7 * 24 * 3600 },
+          cutoffs: { cutoffOf: vi.fn().mockResolvedValue(null) },
+        }),
+      ).resolves.toBe("session-expired");
+    });
+
+    it("decides nothing when the cutoff could not be read", async () => {
+      await expect(
+        checkLogsSessionAgain(allowed(), "admin-1", {
+          times: { auth_time: signIn },
+          cutoffs: { cutoffOf: vi.fn().mockRejectedValue(new Error("down")) },
+        }),
+      ).resolves.toBe("unchecked");
+    });
   });
 
   it("decides nothing when the account could not be read", async () => {

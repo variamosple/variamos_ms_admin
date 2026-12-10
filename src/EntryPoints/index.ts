@@ -30,6 +30,7 @@ import type { RoleManagementUseCase } from "#src/Domain/Role/UseCase/RoleManagem
 import type { RolePermissionUseCase } from "#src/Domain/Role/UseCase/RolePermissionUseCase.js";
 import type { RoleQueryUseCase } from "#src/Domain/Role/UseCase/RoleQueryUseCase.js";
 import type { IBackgroundTaskList } from "#src/Domain/Scheduling/Entity/BackgroundTaskStatus.js";
+import type { ISessionCutoffRepository } from "#src/Domain/Session/ISessionCutoffRepository.js";
 import type { AccountLockout } from "#src/Domain/User/Service/AccountLockoutService.js";
 import type { AccountCountryUseCase } from "#src/Domain/User/UseCase/AccountCountryUseCase.js";
 import type { UserAuthUseCase } from "#src/Domain/User/UseCase/UserAuthUseCase.js";
@@ -45,6 +46,7 @@ import {
 } from "./AdminNotificationsRouter.js";
 import { AUTH_ROUTE, createAuthRouter } from "./AuthRouter.js";
 import { recordRefusals } from "./accessJournal.js";
+import { createAuthWeb } from "./authWeb.js";
 import {
   BACKGROUND_TASKS_V1_ROUTE,
   createBackgroundTasksRouter,
@@ -71,6 +73,7 @@ import {
   createAccessLogsRouter,
   createActivityLogsRouter,
 } from "./JournalV1Router.js";
+import { sessionKeeper } from "./keepSession.js";
 import { createMetricsRouter, METRICS_V1_ROUTE } from "./MetricsV1Router.js";
 import { createMfaRouter, MFA_ROUTE } from "./MfaRouter.js";
 import {
@@ -102,6 +105,7 @@ import {
   createScheduledConfigurationChangeRouter,
   SCHEDULED_CHANGES_V1_ROUTE,
 } from "./ScheduledConfigurationChangeRouter.js";
+import { sessionCutoff } from "./sessionCutoff.js";
 import { createUserMfaRouter, USER_MFA_V1_ROUTE } from "./UserMfaV1Router.js";
 import { createUserRolesRouter } from "./UserRolesV1Router.js";
 import { createUsersRouter, USERS_V1_ROUTE } from "./UsersV1Router.js";
@@ -174,6 +178,8 @@ export interface BaseRouterDependencies {
   health: HealthChecks;
   backups: BackupReports;
   backgroundTasks: IBackgroundTaskList;
+  /** When the sessions of each account were last cut (EV-163). */
+  sessionCutoffs: Pick<ISessionCutoffRepository, "cutoffOf">;
 }
 
 // The monitoring page: the services, the backups and the background tasks
@@ -244,6 +250,21 @@ const createSignInRouter = ({
     web: settings.auth,
   });
 
+// One's own second factor; turning it off keeps this browser's session
+const createOwnMfaRouter = ({
+  users,
+  mfa,
+  settings,
+}: Pick<BaseRouterDependencies, "users" | "mfa" | "settings">) =>
+  createMfaRouter(
+    mfa.user,
+    mfa.trustedDevices,
+    sessionKeeper({
+      userQueryUseCase: users.query,
+      cookieOptions: createAuthWeb(settings.auth).cookieOptions,
+    }),
+  );
+
 // The planned changes first: "/:key" of the settings would take their path
 const useSettingsRoutes = (
   baseRouter: Router,
@@ -288,6 +309,7 @@ export function createBaseRouter({
   health,
   backups,
   backgroundTasks,
+  sessionCutoffs,
   settings,
 }: BaseRouterDependencies): Router {
   const baseRouter = Router();
@@ -328,7 +350,12 @@ export function createBaseRouter({
   // First, so that it sees the refusals of every router and limit (T-24)
   baseRouter.use(recordRefusals(accessJournal));
   applyRateLimits(baseRouter, accountLockout, accessJournal);
-  baseRouter.use(MFA_ROUTE, createMfaRouter(mfa.user, mfa.trustedDevices));
+  // A session cut by its account is taken out before any route (EV-163)
+  baseRouter.use(sessionCutoff(sessionCutoffs));
+  baseRouter.use(
+    MFA_ROUTE,
+    createOwnMfaRouter({ users: usersUseCases, mfa, settings }),
+  );
   baseRouter.use(
     MY_ACCOUNT_PREFERENCES_ROUTE,
     createMyAccountPreferencesRouter(usersUseCases.preferences),

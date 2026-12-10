@@ -4,6 +4,7 @@ import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
+import { epochSecondsOf } from "#src/Domain/Session/SessionLimits.js";
 import {
   type PasswordUpdate,
   SAME_PASSWORD,
@@ -20,7 +21,7 @@ export class UserManagementUseCase {
   public constructor(
     private readonly repositories: Pick<
       UserRepositories,
-      "accounts" | "passwords"
+      "accounts" | "passwords" | "sessions"
     >,
     private readonly journal: IActivityJournal,
     private readonly logger: ILogger,
@@ -43,7 +44,10 @@ export class UserManagementUseCase {
     return await withJournal(
       this.journal,
       this.userActivity(request, "user.disable", { isEnabled: false }),
-      () => this.repositories.accounts.disableUser(request),
+      () =>
+        this.endingSessions(request, () =>
+          this.repositories.accounts.disableUser(request),
+        ),
     );
   }
 
@@ -53,8 +57,47 @@ export class UserManagementUseCase {
     return await withJournal(
       this.journal,
       this.userActivity(request, "user.delete", { isDeleted: true }),
-      () => this.repositories.accounts.deleteUser(request),
+      () =>
+        this.endingSessions(request, () =>
+          this.repositories.accounts.deleteUser(request),
+        ),
     );
+  }
+
+  /**
+   * "Sign out everywhere" (EV-163): ends every session of the signed-in
+   * account, the one asking included.
+   */
+  public async signOutEverywhere(
+    request: RequestModel<string>,
+  ): Promise<ResponseModel<void>> {
+    return await withJournal(
+      this.journal,
+      this.userActivity(request, "user.sessions.end", { sessionsEnded: true }),
+      () =>
+        this.endingSessions(request, () =>
+          Promise.resolve(new ResponseModel<void>(request.transactionId)),
+        ),
+    );
+  }
+
+  /**
+   * Cuts the sessions of the account, then runs the action (EV-163,
+   * ADR-0139). The cut comes first: if it fails, the action is not done,
+   * rather than done with the sessions still open. A cut left by a refused
+   * action only asks the account to sign in again.
+   */
+  private async endingSessions(
+    request: RequestModel<string>,
+    action: () => Promise<ResponseModel<void>>,
+  ): Promise<ResponseModel<void>> {
+    if (request.data) {
+      await this.repositories.sessions.cutAll(
+        request.data,
+        epochSecondsOf(Date.now()),
+      );
+    }
+    return await action();
   }
 
   private userActivity(

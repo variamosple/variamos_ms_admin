@@ -38,6 +38,7 @@ const GUARDED: Record<string, string> = {
   "PUT /auth/my-account/preferences": "my-account::update",
   "PUT /auth/my-account/default-country": "my-account::update",
   "PUT /auth/password-update": "my-account::update",
+  "POST /auth/sign-out-everywhere": "my-account::update",
   "GET /auth/mfa": "my-account::query",
   "POST /auth/mfa/email-code": "my-account::update",
   "POST /auth/mfa/enrollment": "my-account::update",
@@ -281,6 +282,7 @@ function buildRouter(accessGuard: AccessGuard) {
       },
       backups: mock(),
       backgroundTasks: mock(),
+      sessionCutoffs: mock(),
       settings: webSettingsFromEnv(),
     });
   } finally {

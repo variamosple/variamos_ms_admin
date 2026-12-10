@@ -24,6 +24,8 @@ import type {
   MfaProofRefusal,
   MfaProofService,
 } from "#src/Domain/Mfa/Service/MfaProofService.js";
+import type { ISessionCutoffRepository } from "#src/Domain/Session/ISessionCutoffRepository.js";
+import { epochSecondsOf } from "#src/Domain/Session/SessionLimits.js";
 
 const MFA_ISSUER = "VariaMos";
 
@@ -67,6 +69,11 @@ export interface UserMfaUseCaseDependencies {
   mfaRepository: IUserMfaRepository;
   proof: Pick<MfaProofService, "kindOf" | "sendCode" | "check" | "settle">;
   cipher: ISecretCipher;
+  /**
+   * Ends the sessions of the account when its owner turns the factor off
+   * (EV-163); the browser that did it gets a new token from its route.
+   */
+  sessions: Pick<ISessionCutoffRepository, "cutAll">;
   logger: ILogger;
   now?: () => number;
 }
@@ -79,6 +86,7 @@ export class UserMfaUseCase {
   private readonly mfaRepository: IUserMfaRepository;
   private readonly proof: UserMfaUseCaseDependencies["proof"];
   private readonly cipher: ISecretCipher;
+  private readonly sessions: UserMfaUseCaseDependencies["sessions"];
   private readonly logger: ILogger;
   private readonly now: () => number;
 
@@ -87,12 +95,14 @@ export class UserMfaUseCase {
       mfaRepository,
       proof,
       cipher,
+      sessions,
       logger,
       now = Date.now,
     } = dependencies;
     this.mfaRepository = mfaRepository;
     this.proof = proof;
     this.cipher = cipher;
+    this.sessions = sessions;
     this.logger = logger;
     this.now = now;
   }
@@ -274,6 +284,8 @@ export class UserMfaUseCase {
       if (!(await this.verifySecondFactor(record, code))) {
         return this.wrongCode(response);
       }
+      // First, so that the factor is never removed with the sessions open
+      await this.sessions.cutAll(userId, epochSecondsOf(this.now()));
       await this.mfaRepository.remove(userId);
       this.proof.settle(userId);
       this.logger.info(
