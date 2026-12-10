@@ -513,6 +513,7 @@ describe("createMigrator", () => {
       "0041-user-email-lower-unique",
       "0042-user-session-cutoff",
       "0043-service-actions-by-account",
+      "0044-route-permissions",
     ]);
   });
 });
