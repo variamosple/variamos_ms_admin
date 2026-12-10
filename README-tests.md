@@ -24,9 +24,11 @@ This guide provides developers with the essential principles, standards, and com
 The `*.integration.test.ts` files run on a real PostgreSQL, the version of production, and are skipped without one. Start a disposable database and give its address:
 
 ```shell
-docker run -d --rm --name admin-test-pg -e POSTGRES_PASSWORD=pg -p 127.0.0.1:55432:5432 postgres:14.25-bookworm
+docker run -d --rm --name admin-test-pg -e POSTGRES_PASSWORD=pg -p 127.0.0.1:55432:5432 postgres:14.25-bookworm -c fsync=off -c synchronous_commit=off -c full_page_writes=off
 MIGRATIONS_TEST_DATABASE_URL=postgres://postgres:pg@localhost:55432/postgres npm test
 ```
+
+The three settings stop the database from waiting for the disk at each commit: it is thrown away after the run, so nothing is lost. Since migration 0039, each full run of the migrations builds its indexes `CONCURRENTLY`, several transactions each (ADR-0114). On a disk where a sync is slow (a laptop, a copy-on-write file system), the tests of `Migrator.integration.test.ts` went past their 5 seconds, at random. With these settings the whole suite passes in one run (EV-162).
 
 The CI always runs them.
 

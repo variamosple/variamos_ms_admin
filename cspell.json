@@ -86,7 +86,8 @@
     "cpuset",
     "cpus",
     "aquasec",
-    "pipefail"
+    "pipefail",
+    "ORDINALITY"
   ],
   "ignorePaths": [
     "node_modules/**",

@@ -265,14 +265,14 @@ const MENU: Menu = {
       location: REPORT_BUG_LOCATION,
       accessibleFrom: "/variamos_admin/",
       target: "sameWindow",
-      allowedPermissions: ["languages::create", "product-lines::create"],
+      allowedPermissions: ["languages::create", "product-line::create"],
     },
     {
       title: "Issues",
       location: "https://github.com/variamosple/VariaMosAdmin/issues/",
       accessibleFrom: "/variamos_admin/",
       target: "newWindow",
-      allowedPermissions: ["languages::create", "product-lines::create"],
+      allowedPermissions: ["languages::create", "product-line::create"],
     },
   ],
 };

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { type Model, type ModelStatic, QueryTypes, Sequelize } from "sequelize";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BugModel } from "#src/DataProviders/Bug/Bug.js";
@@ -67,6 +67,7 @@ import {
   USER_EMAIL_INDEX,
 } from "./0041-user-email-lower-unique.js";
 import { USER_SESSION_CUTOFF_TABLE } from "./0042-user-session-cutoff.js";
+import { ROUTE_PERMISSIONS } from "./0044-route-permissions.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 import {
   ADMIN_MIGRATIONS,
@@ -78,8 +79,11 @@ const ALL_MIGRATIONS = ADMIN_MIGRATIONS.map((m) => m.name);
 // The production fixture has no role table: no guest role (0035)
 const GUEST_IN_FIXTURE = 0;
 
-// Needs a disposable PostgreSQL (production runs 14), for example:
-//   docker run -d --rm -p 55432:5432 -e POSTGRES_PASSWORD=pg postgres:14-alpine
+// Needs a disposable PostgreSQL (production runs 14), that does not wait for
+// the disk at each commit (README-tests.md: the indexes built CONCURRENTLY
+// since 0039 commit often, and went past the timeouts on a slow disk):
+//   docker run -d --rm -p 55432:5432 -e POSTGRES_PASSWORD=pg postgres:14-alpine \
+//     -c fsync=off -c synchronous_commit=off -c full_page_writes=off
 //   MIGRATIONS_TEST_DATABASE_URL=postgres://postgres:pg@localhost:55432/postgres npm test
 const url = process.env.MIGRATIONS_TEST_DATABASE_URL;
 
@@ -742,6 +746,10 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
       { name: "laboratory::access" },
       { name: "configurations::create" },
       { name: ACTIVITY_LOGS_PERMISSION },
+      // Then by 0044: those of the routes not there yet
+      ...ROUTE_PERMISSIONS.filter((name) => name !== "bugs::query").map(
+        (name) => ({ name }),
+      ),
     ]);
     await expect(insertPermission("t14_legacy", "new name")).rejects.toThrow(
       PERMISSION_NAME_CHECK,
@@ -1105,6 +1113,107 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
       expect(await migrate("t43_bare")).toContain(
         "0043-service-actions-by-account",
       );
+    });
+  });
+
+  // EV-162 lot 2: a database built from the migrations has every permission
+  // its code asks for, and production, which has them, gets no row
+  describe("permissions of the routes (0044)", () => {
+    // Every permission name written in the routes and the menu
+    const askedByTheCode = () => {
+      const dir = new URL("../../../EntryPoints/", import.meta.url);
+      const names = readdirSync(dir)
+        .filter((f) => f.endsWith(".ts") && !/\.(test|spec)\.ts$/.test(f))
+        .flatMap((f) => [
+          ...readFileSync(new URL(f, dir), "utf8").matchAll(
+            /"([a-z][a-z0-9-]*(?:::[a-z0-9-]+)+)"/g,
+          ),
+        ])
+        .map((match) => match[1] as string);
+      return [...new Set(names)];
+    };
+    const permissionsOf = async (schema: string) =>
+      sequelize.query<{ id: number; name: string }>(
+        `SELECT "id", "name" FROM "${schema}"."permission" ORDER BY "name", "id"`,
+        { type: QueryTypes.SELECT },
+      );
+    const assignmentsOf = async (schema: string) =>
+      sequelize.query(
+        `SELECT "role_id", "permission_id" FROM "${schema}"."role_permission"
+          ORDER BY 1, 2`,
+        { type: QueryTypes.SELECT },
+      );
+
+    it("gives a database built from the migrations every permission the code asks for", async () => {
+      await createSchema("t44_fresh");
+      await createPermissionTables("t44_fresh", []);
+
+      await migrate("t44_fresh");
+
+      const asked = askedByTheCode();
+      // The 32 of the reference of the accounts, roles and permissions
+      expect(asked).toHaveLength(32);
+      const names = (await permissionsOf("t44_fresh")).map((p) => p.name);
+      expect(asked.filter((name) => !names.includes(name))).toEqual([]);
+      // Each name once
+      expect(new Set(names).size).toBe(names.length);
+    });
+
+    it("adds no row to a database that has them all, as production", async () => {
+      await createSchema("t44_prod");
+      // One of them created twice by hand: kept as it is
+      await createPermissionTables("t44_prod", [
+        ...askedByTheCode(),
+        "users::query",
+      ]);
+      await sequelize.query(
+        `INSERT INTO "t44_prod"."role" ("name") VALUES ('Administrator')`,
+      );
+      await sequelize.query(
+        `INSERT INTO "t44_prod"."role_permission" ("role_id", "permission_id")
+         SELECT 1, "id" FROM "t44_prod"."permission" WHERE "name" = 'bugs::query'`,
+      );
+      // The earlier migrations first: 0012 gives laboratory::access
+      await migrate(
+        "t44_prod",
+        ADMIN_MIGRATIONS.filter((m) => m.name < "0044-route-permissions"),
+      );
+      const before = await permissionsOf("t44_prod");
+      const assigned = await assignmentsOf("t44_prod");
+
+      await migrate("t44_prod");
+
+      expect(await permissionsOf("t44_prod")).toEqual(before);
+      expect(await assignmentsOf("t44_prod")).toEqual(assigned);
+    });
+
+    it("creates only the missing ones, and gives them to no role", async () => {
+      await createSchema("t44_partial");
+      await createPermissionTables("t44_partial", [
+        "users::query",
+        "bugs::sync",
+      ]);
+      await sequelize.query(
+        `INSERT INTO "t44_partial"."role" ("name") VALUES ('Administrator')`,
+      );
+      const kept = (await permissionsOf("t44_partial")).find(
+        (p) => p.name === "users::query",
+      );
+
+      await migrate("t44_partial");
+
+      const after = await permissionsOf("t44_partial");
+      expect(after.filter((p) => p.name === "users::query")).toEqual([kept]);
+      expect(after.filter((p) => p.name === "bugs::sync")).toHaveLength(1);
+      // Only 0012 (laboratory::access) and 0040 give a permission to a role
+      expect(
+        await sequelize.query(
+          `SELECT p."name" FROM "t44_partial"."role_permission" rp
+             JOIN "t44_partial"."permission" p ON p."id" = rp."permission_id"
+            ORDER BY 1`,
+          { type: QueryTypes.SELECT },
+        ),
+      ).toEqual([{ name: "laboratory::access" }]);
     });
   });
 
