@@ -58,6 +58,10 @@ import {
   FOREIGN_KEY_INDEXES,
   foreignKeyIndexes,
 } from "./0039-foreign-key-indexes.js";
+import {
+  ACTIVITY_LOGS_PERMISSION,
+  USERS_QUERY_PERMISSION,
+} from "./0040-activity-logs-permission.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 import {
   ADMIN_MIGRATIONS,
@@ -727,9 +731,10 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     ).toEqual([
       { name: "bugs::query" },
       { name: "Old Name" },
-      // Added by 0012 and 0029, which find the permission tables here
+      // Added by 0012, 0029 and 0040, which find the permission tables here
       { name: "laboratory::access" },
       { name: "configurations::create" },
+      { name: ACTIVITY_LOGS_PERMISSION },
     ]);
     await expect(insertPermission("t14_legacy", "new name")).rejects.toThrow(
       PERMISSION_NAME_CHECK,
@@ -780,6 +785,111 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
         { type: QueryTypes.SELECT },
       ),
     ).toEqual([{ count: 1 }]);
+  });
+
+  // EV-147 lot 4 (DOC-04, decision D-activity-logs of 2026-12-06)
+  describe("journal permission (0040)", () => {
+    const holdersOf = async (schema: string) =>
+      sequelize.query<{ role_id: number; count: number }>(
+        `SELECT rp."role_id", count(*)::int AS "count"
+           FROM "${schema}"."role_permission" rp
+           JOIN "${schema}"."permission" p ON p."id" = rp."permission_id"
+          WHERE p."name" = :name
+          GROUP BY rp."role_id" ORDER BY rp."role_id"`,
+        {
+          replacements: { name: ACTIVITY_LOGS_PERMISSION },
+          type: QueryTypes.SELECT,
+        },
+      );
+    const countOf = async (schema: string) =>
+      sequelize.query<{ count: number }>(
+        `SELECT count(*)::int AS "count" FROM "${schema}"."permission"
+          WHERE "name" = :name`,
+        {
+          replacements: { name: ACTIVITY_LOGS_PERMISSION },
+          type: QueryTypes.SELECT,
+        },
+      );
+
+    it("creates it and gives it to every role that may list the accounts", async () => {
+      await createSchema("t40_missing");
+      await createPermissionTables("t40_missing", [
+        USERS_QUERY_PERMISSION,
+        "bugs::query",
+      ]);
+      // Roles 1 and 3 list the accounts, role 2 only reads the bugs
+      await sequelize.query(
+        `INSERT INTO "t40_missing"."role" ("name")
+         VALUES ('Administrator'), ('Reporter'), ('Support')`,
+      );
+      await sequelize.query(
+        `INSERT INTO "t40_missing"."role_permission" ("role_id", "permission_id")
+         VALUES (1, 1), (2, 2), (3, 1), (3, 2)`,
+      );
+
+      await migrate("t40_missing");
+
+      expect(await countOf("t40_missing")).toEqual([{ count: 1 }]);
+      expect(await holdersOf("t40_missing")).toEqual([
+        { role_id: 1, count: 1 },
+        { role_id: 3, count: 1 },
+      ]);
+    });
+
+    it("keeps the one created by hand and the roles given it, and adds only the missing ones", async () => {
+      await createSchema("t40_by_hand");
+      // As in production once the permission is created there by hand
+      await createPermissionTables("t40_by_hand", [
+        USERS_QUERY_PERMISSION,
+        ACTIVITY_LOGS_PERMISSION,
+      ]);
+      await sequelize.query(
+        `INSERT INTO "t40_by_hand"."role" ("name")
+         VALUES ('Administrator'), ('Auditor'), ('Support')`,
+      );
+      // Role 1 holds both, role 2 only the journal, role 3 only the accounts
+      await sequelize.query(
+        `INSERT INTO "t40_by_hand"."role_permission" ("role_id", "permission_id")
+         VALUES (1, 1), (1, 2), (2, 2), (3, 1)`,
+      );
+
+      await migrate("t40_by_hand");
+
+      expect(await countOf("t40_by_hand")).toEqual([{ count: 1 }]);
+      expect(await holdersOf("t40_by_hand")).toEqual([
+        { role_id: 1, count: 1 },
+        { role_id: 2, count: 1 },
+        { role_id: 3, count: 1 },
+      ]);
+    });
+
+    it("changes nothing when every role already has it", async () => {
+      await createSchema("t40_done");
+      await createPermissionTables("t40_done", [
+        USERS_QUERY_PERMISSION,
+        ACTIVITY_LOGS_PERMISSION,
+      ]);
+      await sequelize.query(
+        `INSERT INTO "t40_done"."role" ("name") VALUES ('Administrator')`,
+      );
+      await sequelize.query(
+        `INSERT INTO "t40_done"."role_permission" ("role_id", "permission_id")
+         VALUES (1, 1), (1, 2)`,
+      );
+      // Only these two: 0012 and 0029 give the administrator their own
+      const rowsOfBoth = () =>
+        sequelize.query(
+          `SELECT * FROM "t40_done"."role_permission"
+            WHERE "permission_id" IN (1, 2) ORDER BY 1, 2`,
+          { type: QueryTypes.SELECT },
+        );
+      const before = await rowsOfBoth();
+
+      await migrate("t40_done");
+
+      expect(await rowsOfBoth()).toEqual(before);
+      expect(await countOf("t40_done")).toEqual([{ count: 1 }]);
+    });
   });
 
   it("gives a new account its default roles, and every statistics function (EV-90)", async () => {
