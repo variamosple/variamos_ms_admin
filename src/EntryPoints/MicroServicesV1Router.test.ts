@@ -34,20 +34,21 @@ vi.mock("@variamosple/variamos-security", () => ({
 
 import type { MicroServiceRepositories } from "#src/Domain/MicroService/Repository/MicroServiceRepositories.js";
 
+const DEFAULT_OPERATOR = "operator-1";
+
 describe("MicroServicesV1Router Integration Tests - Extended Coverage", () => {
   let app: express.Application;
 
   beforeAll(() => {
     app = express();
     app.use(express.json());
-    // Test-only stand-in for the session: the user comes from two headers
+    // Test-only stand-in for the session: the user comes from two headers,
+    // a default one otherwise; x-test-no-user leaves the request without one
     app.use((req, _res, next) => {
-      const email = req.header("x-test-user-email");
-      const id = req.header("x-test-user-id");
-      if (email || id) {
+      if (!req.header("x-test-no-user")) {
         (req as { user?: { email?: string; id?: string } }).user = {
-          email,
-          id,
+          email: req.header("x-test-user-email") ?? "default@example.com",
+          id: req.header("x-test-user-id") ?? DEFAULT_OPERATOR,
         };
       }
       next();
@@ -263,33 +264,53 @@ describe("MicroServicesV1Router Integration Tests - Extended Coverage", () => {
       ["start", "startMicroService"],
       ["restart", "restartMicroService"],
       ["stop", "stopMicroService"],
-    ] as const)("passes the caller's e-mail on %s", async (path, method) => {
+    ] as const)(
+      "passes the caller's identifier, never the e-mail, on %s (ADR-0038)",
+      async (path, method) => {
+        (
+          MicroServiceManagementUseCase.prototype[method] as Mock
+        ).mockResolvedValue(new ResponseModel(method).withResponse(null));
+
+        await supertest(app)
+          .put(`/v1/micro-services/ms-123/${path}`)
+          .set("x-test-user-email", "operator@example.com")
+          .set("x-test-user-id", "user-42");
+
+        expect(
+          MicroServiceManagementUseCase.prototype[method],
+        ).toHaveBeenLastCalledWith(expect.anything(), "user-42");
+      },
+    );
+
+    it("passes the caller's identifier on a configuration update", async () => {
       (
-        MicroServiceManagementUseCase.prototype[method] as Mock
-      ).mockResolvedValue(new ResponseModel(method).withResponse(null));
+        MicroServiceManagementUseCase.prototype.updateConfiguration as Mock
+      ).mockResolvedValue(new ResponseModel("update").withResponse(null));
 
       await supertest(app)
-        .put(`/v1/micro-services/ms-123/${path}`)
+        .put("/v1/micro-services/ms-auth/configurations/SMTP_HOST")
         .set("x-test-user-email", "operator@example.com")
-        .set("x-test-user-id", "user-42");
+        .set("x-test-user-id", "user-42")
+        .send({ value: "smtp.example.org" });
 
       expect(
-        MicroServiceManagementUseCase.prototype[method],
-      ).toHaveBeenLastCalledWith(expect.anything(), "operator@example.com");
+        MicroServiceManagementUseCase.prototype.updateConfiguration,
+      ).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ operatorId: "user-42" }),
+        }),
+      );
     });
 
-    it("passes the caller's identifier when there is no e-mail", async () => {
-      (
-        MicroServiceManagementUseCase.prototype.startMicroService as Mock
-      ).mockResolvedValue(new ResponseModel("start").withResponse(null));
-
-      await supertest(app)
+    it("answers 500 without a signed-in user: the route is wired wrong", async () => {
+      const response = await supertest(app)
         .put("/v1/micro-services/ms-123/start")
-        .set("x-test-user-id", "user-42");
+        .set("x-test-no-user", "1");
 
+      expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
       expect(
         MicroServiceManagementUseCase.prototype.startMicroService,
-      ).toHaveBeenLastCalledWith(expect.anything(), "user-42");
+      ).not.toHaveBeenCalled();
     });
   });
 
@@ -314,7 +335,7 @@ describe("MicroServicesV1Router Integration Tests - Extended Coverage", () => {
         MicroServiceManagementUseCase.prototype.startMicroService,
       ).toHaveBeenLastCalledWith(
         expect.objectContaining({ transactionId: "startMicroService" }),
-        "unknown",
+        DEFAULT_OPERATOR,
       );
     });
 
@@ -371,7 +392,7 @@ describe("MicroServicesV1Router Integration Tests - Extended Coverage", () => {
         MicroServiceManagementUseCase.prototype.restartMicroService,
       ).toHaveBeenLastCalledWith(
         expect.objectContaining({ transactionId: "restartMicroService" }),
-        "unknown",
+        DEFAULT_OPERATOR,
       );
     });
 
@@ -479,7 +500,7 @@ describe("MicroServicesV1Router Integration Tests - Extended Coverage", () => {
         MicroServiceManagementUseCase.prototype.stopMicroService,
       ).toHaveBeenLastCalledWith(
         expect.objectContaining({ transactionId: "stopMicroService" }),
-        "unknown",
+        DEFAULT_OPERATOR,
       );
     });
 

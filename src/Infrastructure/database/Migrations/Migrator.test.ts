@@ -512,6 +512,7 @@ describe("createMigrator", () => {
       "0040-activity-logs-permission",
       "0041-user-email-lower-unique",
       "0042-user-session-cutoff",
+      "0043-service-actions-by-account",
     ]);
   });
 });

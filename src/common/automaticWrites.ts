@@ -46,9 +46,14 @@ export function isLocalDatabaseHost(host: string): boolean {
   return !name.includes(".");
 }
 
+/**
+ * `refuseToStart`: the service does not start at all, rather than starting
+ * without its automatic writes (ADR-0138 for the notifications, ADR-0143
+ * for this service).
+ */
 export type AutomaticWrites =
   | { allowed: true; warning?: string }
-  | { allowed: false; reason: string };
+  | { allowed: false; reason: string; refuseToStart: boolean };
 
 export interface DatabaseTarget {
   nodeEnv: string;
@@ -64,12 +69,21 @@ export interface DatabaseTarget {
  * migrations, encryption of the configurations, background jobs. A
  * workstation linked to the production database applied the migrations of
  * its branch and ran the purges, the GitHub sync and the alerts there.
+ *
+ * On the production database outside production (NODE_ENV absent
+ * included), the service does not start at all: its requests write too, on
+ * a schema that may not be the one of its code (ADR-0143). A remote database
+ * without the setting still starts, without the automatic writes (ADR-0036).
  */
 export function decideAutomaticWrites(target: DatabaseTarget): AutomaticWrites {
   if (target.nodeEnv === NodeEnvs.Production.valueOf()) {
     return { allowed: true };
   }
-  const remote = describeRemoteDatabase(target);
+  const production =
+    target.databaseEnvironment === NodeEnvs.Production.valueOf();
+  const remote = production
+    ? "the database says it is the production database"
+    : describeRemoteHost(target.host);
   if (remote === null) {
     return { allowed: true };
   }
@@ -79,15 +93,11 @@ export function decideAutomaticWrites(target: DatabaseTarget): AutomaticWrites {
       warning: `${remote}, and ${ALLOW_REMOTE_WRITES_VARIABLE} lets this service migrate and run its jobs on it`,
     };
   }
-  return { allowed: false, reason: remote };
+  return { allowed: false, reason: remote, refuseToStart: production };
 }
 
-function describeRemoteDatabase(target: DatabaseTarget): string | null {
-  if (target.databaseEnvironment === NodeEnvs.Production.valueOf()) {
-    return "the database says it is the production database";
-  }
-  if (!isLocalDatabaseHost(target.host)) {
-    return "the database host is not on this machine";
-  }
-  return null;
+function describeRemoteHost(host: string): string | null {
+  return isLocalDatabaseHost(host)
+    ? null
+    : "the database host is not on this machine";
 }

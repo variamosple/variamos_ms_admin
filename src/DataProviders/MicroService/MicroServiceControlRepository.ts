@@ -8,8 +8,32 @@ import { MicroServiceAuditEntry } from "#src/Domain/MicroService/Entity/MicroSer
 import type { MicroServiceHealthInfo } from "#src/Domain/MicroService/Entity/MicroServiceHealth.js";
 import type { IMicroServiceControlRepository } from "#src/Domain/MicroService/Repository/IMicroServiceControlRepository.js";
 import { ConfigurationModel } from "../Configuration/Configuration.js";
+import { UserModel } from "../User/User.js";
 import { isMonitoredContainer } from "./dockerContainers.js";
 import { MicroServiceAuditLogModel } from "./MicroServiceAuditLogModel.js";
+
+// The identifier of an account; an older row may hold an e-mail instead
+const ACCOUNT_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The names of the accounts that acted, by identifier, so that the screen
+ * shows a name rather than an identifier (EV-162). A value that is not an
+ * identifier is not looked up: the column would refuse it.
+ */
+async function accountNames(
+  performers: readonly string[],
+): Promise<Map<string, string>> {
+  const ids = [...new Set(performers.filter((p) => ACCOUNT_ID.test(p)))];
+  if (ids.length === 0) return new Map();
+  const accounts = await UserModel.findAll({
+    where: { id: ids },
+    attributes: ["id", "name"],
+  });
+  return new Map(
+    accounts.flatMap((a) => (a.id ? [[a.id, a.name] as const] : [])),
+  );
+}
 
 /** Actions on the service containers, their logs, and the audit log of the actions. */
 export class MicroServiceControlRepositoryImpl
@@ -264,6 +288,7 @@ export class MicroServiceControlRepositoryImpl
         attributes: ["key"],
       });
       const secretKeys = new Set(secretConfigs.map((c) => c.key));
+      const names = await accountNames(logs.map((l) => l.performedBy));
 
       response.data = logs.map((l) =>
         new MicroServiceAuditEntry({
@@ -272,6 +297,7 @@ export class MicroServiceControlRepositoryImpl
           actionType: l.actionType,
           details: l.details,
           performedBy: l.performedBy,
+          performedByName: names.get(l.performedBy),
           createdAt: l.createdAt,
         }).withSecretsMasked(secretKeys),
       );

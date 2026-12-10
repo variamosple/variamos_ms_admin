@@ -140,6 +140,31 @@ describe("request log (ADM-N41)", () => {
     );
   });
 
+  it("writes the identifier the gateway gave the request", async () => {
+    const id = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+    await supertest(app()).get("/bugs").set("X-Request-Id", id);
+
+    expect(lines("info")).toEqual([
+      expect.stringMatching(
+        new RegExp(`^HTTP GET /bugs 200 \\d+ ms request=${id}$`),
+      ),
+    ]);
+  });
+
+  it.each([
+    ["too short", "0f1e2d3c"],
+    ["upper case", "0F1E2D3C4B5A69788796A5B4C3D2E1F0"],
+    ["not hexadecimal", "zz1e2d3c4b5a69788796a5b4c3d2e1f0"],
+    ["too long", "0f1e2d3c4b5a69788796a5b4c3d2e1f00"],
+    ["followed by more text", "0f1e2d3c4b5a69788796a5b4c3d2e1f0 forged=1"],
+  ])("leaves out an identifier that is %s", async (_case, id) => {
+    await supertest(app()).get("/bugs").set("X-Request-Id", id);
+
+    expect(lines("info")).toEqual([
+      expect.stringMatching(/^HTTP GET \/bugs 200 \d+ ms$/),
+    ]);
+  });
+
   it("does not write the health checks", async () => {
     await supertest(app()).get("/health");
 

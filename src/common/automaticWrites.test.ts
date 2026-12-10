@@ -63,6 +63,7 @@ describe("decideAutomaticWrites", () => {
     ).toEqual({
       allowed: false,
       reason: "the database says it is the production database",
+      refuseToStart: true,
     });
   });
 
@@ -72,21 +73,32 @@ describe("decideAutomaticWrites", () => {
     ).toEqual({
       allowed: false,
       reason: "the database host is not on this machine",
+      refuseToStart: false,
     });
   });
 
-  it.each(["test", ""])(
-    "refuses the remote database when NODE_ENV is %j",
+  it.each(["test", "", "development"])(
+    "refuses to start on the production database when NODE_ENV is %j",
     (nodeEnv) => {
       expect(
         decideAutomaticWrites({
           ...workstation,
           nodeEnv,
           databaseEnvironment: "production",
-        }).allowed,
-      ).toBe(false);
+        }),
+      ).toMatchObject({ allowed: false, refuseToStart: true });
     },
   );
+
+  it("refuses to start on the production database on another machine too", () => {
+    expect(
+      decideAutomaticWrites({
+        ...workstation,
+        host: "db.example.org",
+        databaseEnvironment: "production",
+      }),
+    ).toMatchObject({ allowed: false, refuseToStart: true });
+  });
 
   it.each(["false", "1", "yes", ""])(
     "keeps refusing when the variable is %j instead of true",

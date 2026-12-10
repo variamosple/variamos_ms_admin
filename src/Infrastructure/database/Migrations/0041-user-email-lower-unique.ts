@@ -5,6 +5,7 @@ import {
   refuseRollback,
   type SchemaMigration,
 } from "./MigrationContext.js";
+import { hasUserColumns } from "./userColumns.js";
 
 const MIGRATION = "0041-user-email-lower-unique";
 
@@ -27,22 +28,6 @@ export class DuplicateAddressesError extends Error {
     );
     this.name = "DuplicateAddressesError";
   }
-}
-
-async function hasColumns({
-  sequelize,
-  schema,
-}: MigrationContext): Promise<boolean> {
-  const [row] = await sequelize.query<{ count: number }>(
-    `SELECT count(*)::int AS "count" FROM information_schema.columns
-      WHERE table_schema = :schema AND table_name = 'user'
-        AND column_name IN (:columns)`,
-    {
-      replacements: { schema, columns: NEEDED_COLUMNS },
-      type: QueryTypes.SELECT,
-    },
-  );
-  return row?.count === NEEDED_COLUMNS.length;
 }
 
 // true when the index exists and is valid, false when a former CONCURRENTLY
@@ -78,7 +63,7 @@ export const userEmailLowerUnique: SchemaMigration = {
   name: MIGRATION,
   up: async ({ context }: { context: MigrationContext }) => {
     const { sequelize, schema } = context;
-    if (!(await hasColumns(context))) {
+    if (!(await hasUserColumns(context, NEEDED_COLUMNS))) {
       logger.info(
         `[MIGRATION] ${MIGRATION}: no addresses in this schema, nothing to index`,
       );
