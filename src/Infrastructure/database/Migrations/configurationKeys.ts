@@ -1,4 +1,4 @@
-import { QueryTypes } from "sequelize";
+import { QueryTypes, type Transaction } from "sequelize";
 import logger from "#src/common/logger.js";
 import type { MigrationContext } from "./MigrationContext.js";
 
@@ -15,8 +15,9 @@ export interface ConfigurationKeyRow {
 }
 
 /**
- * Adds the keys of the admin that are missing, in one transaction. A key
- * already there keeps the value an administrator gave it. The migrations
+ * Adds the keys of the admin that are missing, in one transaction (its own,
+ * or the one given). A key already there keeps the value an administrator
+ * gave it. The migrations
  * 0002, 0010 and 0011 hold their own copy of this statement: an applied
  * migration never changes.
  */
@@ -24,9 +25,11 @@ export async function addConfigurationKeys(
   { sequelize, schema }: MigrationContext,
   migrationName: string,
   rows: readonly ConfigurationKeyRow[],
+  // The transaction of a migration that does more than add keys
+  outer?: Transaction,
 ): Promise<void> {
   const added: string[] = [];
-  await sequelize.transaction(async (transaction) => {
+  const addAll = async (transaction: Transaction) => {
     for (const row of rows) {
       const inserted = await sequelize.query<{ key: string }>(
         `INSERT INTO "${schema}"."configurations"
@@ -51,7 +54,12 @@ export async function addConfigurationKeys(
       );
       added.push(...inserted.map((r) => r.key));
     }
-  });
+  };
+  if (outer) {
+    await addAll(outer);
+  } else {
+    await sequelize.transaction(addAll);
+  }
   logger.info(
     `[MIGRATION] ${migrationName}: ${added.length} key(s) added (${added.join(", ") || "none"}), ${rows.length - added.length} already present and left untouched`,
   );

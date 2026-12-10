@@ -42,12 +42,14 @@ function namesReadBySource(): Set<string> {
     ...READ_BY_THE_SECURITY_PACKAGE,
     ALLOW_REMOTE_WRITES_VARIABLE,
   ]);
-  const reads = /\benv(?:\.([A-Z][A-Z0-9_]+)|\["([A-Z][A-Z0-9_]+)"\])/g;
+  // process.env.NAME, process.env["NAME"], or envNumber("NAME", …) of EnvVars
+  const reads =
+    /\benv(?:\.([A-Z][A-Z0-9_]+)|\["([A-Z][A-Z0-9_]+)"\])|\benvNumber\(\s*"([A-Z][A-Z0-9_]+)"/g;
   const files = sourceFiles(path.join(root, "src"));
   for (const file of files) {
     const matches = fs.readFileSync(file, "utf8").matchAll(reads);
-    for (const [, dotted, bracketed] of matches) {
-      const name = dotted ?? bracketed;
+    for (const [, dotted, bracketed, numeric] of matches) {
+      const name = dotted ?? bracketed ?? numeric;
       if (name) names.add(name);
     }
   }

@@ -514,6 +514,7 @@ describe("createMigrator", () => {
       "0042-user-session-cutoff",
       "0043-service-actions-by-account",
       "0044-route-permissions",
+      "0045-sign-up-roles-from-key",
     ]);
   });
 });
