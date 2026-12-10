@@ -132,15 +132,55 @@ describe("UserQueryUseCase", () => {
       mockUserRepository.queryById.mockResolvedValue(
         new ResponseModel<User>("tx-1").withResponse(fullMockUser),
       );
+      mockUserRepository.hasPassword.mockResolvedValue(true);
 
       const req = new RequestModel<string>("tx-1", "user-123");
       const res = await useCase.myAccount(req);
 
       expect(res.data?.id).toBe("user-123");
-      expect(res.data?.roles).toBeUndefined(); // minimized
-      expect(res.data?.permissions).toBeUndefined(); // minimized
+      expect(res.data).not.toHaveProperty("roles"); // minimized
+      expect(res.data).not.toHaveProperty("permissions"); // minimized
       expect(res.data?.countryCode).toBe("FR");
       expect(res.data?.countryName).toBe("France");
+      expect(res.data?.hasPassword).toBe(true);
+      expect(mockUserRepository.hasPassword).toHaveBeenCalledWith("user-123");
+    });
+
+    it("says an account created through Google has no password (EV-162)", async () => {
+      mockUserRepository.queryById.mockResolvedValue(
+        new ResponseModel<User>("tx-1").withResponse(
+          User.builder()
+            .setId("user-g")
+            .setUser("g")
+            .setName("Google User")
+            .setEmail("g@e.com")
+            .setIsEnabled(true)
+            .setIsDeleted(false)
+            .setCreatedAt(new Date())
+            .build(),
+        ),
+      );
+      mockUserRepository.hasPassword.mockResolvedValue(false);
+
+      const res = await useCase.myAccount(new RequestModel("tx-1", "user-g"));
+
+      expect(res.data?.hasPassword).toBe(false);
+    });
+
+    it("passes the error of the reading on, without asking for the password", async () => {
+      mockUserRepository.queryById.mockResolvedValue(
+        new ResponseModel<User>("tx-1").withError(
+          DomainErrorCodes.SYSTEM_ERROR,
+          "Internal server error",
+        ),
+      );
+
+      const res = await useCase.myAccount(new RequestModel("tx-1", "user-1"));
+
+      expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+      expect(res.message).toBe("Internal server error");
+      expect(res.data).toBeUndefined();
+      expect(mockUserRepository.hasPassword).not.toHaveBeenCalled();
     });
 
     it("should return unchanged response if queryById returns response without data", async () => {

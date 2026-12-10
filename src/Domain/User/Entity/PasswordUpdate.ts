@@ -4,6 +4,13 @@
  */
 export const WRONG_CURRENT_PASSWORD = "Current password is incorrect.";
 
+/**
+ * The answer to a password change on an account that has none, created
+ * through Google: not a wrong password, so not counted (EV-162 lot 3).
+ */
+export const NO_PASSWORD_TO_CHANGE =
+  'This account signs in with Google and has no password to change. Use "Forgot password" to set one.';
+
 /** The answer to a new password that is the current one (AUTH-09). */
 export const SAME_PASSWORD =
   "New password cannot be the same as the old password.";
