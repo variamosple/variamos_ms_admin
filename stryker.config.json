@@ -16,7 +16,7 @@
   },
   "reporters": ["progress", "clear-text", "html"],
   "concurrency": 2,
-  "incremental": true,
+  "incremental": false,
   "ignoreStatic": true,
   "coverageAnalysis": "perTest",
   "thresholds": {
