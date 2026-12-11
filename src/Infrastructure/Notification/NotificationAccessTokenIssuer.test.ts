@@ -1,23 +1,36 @@
 // cspell:ignore OSSL
-import { generateKeyPairSync, type KeyObject } from "node:crypto";
+import { generateKeyPairSync, hkdfSync, type KeyObject } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { initKeyStore, validateSession } from "@variamosple/variamos-security";
 import { decodeProtectedHeader, jwtVerify } from "jose";
 import { mock } from "vitest-mock-extended";
+import { DomainError } from "#src/Domain/Core/Error/DomainError.js";
+import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import {
-  deriveNotificationTokenKey,
   NOTIFICATION_TOKEN_AUDIENCE,
   NOTIFICATION_TOKEN_ISSUER,
   NOTIFICATION_TOKEN_KEY_ID,
+  NOTIFICATION_TOKEN_UNAVAILABLE,
   NOTIFICATION_TOKEN_USE,
   NOTIFICATION_TOKEN_USE_HEADER,
   NotificationAccessTokenIssuer,
 } from "./NotificationAccessTokenIssuer.js";
 
+// The key of the former HS256 form, derived from the internal token
+// (ADR-0001, removed by ADR-0126): a token must say nothing of it.
 const INTERNAL_TOKEN = "shared-internal-token";
+const formerDerivedKey = new Uint8Array(
+  hkdfSync(
+    "sha256",
+    INTERNAL_TOKEN,
+    "variamos-notifications",
+    "user-access-token:v1",
+    32,
+  ),
+);
 
 // A key pair of these tests alone, also read by the real session check
 const keyDir = mkdtempSync(join(tmpdir(), "notification-token-keys-"));
@@ -43,7 +56,6 @@ afterAll(() => {
 });
 
 interface IssuerSetup {
-  internalToken?: string;
   privateKeyPath?: string;
   logger?: ILogger;
   now?: () => Date;
@@ -51,15 +63,12 @@ interface IssuerSetup {
 
 const issuerWith = (setup: IssuerSetup = {}) =>
   new NotificationAccessTokenIssuer(
-    {
-      INTERNAL_TOKEN: setup.internalToken ?? INTERNAL_TOKEN,
-      SESSION_PRIVATE_KEY_PATH: setup.privateKeyPath ?? privateKeyPath,
-    },
+    { SESSION_PRIVATE_KEY_PATH: setup.privateKeyPath ?? privateKeyPath },
     setup.logger ?? mock<ILogger>(),
     { now: setup.now },
   );
 
-// What variamos_ms_notifications will check (EV-152 lot 2, ADR-0126)
+// What variamos_ms_notifications checks (EV-152 lot 2, ADR-0126)
 const SIGNED_FORM_CHECK = {
   issuer: NOTIFICATION_TOKEN_ISSUER,
   audience: NOTIFICATION_TOKEN_AUDIENCE,
@@ -68,92 +77,12 @@ const SIGNED_FORM_CHECK = {
   requiredClaims: ["exp", "iat", "sub"],
 };
 
-describe("deriveNotificationTokenKey", () => {
-  // Same vector in variamos_ms_notifications: both services must derive the
-  // same key, or no token can be verified.
-  it("matches the key derivation shared with the notification service", () => {
-    expect(
-      Buffer.from(deriveNotificationTokenKey(INTERNAL_TOKEN)).toString("hex"),
-    ).toBe("a141d7e250e89f6f00473e7948c2b8eb3780a0820e9f32c9513b70ca8e2d5058");
-  });
-});
-
-describe("NotificationAccessTokenIssuer, HS256 form (token)", () => {
-  it("issues an HS256 token for the user, checked with the derived key", async () => {
+describe("NotificationAccessTokenIssuer", () => {
+  it("issues an RS256 token checked with the session public key and the notification audience", async () => {
     const { token } = await issuerWith().issue("user-42");
-
-    const { payload } = await jwtVerify(
-      token,
-      deriveNotificationTokenKey(INTERNAL_TOKEN),
-      {
-        issuer: NOTIFICATION_TOKEN_ISSUER,
-        audience: NOTIFICATION_TOKEN_AUDIENCE,
-        algorithms: ["HS256"],
-      },
-    );
-    expect(payload.sub).toBe("user-42");
-    expect(decodeProtectedHeader(token)).toEqual({ alg: "HS256", typ: "JWT" });
-  });
-
-  it("expires after 15 minutes, as the RS256 form", async () => {
-    const now = new Date("2026-10-16T12:00:00Z");
-    const { token, nextToken, expiresAt } = await issuerWith({
-      now: () => now,
-    }).issue("user-42");
-
-    expect(expiresAt.toISOString()).toBe("2026-10-16T12:15:00.000Z");
-    const { payload } = await jwtVerify(
-      token,
-      deriveNotificationTokenKey(INTERNAL_TOKEN),
-      { currentDate: new Date("2026-10-16T12:14:59Z") },
-    );
-    expect(payload.exp).toBe(expiresAt.getTime() / 1000);
-    await expect(
-      jwtVerify(token, deriveNotificationTokenKey(INTERNAL_TOKEN), {
-        currentDate: new Date("2026-10-16T12:15:01Z"),
-      }),
-    ).rejects.toThrow();
-    const signed = await jwtVerify(String(nextToken), publicKey, {
-      ...SIGNED_FORM_CHECK,
-      currentDate: new Date("2026-10-16T12:14:59Z"),
-    });
-    expect(signed.payload.iat).toBe(payload.iat);
-    expect(signed.payload.exp).toBe(payload.exp);
-  });
-
-  it("is refused with a key derived from another secret", async () => {
-    const { token } = await issuerWith().issue("user-42");
-
-    await expect(
-      jwtVerify(token, deriveNotificationTokenKey("other-secret")),
-    ).rejects.toThrow();
-  });
-
-  it("never signs with the internal token itself", async () => {
-    const { token } = await issuerWith().issue("user-42");
-
-    await expect(
-      jwtVerify(token, new TextEncoder().encode(INTERNAL_TOKEN)),
-    ).rejects.toThrow();
-  });
-
-  it("starts without an internal token but refuses to issue a token", async () => {
-    await expect(
-      issuerWith({ internalToken: "" }).issue("user-42"),
-    ).rejects.toThrow("The notification internal token is not configured.");
-  });
-
-  it("refuses to issue a token without a user id", async () => {
-    await expect(issuerWith().issue("")).rejects.toThrow();
-  });
-});
-
-describe("NotificationAccessTokenIssuer, RS256 form (nextToken)", () => {
-  it("is checked with the session public key and the notification audience", async () => {
-    const { nextToken } = await issuerWith().issue("user-42");
 
     const { payload, protectedHeader } = await jwtVerify(
-      String(nextToken),
+      token,
       publicKey,
       SIGNED_FORM_CHECK,
     );
@@ -178,11 +107,57 @@ describe("NotificationAccessTokenIssuer, RS256 form (nextToken)", () => {
     });
   });
 
+  it("gives the token and its expiry only", async () => {
+    const access = await issuerWith().issue("user-42");
+
+    expect(Object.keys(access).sort((a, b) => a.localeCompare(b))).toEqual([
+      "expiresAt",
+      "token",
+    ]);
+  });
+
+  it("expires after 15 minutes", async () => {
+    const now = new Date("2026-10-16T12:00:00Z");
+    const { token, expiresAt } = await issuerWith({ now: () => now }).issue(
+      "user-42",
+    );
+
+    expect(expiresAt.toISOString()).toBe("2026-10-16T12:15:00.000Z");
+    const { payload } = await jwtVerify(token, publicKey, {
+      ...SIGNED_FORM_CHECK,
+      currentDate: new Date("2026-10-16T12:14:59Z"),
+    });
+    expect(payload.iat).toBe(now.getTime() / 1000);
+    expect(payload.exp).toBe(expiresAt.getTime() / 1000);
+    await expect(
+      jwtVerify(token, publicKey, {
+        ...SIGNED_FORM_CHECK,
+        currentDate: new Date("2026-10-16T12:15:01Z"),
+      }),
+    ).rejects.toThrow();
+  });
+
+  // NOT-01: the former form let anyone with a token test values of the
+  // internal token offline
+  it("is not signed with the key derived from the internal token, nor with the internal token", async () => {
+    const { token } = await issuerWith().issue("user-42");
+
+    expect(decodeProtectedHeader(token).alg).toBe("RS256");
+    await expect(jwtVerify(token, formerDerivedKey)).rejects.toThrow();
+    await expect(
+      jwtVerify(token, new TextEncoder().encode(INTERNAL_TOKEN)),
+    ).rejects.toThrow();
+  });
+
+  it("refuses to issue a token without a user id", async () => {
+    await expect(issuerWith().issue("")).rejects.toThrow();
+  });
+
   it("is refused by a check that does not know its critical header", async () => {
-    const { nextToken } = await issuerWith().issue("user-42");
+    const { token } = await issuerWith().issue("user-42");
 
     await expect(
-      jwtVerify(String(nextToken), publicKey, {
+      jwtVerify(token, publicKey, {
         issuer: NOTIFICATION_TOKEN_ISSUER,
         audience: NOTIFICATION_TOKEN_AUDIENCE,
         algorithms: ["RS256"],
@@ -196,31 +171,22 @@ describe("NotificationAccessTokenIssuer, RS256 form (nextToken)", () => {
       vi.stubEnv("VARIAMOS_JWT_CLAIMS_MODE", mode);
       vi.spyOn(console, "error").mockImplementation(() => {});
       vi.spyOn(console, "warn").mockImplementation(() => {});
-      const { nextToken } = await issuerWith().issue("user-42");
+      const { token } = await issuerWith().issue("user-42");
 
-      const session = await validateSession(String(nextToken));
+      const session = await validateSession(token);
 
       expect(session.errorCode).toBe(401);
       expect(session.data).toBeUndefined();
     },
   );
 
-  it("cannot be checked with the derived key, nor the HS256 form with the public key", async () => {
-    const { token, nextToken } = await issuerWith().issue("user-42");
-
-    await expect(
-      jwtVerify(String(nextToken), deriveNotificationTokenKey(INTERNAL_TOKEN)),
-    ).rejects.toThrow();
-    await expect(jwtVerify(token, publicKey)).rejects.toThrow();
-  });
-
   it("reads a key path relative to the working directory", async () => {
-    const { nextToken } = await issuerWith({
+    const { token } = await issuerWith({
       privateKeyPath: relative(process.cwd(), privateKeyPath),
     }).issue("user-42");
 
     await expect(
-      jwtVerify(String(nextToken), publicKey, SIGNED_FORM_CHECK),
+      jwtVerify(token, publicKey, SIGNED_FORM_CHECK),
     ).resolves.toBeDefined();
   });
 });
@@ -262,24 +228,25 @@ describe("NotificationAccessTokenIssuer, without a usable private key", () => {
       "TypeError",
     ],
   ])(
-    "gives the HS256 form alone with %s, and says so once",
+    "issues no token with %s, answers UNAVAILABLE and says so once",
     async (_case, keyPath, problem) => {
       const logger = mock<ILogger>();
       const path = keyPath();
       const issuer = issuerWith({ privateKeyPath: path, logger });
+      const unavailable = {
+        code: DomainErrorCodes.UNAVAILABLE,
+        message: NOTIFICATION_TOKEN_UNAVAILABLE,
+      };
 
-      const first = await issuer.issue("user-42");
-      const second = await issuer.issue("user-43");
+      const first = issuer.issue("user-42");
+      await expect(first).rejects.toBeInstanceOf(DomainError);
+      await expect(first).rejects.toMatchObject(unavailable);
+      await expect(issuer.issue("user-43")).rejects.toMatchObject(unavailable);
 
-      expect(first.nextToken).toBeUndefined();
-      expect(second.nextToken).toBeUndefined();
-      await expect(
-        jwtVerify(second.token, deriveNotificationTokenKey(INTERNAL_TOKEN)),
-      ).resolves.toBeDefined();
       expect(logger.err).toHaveBeenCalledTimes(1);
       const message = String(logger.err.mock.calls[0]?.[0]);
       expect(message).toContain(`(${problem})`);
-      expect(message).toContain("only the HS256 form is issued");
+      expect(message).toContain("no token is issued");
       expect(message).not.toContain(keyDir);
     },
   );

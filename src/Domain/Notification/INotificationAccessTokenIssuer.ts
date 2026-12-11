@@ -1,13 +1,10 @@
 export interface NotificationAccessToken {
-  /** The token the notification service checks today (HS256, ADR-0001). */
+  /**
+   * The token the notification service checks: RS256, signed with the
+   * session private key (ADR-0126).
+   */
   token: string;
   expiresAt: Date;
-  /**
-   * The same access in the form signed with the session private key
-   * (RS256, ADR-0126), given beside `token` until the notification service
-   * checks it. Absent when the key cannot be read: `token` still works.
-   */
-  nextToken?: string;
 }
 
 /**
