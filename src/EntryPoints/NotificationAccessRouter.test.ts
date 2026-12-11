@@ -3,6 +3,7 @@ import request from "supertest";
 import { mock } from "vitest-mock-extended";
 import logger from "#src/common/logger.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
+import { DomainError } from "#src/Domain/Core/Error/DomainError.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { INotificationAccessTokenIssuer } from "#src/Domain/Notification/INotificationAccessTokenIssuer.js";
 import type { User } from "#src/Domain/User/Entity/User.js";
@@ -54,25 +55,24 @@ describe("GET /v1/notifications/access-token", () => {
     });
   });
 
-  // Both forms while the notification service moves to RS256 (ADR-0126):
-  // the clients keep sending `token`
-  it("gives the RS256 form beside the token when there is one", async () => {
-    const expiresAt = new Date("2026-10-16T12:15:00Z");
-    issuer.issue.mockResolvedValue({
-      token: "hs256.jwt.token",
-      expiresAt,
-      nextToken: "rs256.jwt.token",
-    });
+  // The bell then stays without live updates: a known state, not a bug
+  it("answers 503 with its own message when no token can be signed", async () => {
+    issuer.issue.mockRejectedValue(
+      new DomainError(
+        DomainErrorCodes.UNAVAILABLE,
+        "Notifications are unavailable for now.",
+      ),
+    );
 
     const response = await request(appWithUser({ id: "user-42" }))
       .get("/v1/notifications/access-token")
-      .expect(200);
+      .expect(503);
 
-    expect(response.body.data).toEqual({
-      token: "hs256.jwt.token",
-      expiresAt: expiresAt.toISOString(),
-      nextToken: "rs256.jwt.token",
-    });
+    expect(response.body.errorCode).toBe("UNAVAILABLE");
+    expect(response.body.message).toBe(
+      "Notifications are unavailable for now.",
+    );
+    expect(response.headers["cache-control"]).toBe("no-store");
   });
 
   it("answers 401 when the session has no user", async () => {

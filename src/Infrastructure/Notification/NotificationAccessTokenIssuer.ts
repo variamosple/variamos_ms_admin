@@ -1,7 +1,9 @@
-import { createPrivateKey, hkdfSync, type KeyObject } from "node:crypto";
+import { createPrivateKey, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { SignJWT } from "jose";
+import { DomainError } from "#src/Domain/Core/Error/DomainError.js";
+import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type {
   INotificationAccessTokenIssuer,
@@ -12,13 +14,12 @@ import type {
 // ADR-0126). Changing one value breaks every token.
 export const NOTIFICATION_TOKEN_ISSUER = "variamos_ms_admin";
 export const NOTIFICATION_TOKEN_AUDIENCE = "variamos_ms_notifications";
-const KEY_SALT = "variamos-notifications";
-const KEY_INFO = "user-access-token:v1";
 
-// Signed form (ADR-0126). The key id is the one variamos-security gives
-// the session tokens: it is the same key. The critical header makes every
-// session check refuse the token, whatever its version or claims mode: a
-// verifier that does not know `variamos_use` must reject it (RFC 7515).
+// Signed with the session private key (ADR-0126). The key id is the one
+// variamos-security gives the session tokens: it is the same key. The
+// critical header makes every session check refuse the token, whatever its
+// version or claims mode: a verifier that does not know `variamos_use` must
+// reject it (RFC 7515).
 const NOTIFICATION_TOKEN_ALGORITHM = "RS256";
 export const NOTIFICATION_TOKEN_KEY_ID = "private-signing-key";
 export const NOTIFICATION_TOKEN_USE_HEADER = "variamos_use";
@@ -26,18 +27,9 @@ export const NOTIFICATION_TOKEN_USE = "notifications";
 
 const NOTIFICATION_TOKEN_TTL_SECONDS = 15 * 60;
 
-/**
- * Signing key derived from the internal token both services already share:
- * the internal token itself never signs anything.
- */
-export function deriveNotificationTokenKey(internalToken: string): Uint8Array {
-  if (!internalToken) {
-    throw new Error("The notification internal token is not configured.");
-  }
-  return new Uint8Array(
-    hkdfSync("sha256", internalToken, KEY_SALT, KEY_INFO, 32),
-  );
-}
+/** What the user reads when no token can be signed: no key, no path. */
+export const NOTIFICATION_TOKEN_UNAVAILABLE =
+  "Notifications are unavailable for now.";
 
 /** A key refused by this issuer, with a reason that names no value. */
 class KeyProblem extends Error {}
@@ -53,10 +45,8 @@ const keyProblem = (error: unknown): string => {
   return "unknown error";
 };
 
-/** Where the two keys come from: the NOTIFICATION section of EnvVars. */
-interface NotificationTokenKeys {
-  /** NOTIFICATION_INTERNAL_TOKEN, from which the HS256 key is derived. */
-  INTERNAL_TOKEN: string;
+/** Where the key comes from: the NOTIFICATION section of EnvVars. */
+interface NotificationTokenKey {
   /** VARIAMOS_PRIVATE_KEY_PATH, the file of the session private key. */
   SESSION_PRIVATE_KEY_PATH: string;
 }
@@ -68,76 +58,60 @@ interface NotificationTokenTiming {
 }
 
 /**
- * Issues both forms of the access token while the notification service
- * moves from the first to the second (ADR-0126): `token`, HS256 with the
- * key derived from the internal token, which the service checks today, and
- * `nextToken`, RS256 with the session private key. Both carry the same
- * claims and times.
+ * Issues the access token of the notification service, signed in RS256
+ * with the session private key (ADR-0126). The service holds the public
+ * key only: it cannot make a token, and a token says nothing of any secret
+ * the two services share (NOT-01).
  */
 export class NotificationAccessTokenIssuer
   implements INotificationAccessTokenIssuer
 {
-  private derivedKey: Uint8Array | null = null;
   private privateKey: KeyObject | null = null;
   private privateKeyRefused = false;
-  private readonly internalToken: string;
   private readonly privateKeyPath: string;
   private readonly ttlSeconds: number;
   private readonly now: () => Date;
 
-  // The keys are read on first use, not at start-up: a missing one must
-  // only disable this route, never stop the whole service.
+  // The key is read on first use, not at start-up: a missing one must only
+  // disable this route, never stop the whole service.
   public constructor(
-    keys: NotificationTokenKeys,
+    key: NotificationTokenKey,
     private readonly logger: ILogger,
     timing: NotificationTokenTiming = {},
   ) {
-    this.internalToken = keys.INTERNAL_TOKEN;
-    this.privateKeyPath = keys.SESSION_PRIVATE_KEY_PATH;
+    this.privateKeyPath = key.SESSION_PRIVATE_KEY_PATH;
     this.ttlSeconds = timing.ttlSeconds ?? NOTIFICATION_TOKEN_TTL_SECONDS;
     this.now = timing.now ?? (() => new Date());
   }
 
+  /**
+   * A token for the user. When the key cannot sign, an UNAVAILABLE error
+   * (503): the bell then stays without live updates.
+   */
   public async issue(userId: string): Promise<NotificationAccessToken> {
     if (!userId) {
       throw new Error("A user id is required to issue a notification token.");
     }
     const issuedAt = Math.floor(this.now().getTime() / 1000);
     const expiresAtSeconds = issuedAt + this.ttlSeconds;
-    const claims = () =>
+    const token = await this.sign(
       new SignJWT({})
         .setSubject(userId)
         .setIssuer(NOTIFICATION_TOKEN_ISSUER)
         .setAudience(NOTIFICATION_TOKEN_AUDIENCE)
         .setIssuedAt(issuedAt)
-        .setExpirationTime(expiresAtSeconds);
-
-    const token = await claims()
-      .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-      .sign(this.derivedSigningKey());
-    const accessToken: NotificationAccessToken = {
-      token,
-      expiresAt: new Date(expiresAtSeconds * 1000),
-    };
-
-    const nextToken = await this.signedForm(claims());
-    if (nextToken) accessToken.nextToken = nextToken;
-    return accessToken;
-  }
-
-  private derivedSigningKey(): Uint8Array {
-    this.derivedKey ??= deriveNotificationTokenKey(this.internalToken);
-    return this.derivedKey;
+        .setExpirationTime(expiresAtSeconds),
+    );
+    return { token, expiresAt: new Date(expiresAtSeconds * 1000) };
   }
 
   /**
-   * The RS256 form, or null when it cannot be signed. A key that cannot be
-   * read, is not RSA or is refused by jose is logged once, by an error code
-   * or name, never its content; `token` alone is then given until the
-   * service restarts.
+   * A key that cannot be read, is not RSA or is refused by jose is logged
+   * once, by an error code or name, never its content or its path; every
+   * request then gets UNAVAILABLE until the service restarts.
    */
-  private async signedForm(claims: SignJWT): Promise<string | null> {
-    if (this.privateKeyRefused) return null;
+  private async sign(claims: SignJWT): Promise<string> {
+    if (this.privateKeyRefused) throw this.unavailable();
     try {
       this.privateKey ??= this.readPrivateKey();
       return await claims
@@ -154,10 +128,17 @@ export class NotificationAccessTokenIssuer
     } catch (error) {
       this.privateKeyRefused = true;
       this.logger.err(
-        `Notification access tokens: the session private key cannot sign (${keyProblem(error)}); only the HS256 form is issued`,
+        `Notification access tokens: the session private key cannot sign (${keyProblem(error)}); no token is issued`,
       );
-      return null;
+      throw this.unavailable();
     }
+  }
+
+  private unavailable(): DomainError {
+    return new DomainError(
+      DomainErrorCodes.UNAVAILABLE,
+      NOTIFICATION_TOKEN_UNAVAILABLE,
+    );
   }
 
   /** From the same file, read the same way, as variamos-security. */
