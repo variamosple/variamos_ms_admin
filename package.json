@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "npx tsx build.ts",
+    "build": "tsx build.ts",
     "lint": "biome check --error-on-warnings . && node scripts/check-suppressions.mjs",
     "lint:errors": "biome check --diagnostic-level=error .",
     "lint:diff": "biome check --changed .",

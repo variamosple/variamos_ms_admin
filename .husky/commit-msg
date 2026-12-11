@@ -1,1 +1,3 @@
-npx --no -- commitlint --edit "${1}"
+# Husky puts node_modules/.bin first in PATH: the locked binary runs, and
+# nothing is downloaded when it is missing (unlike npx)
+commitlint --edit "${1}"
