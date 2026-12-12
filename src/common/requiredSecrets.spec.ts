@@ -71,7 +71,6 @@ describe("checkSecrets in production", () => {
     const env = {
       ...COMPLETE,
       GITHUB_MANAGED_REPOS: " , variamosple/VariaMosAdmin",
-      GITHUB_TOKEN: "fallback",
     };
 
     expect(inProduction(env).errors).toEqual([
@@ -211,7 +210,7 @@ describe("checkSecrets outside production", () => {
 
   it("warns that the mails are only logged without an SMTP account", () => {
     expect(checkSecrets({}, "development").warnings).toEqual([
-      "GITHUB_APP_ID and GITHUB_PRIVATE_KEY not set: issues reach GitHub only through GITHUB_TOKEN, if it is set",
+      "GITHUB_APP_ID and GITHUB_PRIVATE_KEY not set: issues are not published to GitHub",
       "SMTP_USER and SMTP_PASSWORD not set: mails are only logged, not sent",
     ]);
   });

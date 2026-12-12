@@ -40,11 +40,19 @@ describe("BugSyncUseCase", () => {
       logger,
       journal: mockJournal,
     });
+    // The GitHub App is not configured until a test sets it
+    mockGithubConfig.getGitHubAppId.mockReturnValue("");
+    mockGithubConfig.getGitHubPrivateKey.mockReturnValue("");
     // No local bug yet for the synchronized repositories
     mockBugRepository.queryBugs.mockResolvedValue(
       new ResponseModel<Bug[]>("tx-1").withResponse([]),
     );
   });
+
+  const withGitHubApp = () => {
+    mockGithubConfig.getGitHubAppId.mockReturnValue("app-id");
+    mockGithubConfig.getGitHubPrivateKey.mockReturnValue("private-key");
+  };
 
   const localBug = (issueNumber: number, status: string) =>
     Bug.builder()
@@ -60,10 +68,8 @@ describe("BugSyncUseCase", () => {
   });
 
   it("should sync bugs successfully from GitHub issues", async () => {
-    mockGithubConfig.getGitHubAppId = vi.fn().mockReturnValue("app-id");
-    mockGithubConfig.getGitHubPrivateKey = vi
-      .fn()
-      .mockReturnValue("private-key");
+    mockGithubConfig.getGitHubAppId.mockReturnValue("app-id");
+    mockGithubConfig.getGitHubPrivateKey.mockReturnValue("private-key");
     mockGithubConfig.getGitHubManagedRepos.mockReturnValue([
       "VariaMos/VariaMosAdmin",
     ]);
@@ -114,7 +120,7 @@ describe("BugSyncUseCase", () => {
   });
 
   it("shares a running synchronization rather than starting a second one", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("pat");
+    withGitHubApp();
     mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["Repo1"]);
     mockTokenResolver.resolveGitHubToken.mockResolvedValue("mock-token");
     let answerGitHub: (issues: []) => void = () => {};
@@ -144,8 +150,6 @@ describe("BugSyncUseCase", () => {
   });
 
   it("records a synchronization asked by an administrator, not the scheduled one", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("");
-
     await useCase.syncBugs(new RequestModel<void>("periodicSyncBugs"));
     expect(mockJournal.record).not.toHaveBeenCalled();
 
@@ -163,10 +167,9 @@ describe("BugSyncUseCase", () => {
     );
   });
 
-  it("should return error if github token/app configs are not defined", async () => {
-    mockGithubConfig.getGitHubAppId = vi.fn().mockReturnValue(undefined);
-    mockGithubConfig.getGitHubPrivateKey = vi.fn().mockReturnValue(undefined);
-    mockGithubConfig.getGitHubToken.mockReturnValue("");
+  it("should return error if the GitHub App is not configured", async () => {
+    mockGithubConfig.getGitHubAppId.mockReturnValue("");
+    mockGithubConfig.getGitHubPrivateKey.mockReturnValue("");
 
     const req = new RequestModel<void>("tx-1");
     const res = await useCase.syncBugs(req);
@@ -177,49 +180,34 @@ describe("BugSyncUseCase", () => {
 
   it("should fail validation if credentials contain only whitespace", async () => {
     // Test appId with whitespace only
-    mockGithubConfig.getGitHubAppId = vi.fn().mockReturnValue("   ");
-    mockGithubConfig.getGitHubPrivateKey = vi
-      .fn()
-      .mockReturnValue("private-key");
-    mockGithubConfig.getGitHubToken.mockReturnValue("");
+    mockGithubConfig.getGitHubAppId.mockReturnValue("   ");
+    mockGithubConfig.getGitHubPrivateKey.mockReturnValue("private-key");
     let res = await useCase.syncBugs(new RequestModel<void>("tx-1"));
     expect(res.errorCode).toBe("INVALID_INPUT");
 
     // Test privateKey with whitespace only
-    mockGithubConfig.getGitHubAppId = vi.fn().mockReturnValue("app-id");
-    mockGithubConfig.getGitHubPrivateKey = vi.fn().mockReturnValue("   ");
-    mockGithubConfig.getGitHubToken.mockReturnValue("");
-    res = await useCase.syncBugs(new RequestModel<void>("tx-1"));
-    expect(res.errorCode).toBe("INVALID_INPUT");
-
-    // Test patToken with whitespace only
-    mockGithubConfig.getGitHubAppId = vi.fn().mockReturnValue("");
-    mockGithubConfig.getGitHubPrivateKey = vi.fn().mockReturnValue("");
-    mockGithubConfig.getGitHubToken.mockReturnValue("   ");
+    mockGithubConfig.getGitHubAppId.mockReturnValue("app-id");
+    mockGithubConfig.getGitHubPrivateKey.mockReturnValue("   ");
     res = await useCase.syncBugs(new RequestModel<void>("tx-1"));
     expect(res.errorCode).toBe("INVALID_INPUT");
   });
 
   it("should fail validation if only one of appId or privateKey is provided", async () => {
     // AppId provided, privateKey missing
-    mockGithubConfig.getGitHubAppId = vi.fn().mockReturnValue("app-id");
-    mockGithubConfig.getGitHubPrivateKey = vi.fn().mockReturnValue("");
-    mockGithubConfig.getGitHubToken.mockReturnValue("");
+    mockGithubConfig.getGitHubAppId.mockReturnValue("app-id");
+    mockGithubConfig.getGitHubPrivateKey.mockReturnValue("");
     let res = await useCase.syncBugs(new RequestModel<void>("tx-1"));
     expect(res.errorCode).toBe("INVALID_INPUT");
 
     // PrivateKey provided, appId missing
-    mockGithubConfig.getGitHubAppId = vi.fn().mockReturnValue("");
-    mockGithubConfig.getGitHubPrivateKey = vi
-      .fn()
-      .mockReturnValue("private-key");
-    mockGithubConfig.getGitHubToken.mockReturnValue("");
+    mockGithubConfig.getGitHubAppId.mockReturnValue("");
+    mockGithubConfig.getGitHubPrivateKey.mockReturnValue("private-key");
     res = await useCase.syncBugs(new RequestModel<void>("tx-1"));
     expect(res.errorCode).toBe("INVALID_INPUT");
   });
 
   it("should skip repo if token could not be resolved", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("pat-token");
+    withGitHubApp();
     mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["Repo1", "Repo2"]);
     mockTokenResolver.resolveGitHubToken
       .mockResolvedValueOnce("")
@@ -244,7 +232,7 @@ describe("BugSyncUseCase", () => {
   });
 
   it("fails the pass when an issue cannot be saved, past the other issues", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("pat-token");
+    withGitHubApp();
     mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["Repo1"]);
     mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
     mockIssueTracker.getIssues.mockResolvedValue([
@@ -274,7 +262,7 @@ describe("BugSyncUseCase", () => {
   });
 
   it("should skip issues that are pull requests", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("pat-token");
+    withGitHubApp();
     mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["Repo1"]);
     mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
 
@@ -320,7 +308,7 @@ describe("BugSyncUseCase", () => {
   });
 
   it("should handle issues with no labels or non-array labels gracefully", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("pat-token");
+    withGitHubApp();
     mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["Repo1"]);
     mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
 
@@ -378,7 +366,7 @@ describe("BugSyncUseCase", () => {
   });
 
   it("should map the critical, high and low priority labels correctly", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("pat-token");
+    withGitHubApp();
     mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["Repo1"]);
     mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
 
@@ -480,7 +468,7 @@ describe("BugSyncUseCase", () => {
   });
 
   it("should map high/low priority labels and category correctly with multiple labels and case insensitivity", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("pat-token");
+    withGitHubApp();
     mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["Repo1"]);
     mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
 
@@ -548,7 +536,7 @@ describe("BugSyncUseCase", () => {
   });
 
   it("keeps the finer local statuses and follows a close or a reopen on GitHub", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("pat-token");
+    withGitHubApp();
     mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["Repo1"]);
     mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
     mockBugRepository.queryBugs.mockResolvedValue(
@@ -598,7 +586,7 @@ describe("BugSyncUseCase", () => {
   });
 
   it("skips a repository whose local bugs cannot be read", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("pat-token");
+    withGitHubApp();
     mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["Repo1"]);
     mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
     mockIssueTracker.getIssues.mockResolvedValue([
@@ -624,7 +612,7 @@ describe("BugSyncUseCase", () => {
   });
 
   it("should map issue state to open or closed status correctly", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("pat-token");
+    withGitHubApp();
     mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["Repo1"]);
     mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
 
@@ -678,7 +666,7 @@ describe("BugSyncUseCase", () => {
   });
 
   it("should set creator to Github login or default to System", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("pat-token");
+    withGitHubApp();
     mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["Repo1"]);
     mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
 
@@ -734,7 +722,7 @@ describe("BugSyncUseCase", () => {
   });
 
   it("should set assignee login or undefined", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("pat-token");
+    withGitHubApp();
     mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["Repo1"]);
     mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
 
@@ -790,7 +778,7 @@ describe("BugSyncUseCase", () => {
   });
 
   it("should fall back to created_at or empty string for updatedAt", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("pat-token");
+    withGitHubApp();
     mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["Repo1"]);
     mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
 
@@ -866,7 +854,7 @@ describe("BugSyncUseCase", () => {
   });
 
   it("should accurately count created and updated bugs in the summary log", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("pat-token");
+    withGitHubApp();
     mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["Repo1"]);
     mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
 
@@ -923,7 +911,7 @@ describe("BugSyncUseCase", () => {
   });
 
   it("should return SYSTEM_ERROR if synchronization throws an exception", async () => {
-    mockGithubConfig.getGitHubToken.mockReturnValue("pat-token");
+    withGitHubApp();
     mockGithubConfig.getGitHubManagedRepos.mockImplementation(() => {
       throw new Error("Disk read error");
     });
@@ -956,7 +944,7 @@ describe("BugSyncUseCase", () => {
       );
 
     beforeEach(() => {
-      mockGithubConfig.getGitHubToken.mockReturnValue("pat");
+      withGitHubApp();
       mockGithubConfig.getGitHubManagedRepos.mockReturnValue(["o/a", "o/b"]);
       mockTokenResolver.resolveGitHubToken.mockResolvedValue("mock-token");
       mockBugRepository.saveOrUpdateBug.mockResolvedValue(
