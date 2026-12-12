@@ -138,7 +138,7 @@ MIGRATIONS_TEST_DATABASE_URL=$(../variamos_dev_kit/kit test-db url) npm test
 
 # Or with any disposable PostgreSQL, that does not wait for the disk
 # (README-tests.md says why)
-docker run -d --rm -p 55432:5432 -e POSTGRES_PASSWORD=pg postgres:14.25-bookworm \
+docker run -d --rm -p 55432:5432 -e POSTGRES_PASSWORD=pg postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 \
   -c fsync=off -c synchronous_commit=off -c full_page_writes=off
 MIGRATIONS_TEST_DATABASE_URL=postgres://postgres:pg@localhost:55432/postgres npm test
 ```

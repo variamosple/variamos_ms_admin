@@ -15,7 +15,7 @@ The results of each campaign are kept in the documentation of the project
 
 | File | Role |
 | --- | --- |
-| `up.sh` | Starts the environment on an internal Docker network: PostgreSQL 14 with the schema of the frontend end-to-end tests, seven stand-in services that answer `/health`, and the admin image. |
+| `up.sh` | Starts the environment on an internal Docker network: PostgreSQL 18 with the schema of the frontend end-to-end tests, seven stand-in services that answer `/health`, and the admin image. |
 | `seed.sql` | Synthetic data: 200 administrators, 3,000 users, 30 days of health checks for 8 services (86,400 per service), 1,500 bugs, one year of page visits. |
 | `admin-sessions.js` | The k6 scenario. |
 | `monitor.sh` | Every 5 s while k6 runs: CPU and memory of the admin and database containers, connections the admin holds on PostgreSQL. |

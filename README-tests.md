@@ -24,7 +24,7 @@ This guide provides developers with the essential principles, standards, and com
 The `*.integration.test.ts` files run on a real PostgreSQL, the version of production, and are skipped without one. Start a disposable database and give its address:
 
 ```shell
-docker run -d --rm --name admin-test-pg -e POSTGRES_PASSWORD=pg -p 127.0.0.1:55432:5432 postgres:14.25-bookworm -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+docker run -d --rm --name admin-test-pg -e POSTGRES_PASSWORD=pg -p 127.0.0.1:55432:5432 postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 -c fsync=off -c synchronous_commit=off -c full_page_writes=off
 MIGRATIONS_TEST_DATABASE_URL=postgres://postgres:pg@localhost:55432/postgres npm test
 ```
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts the local load test environment of EV-92 on an internal Docker
-# network (no request leaves the machine): a disposable PostgreSQL 14 with the
+# network (no request leaves the machine): a disposable PostgreSQL 18 with the
 # schema of the frontend end-to-end tests, seven stand-in services that answer
 # /health, and the admin image. Every value here is a throwaway made for this
 # test; no production file is read.
@@ -20,9 +20,11 @@ if [ -n "${CPUSET:-}" ]; then PINNED=(--cpuset-cpus "$CPUSET"); fi
 docker network create --internal $NET >/dev/null
 docker run -d --rm --name ev92-pg --network $NET "${PINNED[@]}" \
   -e POSTGRES_USER=variamos_admin -e POSTGRES_PASSWORD=$DB_PASSWORD -e POSTGRES_DB=VariamosDB \
-  postgres:14-alpine >/dev/null
-until docker exec ev92-pg pg_isready -q -U variamos_admin -d VariamosDB; do sleep 1; done
-sleep 2
+  postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 >/dev/null
+# Over TCP: the server of the first start, that creates the database, only
+# listens on its socket, then stops; waiting for it plus two seconds was too
+# short on PostgreSQL 18
+until docker exec ev92-pg pg_isready -q -h 127.0.0.1 -U variamos_admin -d VariamosDB; do sleep 1; done
 psql_in() { docker exec -i "$@" ev92-pg psql -q -U variamos_admin -d VariamosDB -v ON_ERROR_STOP=1; }
 psql_in < "$FRONT/tests/db/VariamosDB.sql" >/dev/null
 psql_in -e PGOPTIONS="-c search_path=variamos,public" < "$FRONT/tests/db/config.sql" >/dev/null

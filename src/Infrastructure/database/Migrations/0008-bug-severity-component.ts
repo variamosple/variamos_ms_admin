@@ -12,7 +12,7 @@ const COMPONENTS = ["language", "model", "microservice", "admin", "other"];
 // Severity "critical" and the part of VariaMos a bug concerns (T-23,
 // EV-84 lot 5). Both only add: existing rows keep their values.
 const statements = (s: string) => [
-  // PostgreSQL 12 and later accept it in a transaction (production runs 14)
+  // PostgreSQL 12 and later accept it in a transaction (production runs 18)
   `ALTER TYPE "${s}"."enum_bugs_priority" ADD VALUE IF NOT EXISTS 'critical'`,
   `ALTER TABLE "${s}"."bugs" ADD COLUMN IF NOT EXISTS "component" text`,
   `DO $$

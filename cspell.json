@@ -37,6 +37,8 @@
     "conname",
     "connamespace",
     "conrelid",
+    "contype",
+    "trixie",
     "constraintdef",
     "indexdef",
     "regnamespace",
