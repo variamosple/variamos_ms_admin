@@ -11,6 +11,7 @@ import {
   mapWithConcurrency,
   withoutTrailingSlashes,
 } from "./HealthCheckCollector.js";
+import { healthCheckLookup } from "./healthCheckLookup.js";
 
 // The tests that do not reach the retention
 const noArchive = {} as IHealthLogArchive;
@@ -201,6 +202,36 @@ describe("HealthCheckCollector.checkService", () => {
     expect(info.status).toBe("UP");
     expect(signals.length).toBeGreaterThan(1);
     expect(signals.every((signal) => signal.aborted)).toBe(true);
+  });
+
+  // A name that does not resolve must not hold the threads of the libuv pool
+  // that dns.lookup uses for the whole admin (healthCheckLookup)
+  it("resolves the names of every candidate without dns.lookup", async () => {
+    const get = vi
+      .spyOn(axios, "get")
+      .mockRejectedValue(new Error("ECONNREFUSED"));
+    const repo = {
+      recordHealthCheck: vi.fn().mockResolvedValue(undefined),
+    } as unknown as IMicroServiceRepository;
+
+    await new HealthCheckCollector(repo, noArchive).checkService({
+      name: "variamos_ms_languages",
+      displayName: "Languages",
+      defaultPort: 4000,
+      healthPath: "/health",
+      containerIps: ["10.0.0.1"],
+      containerNamePattern: "variamos-ms-languages",
+      targetUrl: "http://variamosmslanguagesaws:4000",
+    } as ServiceDefinition);
+
+    expect(get.mock.calls.map(([url]) => url)).toEqual([
+      "http://10.0.0.1:4000/health",
+      "http://variamos-ms-languages:4000/health",
+      "http://variamosmslanguagesaws:4000/health",
+    ]);
+    for (const [, config] of get.mock.calls) {
+      expect(config?.lookup).toBe(healthCheckLookup);
+    }
   });
 });
 

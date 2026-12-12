@@ -5,6 +5,7 @@ import type { MicroServiceHealthInfo } from "#src/Domain/MicroService/Entity/Mic
 import type { ServiceDefinition } from "#src/Domain/MicroService/Entity/ServiceDefinition.js";
 import type { IHealthLogArchive } from "#src/Domain/MicroService/Repository/IHealthLogArchive.js";
 import type { IMicroServiceRepository } from "#src/Domain/MicroService/Repository/IMicroServiceRepository.js";
+import { healthCheckLookup } from "./healthCheckLookup.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -287,6 +288,9 @@ export class HealthCheckCollector {
             timeout: 5000,
             validateStatus: () => true,
             signal: pendingRequests.signal,
+            // A name that does not resolve holds no thread of the libuv pool
+            // that the rest of the admin needs (healthCheckLookup)
+            lookup: healthCheckLookup,
           });
 
           // A service that declares itself DEGRADED often answers 503 with
