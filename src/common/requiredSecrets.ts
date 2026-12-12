@@ -28,8 +28,8 @@ export const REQUIRED_IN_PRODUCTION = [
 
 /**
  * Issues are written only to the repositories of GITHUB_MANAGED_REPOS: with
- * at least one, production needs the GitHub App. GITHUB_TOKEN stays an
- * optional fallback for the day the App fails.
+ * at least one, production needs the GitHub App, the only way to publish
+ * (ADR-0141): no personal token stands in when it fails.
  */
 const GITHUB_APP = ["GITHUB_APP_ID", "GITHUB_PRIVATE_KEY"] as const;
 
@@ -46,7 +46,7 @@ interface SecretGroup {
 const SET_TOGETHER: readonly SecretGroup[] = [
   {
     names: GITHUB_APP,
-    withoutThem: "issues reach GitHub only through GITHUB_TOKEN, if it is set",
+    withoutThem: "issues are not published to GitHub",
   },
   {
     names: ["SMTP_USER", "SMTP_PASSWORD"],

@@ -491,9 +491,11 @@ describe("BugSubmissionUseCase", () => {
     });
     const res = await useCase.createBug(req);
     expect(res.errorCode).toBe("INVALID_INPUT");
-    expect(res.message).toBe("GitHub integration token is not configured.");
+    expect(res.message).toBe(
+      "The GitHub App is not configured or could not sign in.",
+    );
     expect(logger.warn).toHaveBeenCalledWith(
-      "Bug submission refused: no GitHub token for VariaMos/VariaMosAdmin.",
+      "Bug submission refused: no GitHub App token for VariaMos/VariaMosAdmin.",
     );
   });
 

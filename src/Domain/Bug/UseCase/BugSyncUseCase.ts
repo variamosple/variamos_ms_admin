@@ -171,7 +171,7 @@ export class BugSyncUseCase {
     try {
       if (!this.isConfigured()) {
         this.logger.warn(
-          "GitHub token is not defined in environment variables. Synchronization aborted.",
+          "GitHub App is not configured (GITHUB_APP_ID, GITHUB_PRIVATE_KEY). Synchronization aborted.",
         );
         return response.withError(
           DomainErrorCodes.INVALID_INPUT,
@@ -209,12 +209,11 @@ export class BugSyncUseCase {
     return response;
   }
 
-  // A GitHub App, or else a personal token
+  // The GitHub App only: no personal token (ADR-0141)
   private isConfigured(): boolean {
-    const appId = this.githubConfig.getGitHubAppId?.()?.trim();
-    const privateKey = this.githubConfig.getGitHubPrivateKey?.()?.trim();
-    const patToken = this.githubConfig.getGitHubToken()?.trim();
-    return Boolean(appId && privateKey) || Boolean(patToken);
+    const appId = this.githubConfig.getGitHubAppId().trim();
+    const privateKey = this.githubConfig.getGitHubPrivateKey().trim();
+    return appId !== "" && privateKey !== "";
   }
 
   /** Saves the issues of one repository; a repository that fails is skipped. */

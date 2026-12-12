@@ -898,7 +898,9 @@ describe("BugLifecycleUseCase", () => {
 
       const res = await useCase.updateStatus(req);
       expect(res.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
-      expect(res.message).toBe("GitHub integration token is not configured.");
+      expect(res.message).toBe(
+        "The GitHub App is not configured or could not sign in.",
+      );
     });
 
     it("should close GitHub issue when status is closed", async () => {

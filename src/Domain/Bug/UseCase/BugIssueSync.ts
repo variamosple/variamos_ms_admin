@@ -8,7 +8,10 @@ import {
   IN_PROGRESS_LABEL,
   isIssueOpen,
 } from "#src/Domain/Bug/Entity/BugStatus.js";
-import type { IGitHubTokenProvider } from "#src/Domain/Bug/Service/IGitHubTokenProvider.js";
+import {
+  GITHUB_APP_UNAVAILABLE_MESSAGE,
+  type IGitHubTokenProvider,
+} from "#src/Domain/Bug/Service/IGitHubTokenProvider.js";
 import type { IIssueTrackerService } from "#src/Domain/Core/Service/IIssueTrackerService.js";
 import { approvedIssueOf } from "./bugApproval.js";
 
@@ -52,7 +55,7 @@ export class BugIssueSync {
       return UNMANAGED_REPOSITORY_MESSAGE;
     }
     const gitHubToken = await this.tokenResolver.resolveGitHubToken(repo);
-    if (!gitHubToken) return "GitHub integration token is not configured.";
+    if (!gitHubToken) return GITHUB_APP_UNAVAILABLE_MESSAGE;
     const issueNum = await this.issueTrackerService.createIssue(
       repo,
       approvedIssueOf(bug, comment),

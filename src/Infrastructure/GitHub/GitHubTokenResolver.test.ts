@@ -49,8 +49,8 @@ describe("GitHubTokenResolver - Unit Tests", () => {
 
   describe("resolveGitHubToken", () => {
     it("should return the cached token if it is valid and not close to expiry", async () => {
-      mockConfig.getGitHubAppId = vi.fn().mockReturnValue("12345");
-      mockConfig.getGitHubPrivateKey = vi.fn().mockReturnValue("mock-key");
+      mockConfig.getGitHubAppId.mockReturnValue("12345");
+      mockConfig.getGitHubPrivateKey.mockReturnValue("mock-key");
 
       resolver.tokenCache.set("VariaMos/VariaMosAdmin", {
         token: "cached-token",
@@ -63,11 +63,9 @@ describe("GitHubTokenResolver - Unit Tests", () => {
     });
 
     it("should fetch new token using GitHub App JWT and update cache on miss", async () => {
-      mockConfig.getGitHubAppId = vi.fn().mockReturnValue("  12345  ");
+      mockConfig.getGitHubAppId.mockReturnValue("  12345  ");
       // Passing private key with \n to test replace logic and spaces to test trim
-      mockConfig.getGitHubPrivateKey = vi
-        .fn()
-        .mockReturnValue("  mock\\nkey  ");
+      mockConfig.getGitHubPrivateKey.mockReturnValue("  mock\\nkey  ");
 
       (axios.get as Mock).mockResolvedValue({
         data: { id: 987 },
@@ -144,8 +142,8 @@ describe("GitHubTokenResolver - Unit Tests", () => {
     });
 
     it("should fetch new token if cached token is close to expiry (skew check for ArithmeticOperator mutant)", async () => {
-      mockConfig.getGitHubAppId = vi.fn().mockReturnValue("12345");
-      mockConfig.getGitHubPrivateKey = vi.fn().mockReturnValue("mock-key");
+      mockConfig.getGitHubAppId.mockReturnValue("12345");
+      mockConfig.getGitHubPrivateKey.mockReturnValue("mock-key");
 
       // Set token that expires in 60s (less than the 120s skew limit)
       resolver.tokenCache.set("VariaMos/VariaMosAdmin", {
@@ -171,55 +169,50 @@ describe("GitHubTokenResolver - Unit Tests", () => {
       );
     });
 
-    it("should fall back to personal github token if app credentials are missing", async () => {
-      mockConfig.getGitHubAppId = vi.fn().mockReturnValue(undefined);
-      mockConfig.getGitHubPrivateKey = vi.fn().mockReturnValue(undefined);
-      mockConfig.getGitHubToken.mockReturnValue("  personal-token  ");
+    it.each([
+      ["no App ID nor key", "", ""],
+      ["no App ID", "  ", "mock-key"],
+      ["no private key", "12345", "  "],
+    ])(
+      "should return an empty string without calling GitHub with %s",
+      async (_, appId, privateKey) => {
+        mockConfig.getGitHubAppId.mockReturnValue(appId);
+        mockConfig.getGitHubPrivateKey.mockReturnValue(privateKey);
 
-      const token = await resolver.resolveGitHubToken("VariaMos/VariaMosAdmin");
-      expect(token).toBe("personal-token");
-    });
+        const token = await resolver.resolveGitHubToken(
+          "VariaMos/VariaMosAdmin",
+        );
+        expect(token).toBe("");
+        expect(axios.get).not.toHaveBeenCalled();
+        expect(logger.err).not.toHaveBeenCalled();
+      },
+    );
 
-    it("should return empty string and not crash if both app credentials and personal token are missing (kills optional chaining mutant)", async () => {
-      mockConfig.getGitHubAppId = vi.fn().mockReturnValue(undefined);
-      mockConfig.getGitHubPrivateKey = vi.fn().mockReturnValue(undefined);
-
-      const getUndefinedToken = (): string | undefined => undefined;
-      mockConfig.getGitHubToken.mockReturnValue(getUndefinedToken() as string);
-
-      const token = await resolver.resolveGitHubToken("VariaMos/VariaMosAdmin");
-      expect(token).toBe("");
-    });
-
-    it("should gracefully handle axios HTTP errors, log error details, and fall back to personal token", async () => {
-      mockConfig.getGitHubAppId = vi.fn().mockReturnValue("12345");
-      mockConfig.getGitHubPrivateKey = vi.fn().mockReturnValue("mock-key");
-      mockConfig.getGitHubToken.mockReturnValue("fallback-token");
+    it("should log the GitHub message and return an empty string when the App fails (no personal token, ADR-0141)", async () => {
+      mockConfig.getGitHubAppId.mockReturnValue("12345");
+      mockConfig.getGitHubPrivateKey.mockReturnValue("mock-key");
 
       (axios.get as Mock).mockRejectedValue({
         response: { data: { message: "Not Found" } },
       });
 
       const token = await resolver.resolveGitHubToken("VariaMos/VariaMosAdmin");
-      expect(token).toBe("fallback-token");
-
-      // Verify logger.err details to kill logging mutants (lines 52, 55, 56)
+      expect(token).toBe("");
       expect(logger.err).toHaveBeenCalledWith(
         "Failed to resolve GitHub App token for VariaMos/VariaMosAdmin: Not Found",
       );
+      expect(resolver.tokenCache.size).toBe(0);
     });
 
-    it("should gracefully handle errors without response data, log generic error message, and fall back to personal token", async () => {
-      mockConfig.getGitHubAppId = vi.fn().mockReturnValue("12345");
-      mockConfig.getGitHubPrivateKey = vi.fn().mockReturnValue("mock-key");
-      mockConfig.getGitHubToken.mockReturnValue("fallback-token");
+    it("should log a generic error and return an empty string when the token request fails", async () => {
+      mockConfig.getGitHubAppId.mockReturnValue("12345");
+      mockConfig.getGitHubPrivateKey.mockReturnValue("mock-key");
 
-      (axios.get as Mock).mockRejectedValue(new Error("Network Error"));
+      (axios.get as Mock).mockResolvedValue({ data: { id: 987 } });
+      (axios.post as Mock).mockRejectedValue(new Error("Network Error"));
 
       const token = await resolver.resolveGitHubToken("VariaMos/VariaMosAdmin");
-      expect(token).toBe("fallback-token");
-
-      // Verify logger.err details to kill logging mutants (lines 52, 55, 56)
+      expect(token).toBe("");
       expect(logger.err).toHaveBeenCalledWith(
         "Failed to resolve GitHub App token for VariaMos/VariaMosAdmin: Network Error",
       );

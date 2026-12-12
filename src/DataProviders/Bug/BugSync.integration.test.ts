@@ -115,7 +115,8 @@ describe.skipIf(!url)("GitHub bug sync on PostgreSQL (2026-11-25)", () => {
       } as never,
       githubConfig: {
         getGitHubManagedRepos: () => [REPO],
-        getGitHubToken: () => "token",
+        getGitHubAppId: () => "app-id",
+        getGitHubPrivateKey: () => "private-key",
       },
       tokenResolver: { resolveGitHubToken: async () => "token" },
       logger: { info: vi.fn(), warn: vi.fn(), err: vi.fn() },

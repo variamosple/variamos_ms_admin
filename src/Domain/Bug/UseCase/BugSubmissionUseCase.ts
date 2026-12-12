@@ -13,7 +13,10 @@ import type {
   BugDuplicateQuery,
   IBugRepository,
 } from "#src/Domain/Bug/Repository/IBugRepository.js";
-import type { IGitHubTokenProvider } from "#src/Domain/Bug/Service/IGitHubTokenProvider.js";
+import {
+  GITHUB_APP_UNAVAILABLE_MESSAGE,
+  type IGitHubTokenProvider,
+} from "#src/Domain/Bug/Service/IGitHubTokenProvider.js";
 import { KeyedLock } from "#src/Domain/Core/Concurrency/KeyedLock.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
@@ -429,8 +432,10 @@ export class BugSubmissionUseCase {
     const { repo, data, component, resolvedFile } = bug;
     const gitHubToken = await this.tokenResolver.resolveGitHubToken(repo);
     if (!gitHubToken) {
-      this.logger.warn(`Bug submission refused: no GitHub token for ${repo}.`);
-      return "GitHub integration token is not configured.";
+      this.logger.warn(
+        `Bug submission refused: no GitHub App token for ${repo}.`,
+      );
+      return GITHUB_APP_UNAVAILABLE_MESSAGE;
     }
     const labels = ["bug", data.category.toLowerCase()];
     if (data.priority) {

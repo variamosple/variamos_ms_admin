@@ -56,7 +56,6 @@ jobs:
       # DB_SCHEMA and NOTIFICATION_SERVICE_URL stay on the server; a name not
       # sent keeps its value there.
       DEPLOY_VALUES: |
-        GITHUB_TOKEN=${{ toJSON(secrets.ISSUES_PAT_TOKEN) }}
         GITHUB_APP_ID=${{ toJSON(vars.ISSUES_BOT_APP_ID) }}
         GITHUB_PRIVATE_KEY=${{ toJSON(secrets.ISSUES_BOT_PRIVATE_KEY) }}
         GITHUB_MANAGED_REPOS=${{ toJSON(vars.ISSUES_MANAGED_REPOS) }}

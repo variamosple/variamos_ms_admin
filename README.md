@@ -45,10 +45,9 @@
    - `SMTP_PASSWORD`: SMTP authentication password.
    - `SMTP_FROM`: Sender name and address (e.g., `"VariaMos" <noreply@variamos.com>`).
 
-4. **Configure GitHub Integration (Bot or PAT):**
+4. **Configure GitHub Integration (GitHub App):**
 
-   To allow the microservice to synchronize issues and manage bug reports on GitHub, define the following variables in your `.env` files:
-   - `GITHUB_TOKEN`: A Personal Access Token (PAT) for fallback authentication.
+   To allow the microservice to synchronize issues and manage bug reports on GitHub, define the following variables in your `.env` files. The GitHub App is the only way to publish: there is no personal token fallback, and when the App is not configured or fails, a publication is refused with its message and can be made again later (ADR-0141).
    - `GITHUB_MANAGED_REPOS`: A comma-separated list of GitHub repositories (e.g. `owner/repo-name`) to monitor.
    - `GITHUB_APP_ID`: The App ID of your GitHub App bot.
    - `GITHUB_PRIVATE_KEY`: The RSA private key of your GitHub App, formatted on a single line. Replace all real newlines with `\n` characters, surrounded by double quotes.

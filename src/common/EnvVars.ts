@@ -101,7 +101,6 @@ export default {
     FROM: process.env.SMTP_FROM ?? '"VariaMos" <noreply@variamos.com>',
   },
   GITHUB: {
-    TOKEN: process.env.GITHUB_TOKEN ?? "",
     MANAGED_REPOS: (process.env.GITHUB_MANAGED_REPOS ?? "")
       .split(",")
       .map((repo) => repo.trim())

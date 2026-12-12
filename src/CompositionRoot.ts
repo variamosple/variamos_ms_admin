@@ -173,7 +173,6 @@ const productionUserRoleUseCase = new UserRoleUseCase(
 
 // Bug Tracker Config
 const bugTrackerConfig = {
-  getGitHubToken: () => EnvVars.GITHUB.TOKEN,
   getGitHubManagedRepos: () => EnvVars.GITHUB.MANAGED_REPOS,
   getGitHubAppId: () => EnvVars.GITHUB.APP_ID,
   getGitHubPrivateKey: () => EnvVars.GITHUB.PRIVATE_KEY,

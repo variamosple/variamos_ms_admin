@@ -21,61 +21,61 @@ export class GitHubTokenResolver implements IGitHubTokenProvider {
     > = createGitHubHttp(),
   ) {}
 
+  /**
+   * An installation token of the GitHub App for this repository, or "" when
+   * the App is not configured or fails: the publication is then refused,
+   * never made with a personal token (ADR-0141).
+   */
   public async resolveGitHubToken(repo: string): Promise<string> {
-    const appId = this.githubConfig.getGitHubAppId?.()?.trim();
-    const privateKey = this.githubConfig.getGitHubPrivateKey?.()?.trim();
+    const appId = this.githubConfig.getGitHubAppId().trim();
+    const privateKey = this.githubConfig.getGitHubPrivateKey().trim();
+    if (!appId || !privateKey) return "";
 
-    if (appId && privateKey) {
-      try {
-        const cached = this.tokenCache.get(repo);
-        if (cached && cached.expiresAt > Date.now() + 120000) {
-          return cached.token;
-        }
-
-        const jwt = this.generateAppJwt(appId, privateKey);
-
-        const installUrl = `https://api.github.com/repos/${repo}/installation`;
-        const installResponse = await this.http.get<{ id: number }>(
-          installUrl,
-          {
-            headers: {
-              Authorization: `Bearer ${jwt}`,
-              Accept: "application/vnd.github+json",
-              "User-Agent": "VariaMos-MS-Admin",
-            },
-          },
-        );
-        const installationId = installResponse.data.id;
-
-        const tokenUrl = `https://api.github.com/app/installations/${installationId}/access_tokens`;
-        const tokenResponse = await this.http.post<{
-          token: string;
-          expires_at: string;
-        }>(
-          tokenUrl,
-          {},
-          {
-            headers: {
-              Authorization: `Bearer ${jwt}`,
-              Accept: "application/vnd.github+json",
-              "User-Agent": "VariaMos-MS-Admin",
-            },
-          },
-        );
-
-        const token = tokenResponse.data.token;
-        const expiresAt = new Date(tokenResponse.data.expires_at).getTime();
-
-        this.tokenCache.set(repo, { token, expiresAt });
-        return token;
-      } catch (error) {
-        logger.err(
-          `Failed to resolve GitHub App token for ${repo}: ${httpFailureMessage(error)}`,
-        );
+    try {
+      const cached = this.tokenCache.get(repo);
+      if (cached && cached.expiresAt > Date.now() + 120000) {
+        return cached.token;
       }
-    }
 
-    return this.githubConfig.getGitHubToken()?.trim() || "";
+      const jwt = this.generateAppJwt(appId, privateKey);
+
+      const installUrl = `https://api.github.com/repos/${repo}/installation`;
+      const installResponse = await this.http.get<{ id: number }>(installUrl, {
+        headers: {
+          Authorization: `Bearer ${jwt}`,
+          Accept: "application/vnd.github+json",
+          "User-Agent": "VariaMos-MS-Admin",
+        },
+      });
+      const installationId = installResponse.data.id;
+
+      const tokenUrl = `https://api.github.com/app/installations/${installationId}/access_tokens`;
+      const tokenResponse = await this.http.post<{
+        token: string;
+        expires_at: string;
+      }>(
+        tokenUrl,
+        {},
+        {
+          headers: {
+            Authorization: `Bearer ${jwt}`,
+            Accept: "application/vnd.github+json",
+            "User-Agent": "VariaMos-MS-Admin",
+          },
+        },
+      );
+
+      const token = tokenResponse.data.token;
+      const expiresAt = new Date(tokenResponse.data.expires_at).getTime();
+
+      this.tokenCache.set(repo, { token, expiresAt });
+      return token;
+    } catch (error) {
+      logger.err(
+        `Failed to resolve GitHub App token for ${repo}: ${httpFailureMessage(error)}`,
+      );
+      return "";
+    }
   }
 
   private generateAppJwt(appId: string, privateKey: string): string {
