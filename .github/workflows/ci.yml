@@ -91,10 +91,11 @@ jobs:
     timeout-minutes: 15
 
     # The *.integration.test.ts files run on a disposable PostgreSQL, the
-    # version of production; without it, their 105 tests were skipped
+    # image of production (variamos_server compose.yaml, pinned by its
+    # digest: change them together); without it, their 105 tests were skipped
     services:
       postgres:
-        image: postgres:14.25-bookworm
+        image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
         env:
           POSTGRES_PASSWORD: ci
         ports:
@@ -156,7 +157,7 @@ jobs:
     # listen and answer /health (EV-148, INF-04)
     services:
       postgres:
-        image: postgres:14.25-bookworm
+        image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
         env:
           POSTGRES_PASSWORD: ci
         ports:

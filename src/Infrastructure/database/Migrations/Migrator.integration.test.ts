@@ -79,10 +79,11 @@ const ALL_MIGRATIONS = ADMIN_MIGRATIONS.map((m) => m.name);
 // The production fixture has no role table: no guest role (0035)
 const GUEST_IN_FIXTURE = 0;
 
-// Needs a disposable PostgreSQL (production runs 14), that does not wait for
+// Needs a disposable PostgreSQL (production runs 18), that does not wait for
 // the disk at each commit (README-tests.md: the indexes built CONCURRENTLY
 // since 0039 commit often, and went past the timeouts on a slow disk):
-//   docker run -d --rm -p 55432:5432 -e POSTGRES_PASSWORD=pg postgres:14-alpine \
+//   docker run -d --rm -p 55432:5432 -e POSTGRES_PASSWORD=pg \
+//     postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 \
 //     -c fsync=off -c synchronous_commit=off -c full_page_writes=off
 //   MIGRATIONS_TEST_DATABASE_URL=postgres://postgres:pg@localhost:55432/postgres npm test
 const url = process.env.MIGRATIONS_TEST_DATABASE_URL;
@@ -1416,13 +1417,15 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
         in_app_enabled boolean DEFAULT true NOT NULL,
         muted_event_types text[] DEFAULT '{}'::text[] NOT NULL);
       INSERT INTO "${S}".user_preferences (user_id, email_enabled) VALUES ('n-1', false);`);
+    // NOT NULL through is_nullable, on every version: PostgreSQL 18 also
+    // lists it in pg_constraint (type n), which 14 did not
     const notificationTable = () =>
       sequelize.query(
-        `SELECT column_name, data_type, column_default FROM information_schema.columns
+        `SELECT column_name, data_type, column_default, is_nullable FROM information_schema.columns
           WHERE table_schema = :S AND table_name = 'user_preferences'
          UNION ALL
-         SELECT k.conname, pg_get_constraintdef(k.oid), NULL FROM pg_constraint k
-          WHERE k.conrelid = :table::regclass
+         SELECT k.conname, pg_get_constraintdef(k.oid), NULL, NULL FROM pg_constraint k
+          WHERE k.conrelid = :table::regclass AND k.contype <> 'n'
          ORDER BY 1`,
         {
           replacements: { S, table: `"${S}".user_preferences` },
