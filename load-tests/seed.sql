@@ -4,6 +4,15 @@
 -- No row comes from production: names, addresses and logs are generated.
 \set ON_ERROR_STOP on
 SET search_path = variamos, public;
+
+-- Run again, it changes nothing: the rows below go in one transaction, so
+-- the first account is there only when all of them are (EV-79, lot 6)
+SELECT EXISTS (SELECT 1 FROM "user" WHERE id = 'load-admin-001') AS seeded \gset
+\if :seeded
+\echo 'seed.sql: the synthetic data is already there, nothing added'
+\quit
+\endif
+
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 BEGIN;
@@ -14,6 +23,7 @@ BEGIN;
 UPDATE configurations SET value = to_jsonb(:'cost'::int)
  WHERE key = 'security.bcrypt_salt_rounds';
 \endif
+
 
 -- 200 administrators, one per virtual user of admin-sessions.js. One hash for
 -- all of them, at the cost the configuration gives (no rehash at sign-in).

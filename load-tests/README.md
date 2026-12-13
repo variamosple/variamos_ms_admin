@@ -94,7 +94,8 @@ PASSWORD="Lt-$(openssl rand -hex 8)!A1"
 # 3. The environment, then the data (after the migrations). CPUSET=0,1 puts
 #    the database and the admin on two processors, the size of the production
 #    server (k6 then runs on others, 4-7 below); cost=12 is the bcrypt cost
-#    of production (EV-46).
+#    of production (EV-46). Run seed.sql again, it adds nothing: the
+#    password of the accounts stays the one of the first run.
 CPUSET=0,1 bash load-tests/up.sh variamos-admin:load /tmp/load-keys ../VariaMosAdmin
 docker exec -i ev92-pg psql -q -U variamos_admin -d VariamosDB \
   -v password="$PASSWORD" -v cost=12 < load-tests/seed.sql
