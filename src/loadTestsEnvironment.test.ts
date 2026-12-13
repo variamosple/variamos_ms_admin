@@ -1,5 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { checkSecrets } from "#src/common/requiredSecrets.js";
 
 /**
@@ -21,10 +23,23 @@ const adminVariables = [
   ...(adminRun ?? "").matchAll(/-e ([A-Z][A-Z0-9_]*)(?:=(\S*))?/g),
 ].map(([, name, value]) => ({ name, value }));
 
-// up.sh makes a throwaway key at each start; any readable key stands for it
-const THROWAWAY_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 })
-  .privateKey.export({ type: "pkcs8", format: "pem" })
-  .toString();
+// up.sh writes a throwaway key to a file at each start; any readable key in
+// a file of this test stands for it
+let keyDir = "";
+let throwawayKeyFile = "";
+
+beforeAll(() => {
+  keyDir = mkdtempSync(join(tmpdir(), "load-tests-key-"));
+  throwawayKeyFile = join(keyDir, "github-app.pem");
+  const key = generateKeyPairSync("rsa", { modulusLength: 2048 })
+    .privateKey.export({ type: "pkcs8", format: "pem" })
+    .toString();
+  writeFileSync(throwawayKeyFile, key, { mode: 0o600 });
+});
+
+afterAll(() => {
+  rmSync(keyDir, { recursive: true, force: true });
+});
 
 describe("load test environment", () => {
   it("runs the admin in production", () => {
@@ -39,10 +54,19 @@ describe("load test environment", () => {
     const env: NodeJS.ProcessEnv = Object.fromEntries(
       adminVariables.map(({ name, value }) => [
         name,
-        value ?? (name === "GITHUB_PRIVATE_KEY" ? THROWAWAY_KEY : "set"),
+        name === "GITHUB_PRIVATE_KEY_PATH"
+          ? throwawayKeyFile
+          : (value ?? "set"),
       ]),
     );
 
     expect(checkSecrets(env, "production").errors).toEqual([]);
+  });
+
+  it("gives the GitHub App key as a file, as production does (EV-14)", () => {
+    const names = adminVariables.map(({ name }) => name);
+
+    expect(names).toContain("GITHUB_PRIVATE_KEY_PATH");
+    expect(names).not.toContain("GITHUB_PRIVATE_KEY");
   });
 });

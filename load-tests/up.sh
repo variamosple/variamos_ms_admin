@@ -45,17 +45,21 @@ for name in $SERVICES; do
     busybox:1.36 sh -c 'mkdir -p /www && echo "{\"status\":\"UP\"}" > /www/health && httpd -f -p 8080 -h /www' >/dev/null
 done
 
-# The private key of the GitHub App: a throwaway RSA key made at each start,
-# held in this shell only and handed to Docker by name (-e without a value),
-# so that it is neither on the disk nor on a command line
-GITHUB_PRIVATE_KEY=$(openssl genrsa 2048 2>/dev/null)
-export GITHUB_PRIVATE_KEY
+# The private key of the GitHub App, read from its file as in production
+# (EV-14): a throwaway RSA key made at each start, in a private directory
+# outside the repository, mounted read only and removed when this script
+# ends. The admin reads it once while it starts, before /health answers UP;
+# a docker restart of ev92-admin would no longer find it: run up.sh again.
+GITHUB_KEY_DIR=$(mktemp -d)
+trap 'rm -rf "$GITHUB_KEY_DIR"' EXIT
+(umask 077 && openssl genrsa -out "$GITHUB_KEY_DIR/github-app.pem" 2048 2>/dev/null)
 
 # Without --rm: if the admin refuses to start, its log must outlive it
 docker run -d --name ev92-admin --network $NET "${PINNED[@]}" \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$KEYS/jwtRS256.key:/keys/jwtRS256.key:ro" \
   -v "$KEYS/jwtRS256.key.pub:/keys/jwtRS256.key.pub:ro" \
+  -v "$GITHUB_KEY_DIR/github-app.pem:/github/github-app.pem:ro" \
   --label variamos.service.monitored=true \
   --label variamos.service.name=variamos_ms_admin \
   --label com.docker.compose.service=ev92-admin \
@@ -73,7 +77,7 @@ docker run -d --name ev92-admin --network $NET "${PINNED[@]}" \
   -e NOTIFICATION_INTERNAL_TOKEN=loadtest-only-token \
   -e SMTP_HOST=ev92-smtp-absent -e SMTP_USER=loadtest-only \
   -e SMTP_PASSWORD=loadtest-only-smtp-password \
-  -e GITHUB_APP_ID=1 -e GITHUB_PRIVATE_KEY \
+  -e GITHUB_APP_ID=1 -e GITHUB_PRIVATE_KEY_PATH=/github/github-app.pem \
   --user root \
   "$IMAGE" >/dev/null
 

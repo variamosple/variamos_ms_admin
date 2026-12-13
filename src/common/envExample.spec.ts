@@ -1,6 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  GITHUB_PRIVATE_KEY,
+  GITHUB_PRIVATE_KEY_PATH,
+} from "#src/Infrastructure/GitHub/githubPrivateKey.js";
 import { ALLOW_REMOTE_WRITES_VARIABLE } from "./automaticWrites.js";
 
 /**
@@ -38,9 +42,13 @@ function sourceFiles(dir: string): string[] {
 }
 
 function namesReadBySource(): Set<string> {
+  // Read by the name a constant holds (env[NAME]), which the pattern below
+  // does not see
   const names = new Set([
     ...READ_BY_THE_SECURITY_PACKAGE,
     ALLOW_REMOTE_WRITES_VARIABLE,
+    GITHUB_PRIVATE_KEY_PATH,
+    GITHUB_PRIVATE_KEY,
   ]);
   // process.env.NAME, process.env["NAME"], or envNumber("NAME", …) of EnvVars
   const reads =
