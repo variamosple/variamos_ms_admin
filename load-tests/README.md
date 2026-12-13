@@ -26,6 +26,15 @@ synchronization and the notification service are unreachable, as intended.
 No production file, account or data is used; every password and key is a
 throwaway made for the run.
 
+The admin runs as in production (`NODE_ENV=production`), so its start check
+requires the same variables as on the server: `up.sh` gives the mail account
+and the GitHub App stand-in values, and makes a throwaway private key for the
+App at each start, held in memory only. `up.sh` ends once `/health` answers
+`UP`; if the admin stops or is not `UP` within `TIMEOUT` seconds (default
+180), it prints the end of the admin log and exits with an error. The test
+`src/loadTestsEnvironment.test.ts` checks, at each `npm test`, that `up.sh`
+still gives the admin every variable required in production.
+
 The admin container reads the Docker socket of the host, as in production, to
 list the monitored services. It sees the other containers of the host but
 monitors only those labelled `variamos.service.monitored=true`.

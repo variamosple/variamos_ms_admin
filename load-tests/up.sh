@@ -3,7 +3,9 @@
 # network (no request leaves the machine): a disposable PostgreSQL 18 with the
 # schema of the frontend end-to-end tests, seven stand-in services that answer
 # /health, and the admin image. Every value here is a throwaway made for this
-# test; no production file is read.
+# test; no production file is read. The admin runs as in production, so it
+# needs every variable its start check requires there: the mail account and
+# the GitHub App get stand-in values, of no use outside this network.
 # Usage: up.sh <admin image> <keys dir> <VariaMosAdmin dir>
 # CPUSET (optional, e.g. CPUSET=0,1) puts the database and the admin on these
 # processors only, shared by both: CPUSET=0,1 is the size of the production
@@ -43,7 +45,14 @@ for name in $SERVICES; do
     busybox:1.36 sh -c 'mkdir -p /www && echo "{\"status\":\"UP\"}" > /www/health && httpd -f -p 8080 -h /www' >/dev/null
 done
 
-docker run -d --rm --name ev92-admin --network $NET "${PINNED[@]}" \
+# The private key of the GitHub App: a throwaway RSA key made at each start,
+# held in this shell only and handed to Docker by name (-e without a value),
+# so that it is neither on the disk nor on a command line
+GITHUB_PRIVATE_KEY=$(openssl genrsa 2048 2>/dev/null)
+export GITHUB_PRIVATE_KEY
+
+# Without --rm: if the admin refuses to start, its log must outlive it
+docker run -d --name ev92-admin --network $NET "${PINNED[@]}" \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$KEYS/jwtRS256.key:/keys/jwtRS256.key:ro" \
   -v "$KEYS/jwtRS256.key.pub:/keys/jwtRS256.key.pub:ro" \
@@ -62,7 +71,33 @@ docker run -d --rm --name ev92-admin --network $NET "${PINNED[@]}" \
   -e GITHUB_MANAGED_REPOS=loadtest/repo-1,loadtest/repo-2,loadtest/repo-3 \
   -e NOTIFICATION_SERVICE_URL=http://ev92-notifications-absent:3005 \
   -e NOTIFICATION_INTERNAL_TOKEN=loadtest-only-token \
+  -e SMTP_HOST=ev92-smtp-absent -e SMTP_USER=loadtest-only \
+  -e SMTP_PASSWORD=loadtest-only-smtp-password \
+  -e GITHUB_APP_ID=1 -e GITHUB_PRIVATE_KEY \
   --user root \
   "$IMAGE" >/dev/null
-until docker logs ev92-admin 2>&1 | grep -q "Express server started"; do sleep 1; done
-echo "started: ev92-admin (migrations applied), ev92-pg, $(echo $SERVICES | wc -w) stand-in services"
+
+# Ready once /health answers UP (database and session signing). An admin
+# that stops, or is not UP in time, ends the script with its log instead of
+# a wait without end; the log names the variables at fault, not their values
+TIMEOUT=${TIMEOUT:-180}
+for ((waited = 0; ; waited++)); do
+  # Read whole, then matched: grep -q in a pipe may close it before wget
+  # ends, which pipefail would count as a failure
+  health=$(docker exec ev92-admin wget -q -O - http://127.0.0.1:4000/health \
+    2>/dev/null || true)
+  case $health in '{"status":"UP"'*) break ;; esac
+  running=$(docker inspect -f '{{.State.Running}}' ev92-admin 2>/dev/null || true)
+  if [ "$running" != true ] || [ "$waited" -ge "$TIMEOUT" ]; then
+    docker logs --tail 40 ev92-admin >&2 || true
+    if [ "$running" != true ]; then
+      echo "ev92-admin stopped before /health answered UP (log above)" >&2
+    else
+      echo "ev92-admin not UP after $TIMEOUT s (log above)" >&2
+    fi
+    echo "clean up with: bash load-tests/down.sh" >&2
+    exit 1
+  fi
+  sleep 1
+done
+echo "started: ev92-admin (migrations applied, /health UP), ev92-pg, $(echo "$SERVICES" | wc -w) stand-in services"
