@@ -4,7 +4,6 @@ import {
   Model,
   type NonAttribute,
   TEXT,
-  UUID,
   UUIDV4,
 } from "sequelize";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
@@ -40,8 +39,9 @@ export class UserModel extends Model<UserAttributes> implements UserAttributes {
 
 UserModel.init(
   {
+    // text in the database: ids made here are UUIDs, older ones may not be
     id: {
-      type: UUID,
+      type: TEXT,
       defaultValue: UUIDV4,
       primaryKey: true,
       allowNull: false,

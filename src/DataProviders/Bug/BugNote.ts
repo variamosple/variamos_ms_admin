@@ -43,8 +43,9 @@ BugNoteModel.init(
       field: "bug_id",
       allowNull: false,
     },
+    // text, as the id of the user it references
     authorId: {
-      type: UUID,
+      type: TEXT,
       field: "author_id",
       allowNull: true,
       references: { model: UserModel, key: "id" },
