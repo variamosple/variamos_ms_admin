@@ -92,7 +92,12 @@
     "cpus",
     "aquasec",
     "pipefail",
-    "ORDINALITY"
+    "ORDINALITY",
+    "enumlabel",
+    "enumtypid",
+    "enumsortorder",
+    "typname",
+    "typnamespace"
   ],
   "ignorePaths": [
     "node_modules/**",
