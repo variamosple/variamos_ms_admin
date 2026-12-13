@@ -1,14 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { type Model, type ModelStatic, QueryTypes, Sequelize } from "sequelize";
+import { QueryTypes, Sequelize } from "sequelize";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { BugModel } from "#src/DataProviders/Bug/Bug.js";
-import { BugAttachmentModel } from "#src/DataProviders/Bug/BugAttachment.js";
-import { BugLogModel } from "#src/DataProviders/Bug/BugLog.js";
-import { BugNoteModel } from "#src/DataProviders/Bug/BugNote.js";
-import { ConfigurationModel } from "#src/DataProviders/Configuration/Configuration.js";
-import { MicroServiceAuditLogModel } from "#src/DataProviders/MicroService/MicroServiceAuditLogModel.js";
-import { MicroServiceDailyStatsModel } from "#src/DataProviders/MicroService/MicroServiceDailyStatsModel.js";
-import { MicroServiceHealthLogModel } from "#src/DataProviders/MicroService/MicroServiceHealthLogModel.js";
 import { BUG_COMPONENTS } from "#src/Domain/Bug/Entity/BugComponent.js";
 import { BUG_PRIORITIES } from "#src/Domain/Bug/Entity/BugPriority.js";
 import { BASELINE_TABLES, baseline } from "./0001-baseline.js";
@@ -204,32 +196,6 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
         USER_SESSION_CUTOFF_TABLE,
       ].sort((a, b) => a.localeCompare(b)),
     );
-  });
-
-  it("gives every column the models read and write", async () => {
-    const modelColumns = <M extends Model>(model: ModelStatic<M>) => ({
-      table: model.tableName,
-      fields: Object.values(model.getAttributes()).map(
-        (attribute) => attribute.field ?? "",
-      ),
-    });
-    const models = [
-      modelColumns(BugModel),
-      modelColumns(BugAttachmentModel),
-      modelColumns(BugLogModel),
-      modelColumns(BugNoteModel),
-      modelColumns(ConfigurationModel),
-      modelColumns(MicroServiceHealthLogModel),
-      modelColumns(MicroServiceDailyStatsModel),
-      modelColumns(MicroServiceAuditLogModel),
-    ];
-    for (const { table, fields } of models) {
-      const columns = await columnsOf("t07_fresh", table);
-      expect({
-        table,
-        missing: fields.filter((f) => !columns.includes(f)),
-      }).toEqual({ table, missing: [] });
-    }
   });
 
   it("stores every priority and component of the domain, and no other component", async () => {

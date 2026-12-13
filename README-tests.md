@@ -32,6 +32,8 @@ The three settings stop the database from waiting for the disk at each commit: i
 
 The CI always runs them.
 
+`modelSchema.integration.test.ts` checks that every Sequelize model finds its table and its columns, with their type and nullability, after the migrations. It runs twice: on an empty schema for the tables the migrations create, and on `fixtures/production-schema-2026-12-13.sql` for all of them. That file is the structure of the admin tables in production after migration 0045, with the history of the migrations, so only the migrations written since then run, as in production. A column added to a model without a migration fails there. Write the migration rather than changing the fixture. Read the fixture again from the copy of the development kit only when production changes outside the migrations of the admin. Its header gives the `pg_dump` command.
+
 ---
 
 ## Mutation Testing with Stryker
