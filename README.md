@@ -50,7 +50,8 @@
    To allow the microservice to synchronize issues and manage bug reports on GitHub, define the following variables in your `.env` files. The GitHub App is the only way to publish: there is no personal token fallback, and when the App is not configured or fails, a publication is refused with its message and can be made again later (ADR-0141).
    - `GITHUB_MANAGED_REPOS`: A comma-separated list of GitHub repositories (e.g. `owner/repo-name`) to monitor.
    - `GITHUB_APP_ID`: The App ID of your GitHub App bot.
-   - `GITHUB_PRIVATE_KEY`: The RSA private key of your GitHub App, formatted on a single line. Replace all real newlines with `\n` characters, surrounded by double quotes.
+   - `GITHUB_PRIVATE_KEY_PATH`: The path of the `.pem` file of your GitHub App private key, as downloaded from GitHub. Keep the file out of the repository (`*.pem` is ignored) and readable by the service only (mode `600`). The key is read once when the service starts; in production, a path that names no file, a file that cannot be read or that holds no private key stops the start, with a message that names the variable, never the key nor the path.
+   - `GITHUB_PRIVATE_KEY`: The former way, still read when `GITHUB_PRIVATE_KEY_PATH` is not set: the RSA private key itself, formatted on a single line. When both are set, the file is used and the start logs a warning. Replace all real newlines with `\n` characters, surrounded by double quotes.
       
      You can format your downloaded `.pem` file with this command:
      ```shell

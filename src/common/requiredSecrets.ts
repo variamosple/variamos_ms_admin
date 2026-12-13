@@ -1,5 +1,9 @@
 import { NodeEnvs } from "#src/common/misc.js";
-import { isReadableGitHubPrivateKey } from "#src/Infrastructure/GitHub/githubPrivateKey.js";
+import {
+  GITHUB_PRIVATE_KEY,
+  GITHUB_PRIVATE_KEY_PATH,
+  loadGitHubPrivateKey,
+} from "#src/Infrastructure/GitHub/githubPrivateKey.js";
 import { parseEncryptionKey } from "#src/Infrastructure/Security/AesGcmSecretCipher.js";
 
 /*
@@ -27,11 +31,22 @@ export const REQUIRED_IN_PRODUCTION = [
 ] as const;
 
 /**
+ * The private key of the GitHub App, given by the path of its file or, until
+ * every server has the file, by its value (EV-14): either one sets it.
+ */
+const GITHUB_KEY = `${GITHUB_PRIVATE_KEY_PATH} (or ${GITHUB_PRIVATE_KEY})`;
+
+/** A name the checks report that any of these variables sets. */
+const ALTERNATIVES: Readonly<Record<string, readonly string[]>> = {
+  [GITHUB_KEY]: [GITHUB_PRIVATE_KEY_PATH, GITHUB_PRIVATE_KEY],
+};
+
+/**
  * Issues are written only to the repositories of GITHUB_MANAGED_REPOS: with
  * at least one, production needs the GitHub App, the only way to publish
  * (ADR-0141): no personal token stands in when it fails.
  */
-const GITHUB_APP = ["GITHUB_APP_ID", "GITHUB_PRIVATE_KEY"] as const;
+const GITHUB_APP = ["GITHUB_APP_ID", GITHUB_KEY] as const;
 
 interface SecretGroup {
   readonly names: readonly string[];
@@ -72,11 +87,6 @@ const FORMATS: readonly SecretFormat[] = [
     isValid: (value) => parseEncryptionKey(value) !== null,
     rule: "is not 32 bytes in base64: two-factor enrollment is unavailable",
   },
-  {
-    name: "GITHUB_PRIVATE_KEY",
-    isValid: isReadableGitHubPrivateKey,
-    rule: "is not a readable private key: the GitHub App cannot sign in",
-  },
 ];
 
 /**
@@ -96,7 +106,9 @@ const managedRepositories = (env: NodeJS.ProcessEnv): boolean =>
     .some((repository) => repository.trim() !== "");
 
 const isSet = (env: NodeJS.ProcessEnv, name: string): boolean =>
-  Boolean(env[name]?.trim());
+  (ALTERNATIVES[name] ?? [name]).some((variable) =>
+    Boolean(env[variable]?.trim()),
+  );
 
 /** The required variables that are missing or blank, in production. */
 function missingInProduction(env: NodeJS.ProcessEnv): string[] {
@@ -159,6 +171,16 @@ export function checkSecrets(
     if (warning) warnings.push(warning);
   }
   problems.push(...malformedSecrets(env));
+
+  // Its file is read here as when the key is loaded: missing, unreadable or
+  // not a key, it is reported by name and rule, never by content or path
+  const githubKey = loadGitHubPrivateKey(env);
+  if (githubKey.problem) problems.push(githubKey.problem);
+  if (githubKey.bothSet) {
+    warnings.push(
+      `${GITHUB_PRIVATE_KEY_PATH} and ${GITHUB_PRIVATE_KEY} are both set: the file is used, remove ${GITHUB_PRIVATE_KEY}`,
+    );
+  }
 
   const token = env.NOTIFICATION_INTERNAL_TOKEN?.trim();
   if (production && token && token.length < INTERNAL_TOKEN_MIN_LENGTH) {

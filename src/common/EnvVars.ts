@@ -1,4 +1,5 @@
 /* cspell:disable */
+import { loadGitHubPrivateKey } from "#src/Infrastructure/GitHub/githubPrivateKey.js";
 import { numberFromEnv } from "./numberFromEnv.js";
 
 // The name read is the name a rejected value is reported under (ADR-0060)
@@ -106,7 +107,10 @@ export default {
       .map((repo) => repo.trim())
       .filter((repo) => repo !== ""),
     APP_ID: process.env.GITHUB_APP_ID ?? "",
-    PRIVATE_KEY: process.env.GITHUB_PRIVATE_KEY ?? "",
+    // Read once at start: from the file of GITHUB_PRIVATE_KEY_PATH, else
+    // from GITHUB_PRIVATE_KEY; "" when unusable, which checkSecrets reports
+    // (EV-14)
+    PRIVATE_KEY: loadGitHubPrivateKey(process.env).key,
   },
   NOTIFICATION: {
     SERVICE_URL:
