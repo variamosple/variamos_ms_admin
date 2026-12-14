@@ -4,6 +4,19 @@ import { describe, expect, it, vi } from "vitest";
 import { createHealthRouter, HEALTH_ROUTE } from "./HealthRouter.js";
 import type { SessionSigningResult } from "./sessionSigningCheck.js";
 
+// Lets every request through: authorizationMatrix.test.ts checks the
+// permission of /health/details with the real variamos_security
+vi.mock("@variamosple/variamos-security", () => ({
+  hasPermissions:
+    () =>
+    (
+      _req: express.Request,
+      _res: express.Response,
+      next: express.NextFunction,
+    ) =>
+      next(),
+}));
+
 // Stands for the database, without a live PostgreSQL instance
 const authenticate = vi.fn<() => Promise<void>>();
 // Stands for the signing keys; they work unless a test says otherwise
@@ -49,19 +62,65 @@ describe("HealthRouter - Black-Box Contract & Resilience Tests", () => {
     expect(response.status).toBe(200);
     expect(response.body.status).toBe("UP");
     expect(response.body.serviceName).toBe("variamos_ms_admin");
-    expect(response.body.checks.database.status).toBe("UP");
-    expect(response.body.checks.sessionSigning.status).toBe("UP");
-    expect(typeof response.body.checks.database.latencyMs).toBe("number");
-    expect(response.body.checks.memory).toBeDefined();
-    expect(response.body.checks.memory.totalMb).toBeGreaterThan(0);
+    expect(response.body.checks).toEqual({
+      database: { status: "UP" },
+      sessionSigning: { status: "UP" },
+    });
   });
 
-  // ADM-N51: a watcher outside the service sees the tasks, in numbers only
+  // INF-14: without a session, the shared contract and nothing more
+  it("gives the public only the contract, never the details", async () => {
+    authenticate.mockResolvedValueOnce();
+    mailDelivery.mockReturnValueOnce({
+      pending: 2,
+      abandoned: 3,
+      lastAbandonedAt: "2026-11-23T10:00:00.000Z",
+    });
+
+    const response = await supertest(buildApp()).get("/health");
+
+    expect(
+      Object.keys(response.body).sort((a, b) => a.localeCompare(b)),
+    ).toEqual([
+      "checks",
+      "serviceName",
+      "status",
+      "timestamp",
+      "uptimeSeconds",
+      "version",
+    ]);
+    for (const hidden of [
+      "latencyMs",
+      "mail",
+      "backgroundTasks",
+      "memory",
+      "responseTimeMs",
+    ]) {
+      expect(JSON.stringify(response.body)).not.toContain(hidden);
+    }
+  });
+
+  it("gives the details the latency of the database", async () => {
+    authenticate.mockResolvedValueOnce();
+
+    const response = await supertest(buildApp()).get("/health/details");
+
+    expect(response.status).toBe(200);
+    expect(response.body.status).toBe("UP");
+    expect(response.body.serviceName).toBe("variamos_ms_admin");
+    expect(response.body.checks.database).toEqual({
+      status: "UP",
+      latencyMs: expect.any(Number),
+    });
+    expect(response.body.checks.sessionSigning).toEqual({ status: "UP" });
+  });
+
+  // ADM-N51: the people who watch the service see the tasks, in numbers only
   it("shows the background tasks in numbers, without changing the status", async () => {
     authenticate.mockResolvedValueOnce();
     backgroundTasks.mockReturnValueOnce({ count: 8, failing: 2, stuck: 1 });
 
-    const response = await supertest(buildApp()).get("/health");
+    const response = await supertest(buildApp()).get("/health/details");
 
     expect(response.status).toBe(200);
     expect(response.body.status).toBe("UP");
@@ -141,7 +200,7 @@ describe("HealthRouter - Black-Box Contract & Resilience Tests", () => {
       lastAbandonedAt: "2026-11-23T10:00:00.000Z",
     });
 
-    const response = await supertest(buildApp()).get("/health");
+    const response = await supertest(buildApp()).get("/health/details");
 
     expect(response.status).toBe(200);
     expect(response.body.status).toBe("UP");
