@@ -4,8 +4,12 @@ import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 /** An answer slower than this is written as a warning. */
 export const SLOW_REQUEST_MS = 1000;
 
-/** Polled by the deployment check and the monitoring: never written. */
-const NOT_LOGGED = ["/health"];
+/**
+ * Polled by the deployment check and the monitoring: never written. The path
+ * itself only: /health/details asks for a session, so its answers are
+ * written like those of any other route (INF-14).
+ */
+const NOT_LOGGED = new Set(["/health", "/health/"]);
 
 const segmentsOf = (path: string): string[] => path.split("/").filter(Boolean);
 
@@ -52,7 +56,7 @@ function requestIdOf(req: Request): string {
  */
 export function requestLog(logger: ILogger) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    if (NOT_LOGGED.some((path) => pathOf(req).startsWith(path))) {
+    if (NOT_LOGGED.has(pathOf(req))) {
       next();
       return;
     }

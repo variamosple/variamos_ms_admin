@@ -35,6 +35,9 @@ const app = () => {
   base.get("/health", (_req, res) => {
     res.json({ status: "UP" });
   });
+  base.get("/health/details", (_req, res) => {
+    res.json({ status: "UP" });
+  });
 
   const server = express();
   server.use(requestLog(logger));
@@ -169,5 +172,12 @@ describe("request log (ADM-N41)", () => {
     await supertest(app()).get("/health");
 
     expect(logger.info).not.toHaveBeenCalled();
+  });
+
+  // INF-14: the details ask for a session, so they are written
+  it("writes the details of the health checks", async () => {
+    await supertest(app()).get("/health/details");
+
+    expect(logger.info).toHaveBeenCalledTimes(1);
   });
 });

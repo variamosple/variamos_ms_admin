@@ -81,6 +81,8 @@ const GUARDED: Record<string, string> = {
   "GET /v1/micro-services": "micro-services::query",
   "GET /v1/backups/status": "micro-services::query",
   "GET /v1/background-tasks": "micro-services::query",
+  // The details of /health, public no more (INF-14)
+  "GET /health/details": "micro-services::query",
   "POST /v1/micro-services/check": "micro-services::query",
   "POST /v1/micro-services/:name/check": "micro-services::query",
   "GET /v1/micro-services/:name/history": "micro-services::query",
