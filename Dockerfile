@@ -1,5 +1,8 @@
+# Base image pinned by digest (index of all platforms): two builds of the
+# same commit start from the same bytes, and Dependabot (docker) proposes
+# each new digest in a pull request (EV-75 lot 4, ADR-0135)
 # Build stage: the development dependencies compile the code, then leave
-FROM node:26-alpine AS build
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS build
 
 WORKDIR /variaMosAdminService
 # Dependencies first: a change of the source code reuses this layer
@@ -13,7 +16,7 @@ COPY ./src ./src
 RUN npm run build && npm prune --omit=dev
 
 # Run stage: the compiled code and the production dependencies only (T-30)
-FROM node:26-alpine
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e
 
 WORKDIR /variaMosAdminService
 COPY --from=build /variaMosAdminService/package.json ./package.json

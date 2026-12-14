@@ -26,3 +26,13 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+  # The base image is pinned by digest in the Dockerfile: each new digest of
+  # node:26-alpine comes as a pull request (EV-75 lot 4, ADR-0135)
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    ignore:
+      # Node 26 until Node 28 is LTS, as @types/node above
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
