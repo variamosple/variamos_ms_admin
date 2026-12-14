@@ -22,10 +22,18 @@ updates:
       # Types follow the Node version in use: 26 until Node 28 is LTS
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+  # The actions are pinned by full commit SHA with a version comment: each
+  # minor and patch release comes in one weekly pull request. The Sonar
+  # action stays out of the group: the compare links of its commit message
+  # trip TruffleHog, so its updates are redone by hand
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      actions:
+        update-types: ["minor", "patch"]
+        exclude-patterns: ["SonarSource/*"]
   # The base image is pinned by digest in the Dockerfile: each new digest of
   # node:26-alpine comes as a pull request (EV-75 lot 4, ADR-0135)
   - package-ecosystem: "docker"
