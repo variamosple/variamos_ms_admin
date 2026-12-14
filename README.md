@@ -51,7 +51,7 @@
    - `GITHUB_MANAGED_REPOS`: A comma-separated list of GitHub repositories (e.g. `owner/repo-name`) to monitor.
    - `GITHUB_APP_ID`: The App ID of your GitHub App bot.
    - `GITHUB_PRIVATE_KEY_PATH`: The path of the `.pem` file of your GitHub App private key, as downloaded from GitHub. Keep the file out of the repository (`*.pem` is ignored) and readable by the service only (mode `600`). The key is read once when the service starts; in production, a path that names no file, a file that cannot be read or that holds no private key stops the start, with a message that names the variable, never the key nor the path.
-   - `GITHUB_PRIVATE_KEY`: The former way, still read when `GITHUB_PRIVATE_KEY_PATH` is not set: the RSA private key itself, formatted on a single line. When both are set, the file is used and the start logs a warning. Replace all real newlines with `\n` characters, surrounded by double quotes.
+   - `GITHUB_PRIVATE_KEY`: A fallback on its way out, kept only until production no longer sets it; prefer `GITHUB_PRIVATE_KEY_PATH` and leave this one blank. It is read only when `GITHUB_PRIVATE_KEY_PATH` is not set: the RSA private key itself, formatted on a single line. When both are set, the file is used and the start logs a warning. The deployment workflow no longer sends it. Replace all real newlines with `\n` characters, surrounded by double quotes.
       
      You can format your downloaded `.pem` file with this command:
      ```shell
