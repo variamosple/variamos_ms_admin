@@ -108,9 +108,6 @@
     "cpu-features@0.0.10": true,
     "protobufjs@7.6.6": true,
     "ssh2@1.17.0": true,
-    "unrs-resolver@1.12.2": true,
-    "@biomejs/biome@1.9.4": true,
-    "esbuild@0.25.12": true,
     "esbuild@0.28.1": true
   }
 }
