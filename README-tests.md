@@ -56,6 +56,22 @@ Stryker injects small modifications ("mutants") into your source code (e.g., cha
   - **Data mutation omissions**: Mutants where an update state line is deleted or bypassed, but the test still passes because it only asserts the HTTP status code rather than the database state.
   - **Math operations**: Mutants altering calculation logic.
 
+### What the Domain partition leaves out
+
+`stryker.domain.config.json` mutates every file of `src/Domain`, entities included: they hold the rules of the domain (formats, bounds, statuses). It leaves out only the test files and the files below, which hold types and nothing that runs, so they give no mutant to measure:
+
+| File | Why it is left out |
+|---|---|
+| `src/Domain/Core/Entity/Nullable.ts` | A type alias. |
+| `src/Domain/Core/Entity/TransactionScope.ts` | An interface, implemented by the data providers. |
+| `src/Domain/Menu/Entity/Menu.ts` | Interfaces of the menu. |
+| `src/Domain/Metrics/Entity/MetricsPeriod.ts` | An interface. |
+| `src/Domain/MicroService/Entity/ServiceDefinition.ts` | An interface. |
+| `src/Domain/User/Entity/MyAccount.ts` | An interface. |
+| `src/Domain/User/Entity/SingInResponse.ts` | An interface. |
+
+A file that gains code that runs leaves this list. Any other file stays mutated, even a plain data holder: Stryker then checks that its fields are kept.
+
 ---
 
 ## Helpful Commands

@@ -182,3 +182,29 @@ describe("User Entity & Builder - Unit Tests", () => {
     );
   });
 });
+
+describe("User, an account without a name (TST-BACK-07)", () => {
+  test("builds an account whose name is unknown", () => {
+    const user = User.builder()
+      .setId("user-123")
+      .setUser("testuser")
+      .setEmail("test@example.com")
+      .setIsEnabled(true)
+      .setIsDeleted(false)
+      .build();
+
+    expect(user.name).toBeUndefined();
+    expect(user.email).toBe("test@example.com");
+  });
+
+  test("builds an account whose stored name is null", () => {
+    const user = User.builder()
+      .setId("user-123")
+      .setUser("testuser")
+      .setName(null as unknown as string)
+      .setEmail("test@example.com")
+      .build();
+
+    expect(user.name).toBeNull();
+  });
+});

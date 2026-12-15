@@ -92,3 +92,22 @@ describe("PasswordPolicy", () => {
     );
   });
 });
+
+describe("PasswordPolicy, length bounds (TST-BACK-07)", () => {
+  const relaxed = PasswordPolicy.fromConfiguration({
+    minLength: 12,
+    requireUppercase: false,
+    requireNumbers: false,
+    requireSpecial: false,
+  });
+
+  it("accepts exactly the minimum and the maximum length", () => {
+    expect(relaxed.violations("a".repeat(12))).toEqual([]);
+    expect(relaxed.violations("a".repeat(64))).toEqual([]);
+  });
+
+  it("refuses one character under the minimum or over the maximum", () => {
+    expect(relaxed.violations("a".repeat(11))).toEqual(["length"]);
+    expect(relaxed.violations("a".repeat(65))).toEqual(["length"]);
+  });
+});

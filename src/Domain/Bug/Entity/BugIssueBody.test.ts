@@ -222,3 +222,33 @@ describe("publicTextOf", () => {
     expect(publicTextOf(once)).toBe(once);
   });
 });
+
+describe("isReworded, one original kept (TST-BACK-07)", () => {
+  it("compares the title alone when only the original title is kept", () => {
+    expect(
+      isReworded({ title: "Typo", description: "B", originalTitle: " Typo " }),
+    ).toBe(false);
+    expect(
+      isReworded({ title: "Typo!", description: "B", originalTitle: "Typo" }),
+    ).toBe(true);
+  });
+
+  it("compares the text alone when only the original text is kept", () => {
+    expect(
+      isReworded({ title: "A", description: "B", originalDescription: "B" }),
+    ).toBe(false);
+    expect(
+      isReworded({ title: "A", description: "C", originalDescription: "B" }),
+    ).toBe(true);
+  });
+});
+
+describe("publicTextOf, link definitions (TST-BACK-07)", () => {
+  const ZERO_WIDTH_SPACE = "\u200B";
+
+  it("shows a link definition with a long name as text", () => {
+    expect(publicTextOf("[docs]: https://x.invalid")).toBe(
+      `\\[docs]: https:${ZERO_WIDTH_SPACE}//x.invalid`,
+    );
+  });
+});

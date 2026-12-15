@@ -120,3 +120,27 @@ describe("Bug Entity", () => {
     });
   });
 });
+
+describe("Bug, a stored status outside the list (TST-BACK-07)", () => {
+  it("reads it as stored and flags it, without refusing the bug", () => {
+    const bug = Bug.builder().setStoredStatus("archived").build();
+
+    expect(bug.status).toBe("archived");
+    expect(bug.statusValid).toBe(false);
+  });
+
+  it("flags a stored status of the list as valid", () => {
+    const bug = Bug.builder().setStoredStatus("open").build();
+
+    expect(bug.status).toBe("open");
+    expect(bug.statusValid).toBe(true);
+  });
+
+  it("quotes at most 40 characters of a refused status", () => {
+    const status = `${"x".repeat(40)}TAIL`;
+
+    expect(() => Bug.builder().setStatus(status).build()).toThrow(
+      `Unknown bug status: ${"x".repeat(40)}.`,
+    );
+  });
+});

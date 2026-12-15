@@ -56,3 +56,11 @@ describe("userListItemOf (EV-29)", () => {
     });
   });
 });
+
+describe("userListItemOf, a deleted or disabled account (TST-BACK-07)", () => {
+  it("shows a deleted and disabled account as such", () => {
+    expect(
+      userListItemOf({ ...stored, isEnabled: false, isDeleted: true }),
+    ).toMatchObject({ isEnabled: false, isDeleted: true });
+  });
+});

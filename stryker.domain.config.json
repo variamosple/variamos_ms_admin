@@ -2,7 +2,13 @@
   "$schema": "https://schema.stryker-mutator.io/stryker-config.json",
   "mutate": [
     "src/Domain/**/*.ts",
-    "!src/Domain/**/Entity/*.ts",
+    "!src/Domain/Core/Entity/Nullable.ts",
+    "!src/Domain/Core/Entity/TransactionScope.ts",
+    "!src/Domain/Menu/Entity/Menu.ts",
+    "!src/Domain/Metrics/Entity/MetricsPeriod.ts",
+    "!src/Domain/MicroService/Entity/ServiceDefinition.ts",
+    "!src/Domain/User/Entity/MyAccount.ts",
+    "!src/Domain/User/Entity/SingInResponse.ts",
     "!src/Domain/**/*.{test,spec}.ts"
   ],
   "testRunner": "vitest",

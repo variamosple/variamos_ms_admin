@@ -38,3 +38,41 @@ describe("MicroServiceAuditEntry.withSecretsMasked", () => {
     expect(original.withSecretsMasked(secretKeys)).toBe(original);
   });
 });
+
+describe("MicroServiceAuditEntry, required fields (TST-BACK-07)", () => {
+  const fields = {
+    serviceName: "variamos_ms_notifications",
+    actionType: "CONFIG_UPDATE",
+    details: {},
+    performedBy: "admin@example.com",
+    createdAt: new Date("2026-10-16T00:00:00Z"),
+  };
+
+  it.each(["", "   "])("refuses the service name %j", (serviceName) => {
+    expect(
+      () => new MicroServiceAuditEntry({ ...fields, serviceName }),
+    ).toThrow("Service name is required");
+  });
+
+  it.each(["", "  "])("refuses the action type %j", (actionType) => {
+    expect(() => new MicroServiceAuditEntry({ ...fields, actionType })).toThrow(
+      "Action type is required",
+    );
+  });
+
+  it("keeps the fields of an entry and the name of the account", () => {
+    const entry = new MicroServiceAuditEntry({
+      ...fields,
+      id: 3,
+      performedByName: "Ada",
+    });
+
+    expect(entry).toMatchObject({
+      id: 3,
+      serviceName: "variamos_ms_notifications",
+      actionType: "CONFIG_UPDATE",
+      performedBy: "admin@example.com",
+      performedByName: "Ada",
+    });
+  });
+});
