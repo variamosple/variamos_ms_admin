@@ -1,4 +1,4 @@
-import type { Response } from "express";
+import type { RequestHandler, Response } from "express";
 import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
@@ -26,9 +26,12 @@ export const toId = (value: unknown): number | null => {
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 };
 
-/** An account id (a uuid) in lower case, or null. */
-export const toUserId = (value: unknown): string | null =>
+/** A uuid in lower case, or null. */
+export const toUuid = (value: unknown): string | null =>
   typeof value === "string" && UUID.test(value) ? value.toLowerCase() : null;
+
+/** An account id (a uuid) in lower case, or null. */
+export const toUserId = (value: unknown): string | null => toUuid(value);
 
 /** Answers 400 INVALID_INPUT with the reason. */
 export const refuseInput = (
@@ -52,3 +55,21 @@ export const refuseId = (
   transactionId: string,
   name: string,
 ): void => refuseInput(res, transactionId, `${name} is not a valid id.`);
+
+/**
+ * Reads the :id of a route before its handler: 400 when the reader cannot
+ * read it, otherwise the handler gets the value read. Without it, a
+ * malformed id reached PostgreSQL and answered 500 (bug routes, EV-94 V3c).
+ */
+export const routeIdOf =
+  (
+    read: (value: unknown) => number | string | null,
+    name: string,
+    transactionId: string,
+  ): RequestHandler<{ id: string }> =>
+  (req, res, next) => {
+    const id = read(req.params.id);
+    if (id === null) return refuseId(res, transactionId, name);
+    req.params.id = String(id);
+    next();
+  };

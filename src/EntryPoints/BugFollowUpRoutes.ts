@@ -22,6 +22,7 @@ import {
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import { checkedBody, validBody } from "./requestBody.js";
+import { routeIdOf, toId, toUuid } from "./routeIds.js";
 
 const queryHistory =
   (bugQueryUseCase: BugQueryUseCase): RequestHandler<{ id: string }> =>
@@ -267,6 +268,7 @@ export function addBugFollowUpRoutes(
     "/:id/history",
     authMiddleware,
     hasPermissions(["bugs::query"]),
+    routeIdOf(toUuid, "bugId", "queryHistory"),
     queryHistory(bugQueryUseCase),
   );
 
@@ -275,6 +277,7 @@ export function addBugFollowUpRoutes(
     "/:id/status",
     authMiddleware,
     hasPermissions(["bugs::update"]),
+    routeIdOf(toUuid, "bugId", "updateStatus"),
     validBody(bugStatusBody, "updateStatus"),
     updateStatus(bugLifecycleUseCase),
   );
@@ -284,6 +287,7 @@ export function addBugFollowUpRoutes(
     "/:id/restore",
     authMiddleware,
     hasPermissions(["bugs::update"]),
+    routeIdOf(toUuid, "bugId", "restoreBug"),
     restoreBug(bugLifecycleUseCase),
   );
 
@@ -292,6 +296,7 @@ export function addBugFollowUpRoutes(
     "/:id/reject",
     authMiddleware,
     hasPermissions(["bugs::update"]),
+    routeIdOf(toUuid, "bugId", "rejectBug"),
     rejectBug(bugLifecycleUseCase),
   );
 
@@ -308,6 +313,7 @@ export function addBugFollowUpRoutes(
     "/:id/attachments",
     authMiddleware,
     hasPermissions(["bugs::update"]),
+    routeIdOf(toUuid, "bugId", "addAttachment"),
     acceptSingleFile(upload, "addAttachment"),
     addAttachment(bugAttachmentUseCase),
   );
@@ -317,6 +323,7 @@ export function addBugFollowUpRoutes(
     "/attachments/:id",
     authMiddleware,
     hasPermissions(["bugs::update"]),
+    routeIdOf(toId, "attachmentId", "deleteAttachment"),
     deleteAttachment(bugAttachmentUseCase),
   );
 
@@ -325,6 +332,7 @@ export function addBugFollowUpRoutes(
     "/:id/notes",
     authMiddleware,
     hasPermissions(["bugs::update"]),
+    routeIdOf(toUuid, "bugId", "createBugNote"),
     validBody(bugNoteBody, "createBugNote"),
     createBugNote(bugAttachmentUseCase),
   );
@@ -334,6 +342,7 @@ export function addBugFollowUpRoutes(
     "/:id/notes",
     authMiddleware,
     hasPermissions(["bugs::query"]),
+    routeIdOf(toUuid, "bugId", "queryBugNotes"),
     queryBugNotes(bugQueryUseCase),
   );
 }

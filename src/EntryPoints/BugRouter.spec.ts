@@ -265,14 +265,17 @@ describe("BugRouter HTTP Integration Tests", () => {
       );
 
       const res = await request(app)
-        .put("/bugs/b1/assignees")
+        .put("/bugs/7a9e2c4b-1d3f-4a6b-8c5e-0f1a2b3c4d5e/assignees")
         .send({ userIds: ["admin-7"] });
 
       expect(res.status).toBe(200);
       expect(res.body.data).toEqual([{ id: "admin-7", name: "Ana" }]);
       expect(mockBugAssignmentUseCase.setAssignees).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: { bugId: "b1", userIds: ["admin-7"] },
+          data: {
+            bugId: "7a9e2c4b-1d3f-4a6b-8c5e-0f1a2b3c4d5e",
+            userIds: ["admin-7"],
+          },
           actorId: "admin-123",
         }),
       );
@@ -287,7 +290,9 @@ describe("BugRouter HTTP Integration Tests", () => {
     ])(
       "refuses %j without calling the use case (DOC-26)",
       async (body, field) => {
-        const res = await request(app).put("/bugs/b1/assignees").send(body);
+        const res = await request(app)
+          .put("/bugs/7a9e2c4b-1d3f-4a6b-8c5e-0f1a2b3c4d5e/assignees")
+          .send(body);
 
         expect(res.status).toBe(400);
         expect(res.body.message).toBe(`The field "${field}" is invalid.`);
@@ -304,7 +309,7 @@ describe("BugRouter HTTP Integration Tests", () => {
       );
 
       const res = await request(app)
-        .put("/bugs/b1/assignees")
+        .put("/bugs/7a9e2c4b-1d3f-4a6b-8c5e-0f1a2b3c4d5e/assignees")
         .send({ userIds: [] });
 
       expect(res.status).toBe(404);
@@ -315,7 +320,7 @@ describe("BugRouter HTTP Integration Tests", () => {
     it("should fetch local inbox bugs successfully", async () => {
       const localBugs = [
         Bug.builder()
-          .setId("local-1")
+          .setId("4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c")
           .setTitle("Local Bug 1")
           .setStatus("pending")
           .build(),
@@ -329,7 +334,7 @@ describe("BugRouter HTTP Integration Tests", () => {
         .query({ status: "pending" });
 
       expect(res.status).toBe(200);
-      expect(res.body.data[0].id).toBe("local-1");
+      expect(res.body.data[0].id).toBe("4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c");
       expect(mockBugQueryUseCase.queryLocalBugs).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionId: "queryLocalBugs",
@@ -341,21 +346,26 @@ describe("BugRouter HTTP Integration Tests", () => {
   describe("POST /bugs/:id/reject", () => {
     it("should successfully reject a local bug", async () => {
       const rejectedBug = Bug.builder()
-        .setId("local-1")
+        .setId("4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c")
         .setStatus("rejected")
         .build();
       mockBugLifecycleUseCase.rejectBug.mockResolvedValue(
         new ResponseModel<Bug>("tx-id").withResponse(rejectedBug),
       );
 
-      const res = await request(app).post("/bugs/local-1/reject").send();
+      const res = await request(app)
+        .post("/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/reject")
+        .send();
 
       expect(res.status).toBe(200);
       expect(res.body.data.status).toBe("rejected");
       expect(mockBugLifecycleUseCase.rejectBug).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionId: "rejectBug",
-          data: { id: "local-1", adminId: "admin-123" },
+          data: {
+            id: "4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c",
+            adminId: "admin-123",
+          },
           actorId: "admin-123",
         }),
       );
@@ -369,7 +379,9 @@ describe("BugRouter HTTP Integration Tests", () => {
         ),
       );
 
-      const res = await request(app).post("/bugs/missing/reject").send();
+      const res = await request(app)
+        .post("/bugs/00000000-0000-4000-8000-000000000000/reject")
+        .send();
 
       expect(res.status).toBe(404);
       expect(res.body.message).toBe("Local bug not found.");
@@ -379,21 +391,26 @@ describe("BugRouter HTTP Integration Tests", () => {
   describe("POST /bugs/:id/restore", () => {
     it("should successfully restore a bug", async () => {
       const restoredBug = Bug.builder()
-        .setId("local-1")
+        .setId("4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c")
         .setStatus("pending")
         .build();
       mockBugLifecycleUseCase.restoreBug.mockResolvedValue(
         new ResponseModel<Bug>("tx-id").withResponse(restoredBug),
       );
 
-      const res = await request(app).post("/bugs/local-1/restore").send();
+      const res = await request(app)
+        .post("/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/restore")
+        .send();
 
       expect(res.status).toBe(200);
       expect(res.body.data.status).toBe("pending");
       expect(mockBugLifecycleUseCase.restoreBug).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionId: "restoreBug",
-          data: { id: "local-1", adminId: "admin-123" },
+          data: {
+            id: "4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c",
+            adminId: "admin-123",
+          },
           actorId: "admin-123",
         }),
       );
@@ -568,13 +585,15 @@ describe("BugRouter HTTP Integration Tests", () => {
         new ResponseModel<BugStatusLog[]>("tx-id").withResponse([]),
       );
 
-      const res = await request(app).get("/bugs/local-1/history");
+      const res = await request(app).get(
+        "/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/history",
+      );
 
       expect(res.status).toBe(200);
       expect(mockBugQueryUseCase.queryHistory).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionId: "queryHistory",
-          data: "local-1",
+          data: "4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c",
         }),
       );
     });
@@ -584,7 +603,9 @@ describe("BugRouter HTTP Integration Tests", () => {
         new Error("DB Query Timeout"),
       );
 
-      const res = await request(app).get("/bugs/local-1/history");
+      const res = await request(app).get(
+        "/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/history",
+      );
 
       expect(res.status).toBe(500);
       expect(res.body).toMatchObject({
@@ -598,21 +619,23 @@ describe("BugRouter HTTP Integration Tests", () => {
   describe("POST /bugs/:id/status", () => {
     it("should successfully update bug status", async () => {
       const updatedBug = Bug.builder()
-        .setId("local-1")
+        .setId("4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c")
         .setStatus("closed")
         .build();
       mockBugLifecycleUseCase.updateStatus.mockResolvedValue(
         new ResponseModel<Bug>("tx-id").withResponse(updatedBug),
       );
 
-      const res = await request(app).post("/bugs/local-1/status").send({
-        status: "closed",
-        comment: "Issue resolved.",
-        title: "New Title",
-        description: "New Desc",
-        category: "Editor",
-        githubRepo: "VariaMos/VariaMosAdmin",
-      });
+      const res = await request(app)
+        .post("/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/status")
+        .send({
+          status: "closed",
+          comment: "Issue resolved.",
+          title: "New Title",
+          description: "New Desc",
+          category: "Editor",
+          githubRepo: "VariaMos/VariaMosAdmin",
+        });
 
       expect(res.status).toBe(200);
       expect(res.body.data.status).toBe("closed");
@@ -620,7 +643,7 @@ describe("BugRouter HTTP Integration Tests", () => {
         expect.objectContaining({
           transactionId: "updateStatus",
           data: {
-            id: "local-1",
+            id: "4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c",
             status: "closed",
             comment: "Issue resolved.",
             adminId: "admin-123",
@@ -637,12 +660,12 @@ describe("BugRouter HTTP Integration Tests", () => {
     it("passes a critical severity and the component on approval", async () => {
       mockBugLifecycleUseCase.updateStatus.mockResolvedValue(
         new ResponseModel<Bug>("tx-id").withResponse(
-          Bug.builder().setId("local-1").build(),
+          Bug.builder().setId("4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c").build(),
         ),
       );
 
       await request(app)
-        .post("/bugs/local-1/status")
+        .post("/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/status")
         .send({ status: "open", priority: "critical", component: "model" });
 
       expect(mockBugLifecycleUseCase.updateStatus).toHaveBeenCalledWith(
@@ -661,7 +684,7 @@ describe("BugRouter HTTP Integration Tests", () => {
       );
 
       const res = await request(app)
-        .post("/bugs/local-1/status")
+        .post("/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/status")
         .send({ status: "closed" });
 
       expect(res.status).toBe(500);
@@ -679,7 +702,9 @@ describe("BugRouter HTTP Integration Tests", () => {
         new Error("Reject exception"),
       );
 
-      const res = await request(app).post("/bugs/local-1/reject").send();
+      const res = await request(app)
+        .post("/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/reject")
+        .send();
 
       expect(res.status).toBe(500);
       expect(res.body).toMatchObject({
@@ -696,7 +721,9 @@ describe("BugRouter HTTP Integration Tests", () => {
         new Error("Restore exception"),
       );
 
-      const res = await request(app).post("/bugs/local-1/restore").send();
+      const res = await request(app)
+        .post("/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/restore")
+        .send();
 
       expect(res.status).toBe(500);
       expect(res.body).toMatchObject({
@@ -1097,13 +1124,13 @@ describe("BugRouter HTTP Integration Tests", () => {
               .setId(1)
               .setFilePath("/uploads/test-image.png")
               .setFileType("image/png")
-              .setBugId("local-1")
+              .setBugId("4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c")
               .build(),
           ),
         );
 
         const res = await request(app)
-          .post("/bugs/local-1/attachments")
+          .post("/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/attachments")
           .attach("file", Buffer.from("fake png"), "test-image.png");
 
         expect(res.status).toBe(201);
@@ -1113,7 +1140,7 @@ describe("BugRouter HTTP Integration Tests", () => {
             transactionId: "addAttachment",
             actorId: "admin-123",
             data: expect.objectContaining({
-              bugId: "local-1",
+              bugId: "4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c",
               file: expect.objectContaining({
                 originalName: "test-image.png",
               }),
@@ -1128,7 +1155,7 @@ describe("BugRouter HTTP Integration Tests", () => {
         );
 
         const res = await request(app)
-          .post("/bugs/local-1/attachments")
+          .post("/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/attachments")
           .attach("file", Buffer.from("fake png"), "test-image.png");
 
         expect(res.status).toBe(500);
@@ -1140,7 +1167,9 @@ describe("BugRouter HTTP Integration Tests", () => {
       });
 
       it("should return 400 when no file is attached", async () => {
-        const res = await request(app).post("/bugs/local-1/attachments").send();
+        const res = await request(app)
+          .post("/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/attachments")
+          .send();
 
         expect(res.status).toBe(400);
         expect(res.body).toMatchObject({
@@ -1192,7 +1221,7 @@ describe("BugRouter HTTP Integration Tests", () => {
           new ResponseModel<BugNote>("tx-id").withResponse(
             BugNote.builder()
               .setId(10)
-              .setBugId("local-1")
+              .setBugId("4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c")
               .setBody("Hello note")
               .setAuthorId("admin-123")
               .build(),
@@ -1200,7 +1229,7 @@ describe("BugRouter HTTP Integration Tests", () => {
         );
 
         const res = await request(app)
-          .post("/bugs/local-1/notes")
+          .post("/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/notes")
           .send({ body: "Hello note" });
 
         expect(res.status).toBe(201);
@@ -1210,7 +1239,7 @@ describe("BugRouter HTTP Integration Tests", () => {
             transactionId: "createBugNote",
             actorId: "admin-123",
             data: {
-              bugId: "local-1",
+              bugId: "4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c",
               body: "Hello note",
               authorId: "admin-123",
             },
@@ -1224,7 +1253,7 @@ describe("BugRouter HTTP Integration Tests", () => {
         );
 
         const res = await request(app)
-          .post("/bugs/local-1/notes")
+          .post("/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/notes")
           .send({ body: "Hello note" });
 
         expect(res.status).toBe(500);
@@ -1244,7 +1273,9 @@ describe("BugRouter HTTP Integration Tests", () => {
           ]),
         );
 
-        const res = await request(app).get("/bugs/local-1/notes");
+        const res = await request(app).get(
+          "/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/notes",
+        );
 
         expect(res.status).toBe(200);
         expect(res.body.data).toHaveLength(1);
@@ -1252,7 +1283,7 @@ describe("BugRouter HTTP Integration Tests", () => {
         expect(mockBugQueryUseCase.queryNotes).toHaveBeenCalledWith(
           expect.objectContaining({
             transactionId: "queryBugNotes",
-            data: "local-1",
+            data: "4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c",
           }),
         );
       });
@@ -1261,7 +1292,9 @@ describe("BugRouter HTTP Integration Tests", () => {
         mockBugQueryUseCase.queryNotes.mockRejectedValue(
           new Error("Notes query failed"),
         );
-        const res = await request(app).get("/bugs/local-1/notes");
+        const res = await request(app).get(
+          "/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/notes",
+        );
 
         expect(res.status).toBe(500);
         expect(res.body).toMatchObject({
@@ -1314,7 +1347,7 @@ describe("BugRouter upload limits and anonymous files", () => {
     );
     mockBugSubmissionUseCase.createBug.mockResolvedValue(
       new ResponseModel<Bug>("tx-id").withResponse(
-        Bug.builder().setId("local-1").build(),
+        Bug.builder().setId("4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c").build(),
       ),
     );
   });
@@ -1491,7 +1524,7 @@ describe("BugRouter upload limits and anonymous files", () => {
 
   it("should answer 413 on the attachments route for a file over the limit", async () => {
     const res = await request(limitedApp)
-      .post("/bugs/local-1/attachments")
+      .post("/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/attachments")
       .attach("file", Buffer.alloc(MAX_ATTACHMENT_SIZE_BYTES + 1), "big.log");
 
     expect(res.status).toBe(413);
@@ -1507,9 +1540,81 @@ describe("BugRouter upload limits and anonymous files", () => {
     );
 
     const res = await request(limitedApp)
-      .post("/bugs/local-1/attachments")
+      .post("/bugs/4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c/attachments")
       .attach("file", Buffer.from("<html></html>"), "page.png");
 
     expect(res.status).toBe(400);
+  });
+});
+
+// A malformed id reached PostgreSQL and answered 500 (EV-94 V3c): each bug
+// route now reads its id first, as the other routes do
+describe("bug routes with a malformed id", () => {
+  const ANY_BUG = "4c1f8a2e-6b3d-4e5f-9a7c-1d2e3f4a5b6c";
+  const useCases = [
+    mockBugQueryUseCase,
+    mockBugLifecycleUseCase,
+    mockBugAttachmentUseCase,
+    mockBugAssignmentUseCase,
+  ];
+  const calledUseCases = () =>
+    useCases.flatMap((useCase) =>
+      Object.values(useCase).filter(
+        (method) => vi.isMockFunction(method) && method.mock.calls.length > 0,
+      ),
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    ["get", "/bugs/not-a-uuid/history", "bugId"],
+    ["post", "/bugs/not-a-uuid/status", "bugId"],
+    ["post", "/bugs/not-a-uuid/restore", "bugId"],
+    ["post", "/bugs/not-a-uuid/reject", "bugId"],
+    ["post", `/bugs/${ANY_BUG.slice(0, -1)}/attachments`, "bugId"],
+    ["post", "/bugs/1/notes", "bugId"],
+    ["get", `/bugs/{${ANY_BUG}}/notes`, "bugId"],
+    ["put", "/bugs/not-a-uuid/assignees", "bugId"],
+    ["delete", "/bugs/attachments/3.5", "attachmentId"],
+  ] as const)(
+    "%s %s answers 400 without a use case",
+    async (method, path, name) => {
+      const res = await request(app)[method](path).send({});
+
+      expect(res.status).toBe(400);
+      expect(res.body.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+      expect(res.body.message).toBe(`${name} is not a valid id.`);
+      expect(calledUseCases()).toEqual([]);
+    },
+  );
+
+  it("reads a bug id in capitals as the same bug", async () => {
+    mockBugQueryUseCase.queryHistory.mockResolvedValue(
+      new ResponseModel<BugStatusLog[]>("tx-id").withResponse([]),
+    );
+
+    const res = await request(app).get(
+      `/bugs/${ANY_BUG.toUpperCase()}/history`,
+    );
+
+    expect(res.status).toBe(200);
+    expect(mockBugQueryUseCase.queryHistory).toHaveBeenCalledWith(
+      expect.objectContaining({ data: ANY_BUG }),
+    );
+  });
+
+  it("reads an attachment id written with leading zeros as its number", async () => {
+    mockBugAttachmentUseCase.deleteAttachment.mockResolvedValue(
+      new ResponseModel<void>("tx-id"),
+    );
+
+    const res = await request(app).delete("/bugs/attachments/007");
+
+    expect(res.status).toBe(200);
+    expect(mockBugAttachmentUseCase.deleteAttachment).toHaveBeenCalledWith(
+      expect.objectContaining({ data: "7" }),
+    );
   });
 });
