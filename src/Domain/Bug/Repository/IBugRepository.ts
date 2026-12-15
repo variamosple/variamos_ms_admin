@@ -74,14 +74,6 @@ export interface IBugRepository {
       logComment: string;
     }>,
   ): Promise<ResponseModel<Bug>>;
-  createLog(
-    request: RequestModel<{
-      action: string;
-      comment: string;
-      bugId: string;
-      operatorId?: string;
-    }>,
-  ): Promise<ResponseModel<void>>;
   createBug(
     request: RequestModel<{
       title: string;

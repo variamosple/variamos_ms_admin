@@ -175,37 +175,6 @@ export class BugRepositoryImpl implements IBugRepository {
     return response;
   }
 
-  public async createLog(
-    request: RequestModel<{
-      action: string;
-      comment: string;
-      bugId: string;
-      operatorId?: string;
-    }>,
-  ): Promise<ResponseModel<void>> {
-    const response = new ResponseModel<void>(request.transactionId);
-    try {
-      const data = request.data;
-      if (!data) {
-        return response.withError(
-          DomainErrorCodes.INVALID_INPUT,
-          "Log data is required.",
-        );
-      }
-      const { action, comment, bugId, operatorId } = data;
-      await BugLogModel.create({
-        action,
-        comment,
-        bugId,
-        operatorId: operatorId || undefined,
-      });
-    } catch (error) {
-      logger.err(error);
-      response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
-    }
-    return response;
-  }
-
   public async createBug(
     request: RequestModel<{
       title: string;
