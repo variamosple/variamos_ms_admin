@@ -65,6 +65,11 @@ describe("administration request bodies (EV-97 lot 6b)", () => {
     ["permission id as digits", rolePermissionBody, { permissionId: "2" }],
     ["role id", userRoleBody, { userId: "u-1", roleId: 4 }],
     ["visit", visitBody, { pageId: "dashboard" }],
+    [
+      "visit of a page id of 48 characters",
+      visitBody,
+      { pageId: "p".repeat(48) },
+    ],
   ])("accepts the %s body", (_name, schema, body) => {
     expect(accepts(schema, body)).toBe(true);
   });
@@ -120,6 +125,7 @@ describe("administration request bodies (EV-97 lot 6b)", () => {
     ["a decimal id", userRoleBody, { roleId: 1.5 }],
     ["an id with other characters", userRoleBody, { roleId: "4 OR 1=1" }],
     ["a page id that is not text", visitBody, { pageId: 7 }],
+    ["a page id over 48 characters", visitBody, { pageId: "p".repeat(49) }],
   ])("refuses %s", (_name, schema, body) => {
     expect(accepts(schema, body)).toBe(false);
   });

@@ -43,7 +43,10 @@ export class CountriesRepositoryImpl
     const response = new ResponseModel<Country[]>(request.transactionId);
 
     try {
-      response.data = await CountryModel.findAll().then((result) =>
+      // By code: the heap gives no order, and the list feeds a choice
+      response.data = await CountryModel.findAll({
+        order: [["code", "ASC"]],
+      }).then((result) =>
         result.map(({ code, name, latitude, longitude, code3 }) =>
           Country.builder()
             .setCode(code)

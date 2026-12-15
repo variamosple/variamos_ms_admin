@@ -12,6 +12,8 @@ import type {
 import { likeOf } from "../likeOf.js";
 import { RoleModel } from "../Role/Role.js";
 import { UserModel } from "../User/User.js";
+// Declares the accounts of a role ("users"), whatever was loaded before
+import "../User/UserRole.js";
 
 const rowsOf = ({ pageNumber, pageSize }: RecipientPage) => ({
   limit: pageSize,

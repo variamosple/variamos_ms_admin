@@ -35,6 +35,9 @@ vi.mock("#src/DataProviders/User/User.js", () => ({
   },
 }));
 
+// The associations of the real models: the models above are simulated
+vi.mock("#src/DataProviders/User/UserRole.js", () => ({}));
+
 vi.mock("#src/DataProviders/Role/Role.js", () => ({
   RoleModel: {
     findAll: vi.fn(),
