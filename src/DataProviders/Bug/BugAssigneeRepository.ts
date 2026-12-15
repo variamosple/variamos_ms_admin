@@ -1,4 +1,4 @@
-import { QueryTypes } from "sequelize";
+import { ForeignKeyConstraintError, QueryTypes } from "sequelize";
 import logger from "#src/common/logger.js";
 import type { BugUserRef } from "#src/Domain/Bug/Entity/Bug.js";
 import type { IBugAssigneeRepository } from "#src/Domain/Bug/Repository/IBugAssigneeRepository.js";
@@ -28,7 +28,15 @@ export class BugAssigneeRepositoryImpl implements IBugAssigneeRepository {
         );
       }
       const { bugId, userIds, assignedBy } = data;
-      await VARIAMOS_ORM.transaction(async (transaction) => {
+      const found = await VARIAMOS_ORM.transaction(async (transaction) => {
+        // One list at a time for a bug: without the lock, two lists saved at
+        // once each removed only the rows it saw, and both were kept
+        const bugs = await VARIAMOS_ORM.query(
+          `SELECT id FROM ${DB_SCHEMA}.bugs WHERE id = :bugId
+             FOR NO KEY UPDATE`,
+          { replacements: { bugId }, type: QueryTypes.SELECT, transaction },
+        );
+        if (bugs.length === 0) return false;
         await VARIAMOS_ORM.query(
           userIds.length > 0
             ? `DELETE FROM ${DB_SCHEMA}.bug_assignees
@@ -47,9 +55,23 @@ export class BugAssigneeRepositoryImpl implements IBugAssigneeRepository {
             },
           );
         }
+        return true;
       });
+      if (!found) {
+        return response.withError(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          "Bug not found.",
+        );
+      }
       response.data = (await assigneesOf([bugId])).get(bugId) ?? [];
     } catch (error) {
+      // An account removed since it was checked: nothing is changed
+      if (error instanceof ForeignKeyConstraintError) {
+        return response.withError(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          "This account does not exist.",
+        );
+      }
       logger.err(error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }

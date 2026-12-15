@@ -61,8 +61,10 @@ describe("bug assignees repositories", () => {
     });
 
     it("removes every assignee for an empty list", async () => {
-      query.mockImplementation((async (sql: string) =>
-        sql.includes("SELECT") ? [] : [[], 0]) as never);
+      query.mockImplementation((async (sql: string) => {
+        if (sql.includes("FOR NO KEY UPDATE")) return [{ id: "b1" }];
+        return sql.includes("SELECT") ? [] : [[], 0];
+      }) as never);
 
       const res = await save([]);
 

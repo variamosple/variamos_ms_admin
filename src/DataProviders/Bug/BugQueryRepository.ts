@@ -223,7 +223,11 @@ export class BugQueryRepositoryImpl implements IBugQueryRepository {
             attributes: ["id", "name"],
           },
         ],
-        order: [["createdAt", "ASC"]],
+        // The id keeps changes made at the same time in their order
+        order: [
+          ["createdAt", "ASC"],
+          ["id", "ASC"],
+        ],
       });
 
       response.data = logs.map((l) => {
