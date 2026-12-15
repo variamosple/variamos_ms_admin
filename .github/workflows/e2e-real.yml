@@ -52,6 +52,6 @@ jobs:
   # here at each change of the real e2e
   real-e2e:
     name: VariaMosAdmin
-    uses: variamosple/VariaMosAdmin/.github/workflows/e2e.yml@ci/e2e-real-dispatch-call-nightly
+    uses: variamosple/VariaMosAdmin/.github/workflows/e2e.yml@main
     with:
       admin_ref: ${{ github.event.pull_request.head.sha || github.sha }}
