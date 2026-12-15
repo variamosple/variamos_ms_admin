@@ -101,6 +101,7 @@ describe("BugAttachmentUseCase", () => {
             filePath: "/uploads/file.png",
             fileType: "image/png",
             bugId: "bug-123",
+            maxPerBug: MAX_ATTACHMENTS_PER_BUG,
           },
         }),
       );

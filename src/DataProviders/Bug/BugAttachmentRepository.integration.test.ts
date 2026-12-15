@@ -66,7 +66,12 @@ describe.skipIf(!url)("BugAttachmentRepositoryImpl on PostgreSQL", () => {
 
   const attach = (bugId: string, filePath = "/uploads/a.png") =>
     attachments.createAttachment(
-      new RequestModel("tx", { filePath, fileType: "image/png", bugId }),
+      new RequestModel("tx", {
+        filePath,
+        fileType: "image/png",
+        bugId,
+        maxPerBug: MAX_ATTACHMENTS_PER_BUG,
+      }),
     );
 
   const pathsOf = async (bugId: string) =>
@@ -248,6 +253,46 @@ describe.skipIf(!url)("BugAttachmentRepositoryImpl on PostgreSQL", () => {
       expect(refused.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
       expect(await pathsOf(bug)).toHaveLength(MAX_ATTACHMENTS_PER_BUG);
       expect(saved).toBe(1);
+    });
+
+    it("let one of two files sent at once on a bug with 9 pass, and remove the other's file", async () => {
+      const bug = await insertBug();
+      for (let i = 0; i < MAX_ATTACHMENTS_PER_BUG - 1; i++) {
+        await attach(bug, `/uploads/old-${i}.png`);
+      }
+
+      const answers = await Promise.all([upload(bug), upload(bug)]);
+
+      expect(answers.filter((a) => a.errorCode === undefined)).toHaveLength(1);
+      expect(answers.map((a) => a.errorCode)).toContain(
+        DomainErrorCodes.INVALID_INPUT,
+      );
+      expect(await pathsOf(bug)).toHaveLength(MAX_ATTACHMENTS_PER_BUG);
+      // Both files were stored before the count: the refused one is removed
+      expect(saved).toBe(2);
+      expect(deletedFiles).toHaveLength(1);
+      expect(await pathsOf(bug)).not.toContain(deletedFiles[0]);
+    });
+
+    it("are counted by the repository under the lock of the bug", async () => {
+      const bug = await insertBug();
+      const other = await insertBug();
+      for (let i = 0; i < MAX_ATTACHMENTS_PER_BUG - 2; i++) {
+        await attach(bug, `/uploads/old-${i}.png`);
+      }
+
+      const answers = await Promise.all(
+        ["a", "b", "c", "d"].map((n) => attach(bug, `/uploads/${n}.png`)),
+      );
+      const elsewhere = await attach(other, "/uploads/other.png");
+
+      expect(answers.filter((a) => a.errorCode === undefined)).toHaveLength(2);
+      expect(
+        answers.filter((a) => a.errorCode === DomainErrorCodes.INVALID_INPUT),
+      ).toHaveLength(2);
+      expect(await pathsOf(bug)).toHaveLength(MAX_ATTACHMENTS_PER_BUG);
+      // The files of one bug do not count for another
+      expect(elsewhere.errorCode).toBeUndefined();
     });
 
     it("refuse a file on a rejected bug", async () => {
