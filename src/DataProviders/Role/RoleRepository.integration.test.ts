@@ -153,6 +153,42 @@ describe.skipIf(!url)("RoleRepositoryImpl on PostgreSQL", () => {
     });
   });
 
+  describe("a name stored outside the rule of roles", () => {
+    it("is listed as stored and flagged, and the other roles still are", async () => {
+      // Written by hand in the database: the API refuses such a name
+      const [admin, odd, student] = await addRoles(
+        "Admin",
+        "Student_x",
+        "Student",
+      );
+
+      const response = await roles.queryRoles(
+        new RequestModel("tx", new RoleFilter({ name: "" })),
+      );
+
+      expect(response.errorCode).toBeUndefined();
+      expect(response.data).toEqual([
+        { id: admin, name: "Admin", nameValid: true },
+        { id: student, name: "Student", nameValid: true },
+        { id: odd, name: "Student_x", nameValid: false },
+      ]);
+      expect(response.totalCount).toBe(3);
+    });
+
+    it("opens the role, which can then be renamed under the rule", async () => {
+      const [odd = 0] = await addRoles("Student_x");
+
+      expect(
+        (await roles.queryById(new RequestModel("tx", String(odd)))).data,
+      ).toEqual({ id: odd, name: "Student_x", nameValid: false });
+
+      await roles.updateRole(new RequestModel("tx", new Role(odd, "Student")));
+      expect(
+        (await roles.queryById(new RequestModel("tx", String(odd)))).data,
+      ).toEqual({ id: odd, name: "Student", nameValid: true });
+    });
+  });
+
   describe("a deletion", () => {
     let kept: number;
     let removed: number;
@@ -289,6 +325,6 @@ describe.skipIf(!url)("RoleRepositoryImpl on PostgreSQL", () => {
     expect(created?.id).toEqual(expect.any(Number));
     expect(
       (await roles.queryById(new RequestModel("tx", String(created?.id)))).data,
-    ).toEqual(new Role(created?.id ?? null, "Tutor"));
+    ).toEqual({ id: created?.id, name: "Tutor", nameValid: true });
   });
 });

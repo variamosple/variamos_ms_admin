@@ -3,6 +3,7 @@ import { withJournal } from "#src/Domain/Activity/withJournal.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import type { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import type { Role } from "#src/Domain/Role/Entity/Role.js";
+import type { RoleListItem } from "#src/Domain/Role/Entity/RoleListItem.js";
 import type { UserRole } from "../Entity/UserRole.js";
 import type { UserRoleFilter } from "../Entity/UserRoleFilter.js";
 import type { IUserRoleRepository } from "../Repository/IUserRoleRepository.js";
@@ -15,7 +16,7 @@ export class UserRoleUseCase {
 
   public async queryUserRoles(
     request: RequestModel<UserRoleFilter>,
-  ): Promise<ResponseModel<Role[]>> {
+  ): Promise<ResponseModel<RoleListItem[]>> {
     return await this.userRoleRepository.queryUserRoles(request);
   }
 
