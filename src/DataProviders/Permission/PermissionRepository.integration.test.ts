@@ -160,6 +160,24 @@ describe.skipIf(!url)("PermissionRepositoryImpl on PostgreSQL", () => {
       });
     });
 
+    it("is given to one permission only by simultaneous creations (0046)", async () => {
+      const create = () =>
+        permissions.createPermission(
+          new RequestModel("tx", new Permission(null, "admin::bugs::update")),
+        );
+
+      const answers = await Promise.all([create(), create(), create()]);
+
+      expect(
+        answers
+          .map(({ errorCode }) => errorCode ?? "created")
+          .sort((a, b) => a.localeCompare(b)),
+      ).toEqual(["created", "DUPLICATE_ENTITY", "DUPLICATE_ENTITY"]);
+      expect(await listed({ name: "bugs::update" })).toMatchObject({
+        total: 1,
+      });
+    });
+
     it("may be kept by its own permission", async () => {
       const response = await permissions.updatePermission(
         new RequestModel("tx", new Permission(7, "admin::users::query")),

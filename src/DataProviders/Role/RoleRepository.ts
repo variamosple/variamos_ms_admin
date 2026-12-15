@@ -1,4 +1,4 @@
-import { Op, type WhereOptions } from "sequelize";
+import { Op, UniqueConstraintError, type WhereOptions } from "sequelize";
 import logger from "#src/common/logger.js";
 import type { IAccessHierarchyRepository } from "#src/Domain/AccessControl/IAccessHierarchyRepository.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
@@ -18,6 +18,9 @@ import { UserRoleModel } from "../User/UserRole.js";
 import { type RoleAttributes, RoleModel } from "./Role.js";
 import { RolePermissionModel } from "./RolePermission.js";
 import { listedRole } from "./roleRows.js";
+
+// The unique index role_name_key refuses a second role of one name (0046)
+const TAKEN = "A role of this name already exists.";
 
 export class RoleRepositoryImpl
   implements IRoleRepository, IGuestRoleRepository
@@ -91,6 +94,9 @@ export class RoleRepositoryImpl
 
       response.data = new Role(newRole.id, newRole.name);
     } catch (error) {
+      if (error instanceof UniqueConstraintError) {
+        return response.withError(DomainErrorCodes.DUPLICATE_ENTITY, TAKEN);
+      }
       logger.err("Error in createRole:");
       logger.err(error);
       response.withError(
@@ -211,6 +217,9 @@ export class RoleRepositoryImpl
 
       response.data = data;
     } catch (error) {
+      if (error instanceof UniqueConstraintError) {
+        return response.withError(DomainErrorCodes.DUPLICATE_ENTITY, TAKEN);
+      }
       logger.err("Error in updateRole:");
       logger.err(error);
       response.withError(

@@ -48,6 +48,7 @@ import { userSessionCutoff } from "./0042-user-session-cutoff.js";
 import { serviceActionsByAccount } from "./0043-service-actions-by-account.js";
 import { routePermissions } from "./0044-route-permissions.js";
 import { signUpRolesFromKey } from "./0045-sign-up-roles-from-key.js";
+import { roleAndPermissionUniqueNames } from "./0046-role-permission-unique-names.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 
 // Applied in order at start-up, each one once; append new migrations here
@@ -97,6 +98,7 @@ export const ADMIN_MIGRATIONS: SchemaMigration[] = [
   serviceActionsByAccount,
   routePermissions,
   signUpRolesFromKey,
+  roleAndPermissionUniqueNames,
 ];
 
 // The schema is shared with other services: a name of our own

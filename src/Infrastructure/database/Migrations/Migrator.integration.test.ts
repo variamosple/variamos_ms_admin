@@ -688,7 +688,8 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     await migrate("t14_perm");
 
     expect(await checkOf("t14_perm")).toEqual([{ validated: true }]);
-    await insertPermission("t14_perm", "admin::notifications::dispatch");
+    // A valid name no migration creates: 0046 keeps one permission per name
+    await insertPermission("t14_perm", "admin::exports::download");
     await expect(insertPermission("t14_perm", "Bugs:update")).rejects.toThrow(
       PERMISSION_NAME_CHECK,
     );
@@ -1148,7 +1149,11 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
       const before = await permissionsOf("t44_prod");
       const assigned = await assignmentsOf("t44_prod");
 
-      await migrate("t44_prod");
+      // Up to 0044: 0046 refuses the duplicate, as its own test shows
+      await migrate(
+        "t44_prod",
+        ADMIN_MIGRATIONS.filter((m) => m.name <= "0044-route-permissions"),
+      );
 
       expect(await permissionsOf("t44_prod")).toEqual(before);
       expect(await assignmentsOf("t44_prod")).toEqual(assigned);

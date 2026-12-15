@@ -1,4 +1,4 @@
-import { Op, type WhereOptions } from "sequelize";
+import { Op, UniqueConstraintError, type WhereOptions } from "sequelize";
 import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
@@ -92,6 +92,10 @@ export class PermissionRepositoryImpl implements IPermissionRepository {
 
       response.data = new Permission(newPermission.id, newPermission.name);
     } catch (error) {
+      // Taken meanwhile by a simultaneous request: permission_name_key (0046)
+      if (error instanceof UniqueConstraintError) {
+        return response.withError(DomainErrorCodes.DUPLICATE_ENTITY, TAKEN);
+      }
       logger.err("Error in createPermission:");
       logger.err(error);
       response.withError(
@@ -195,6 +199,9 @@ export class PermissionRepositoryImpl implements IPermissionRepository {
 
       response.data = data;
     } catch (error) {
+      if (error instanceof UniqueConstraintError) {
+        return response.withError(DomainErrorCodes.DUPLICATE_ENTITY, TAKEN);
+      }
       logger.err("Error in updatePermission:");
       logger.err(error);
       response.withError(
