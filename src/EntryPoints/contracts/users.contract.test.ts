@@ -19,8 +19,8 @@ import type {
   MfaResetUseCase,
 } from "#src/Domain/Mfa/UseCase/MfaResetUseCase.js";
 import { Permission } from "#src/Domain/Permission/Entity/Permission.js";
-import { Role } from "#src/Domain/Role/Entity/Role.js";
 import {
+  type RoleDetailsItem,
   type RoleListItem,
   roleListItemOf,
 } from "#src/Domain/Role/Entity/RoleListItem.js";
@@ -92,6 +92,7 @@ const roleDetailsSchema = z.array(
   z.looseObject({
     id: z.optional(z.number()),
     name: z.string(),
+    nameValid: z.boolean(),
     permissions: z.optional(
       z.array(z.looseObject({ id: z.optional(z.number()), name: z.string() })),
     ),
@@ -271,8 +272,12 @@ describe("Account routes keep the shape VariaMosAdmin reads", () => {
 
   it("GET /v1/users/:id/roles/details", async () => {
     roles.queryUserRolesDetails.mockResolvedValue(
-      new ResponseModel<Role[]>("tx").withResponse([
-        new Role(1, "Admin", [new Permission(4, "users::query")]),
+      new ResponseModel<RoleDetailsItem[]>("tx").withResponse([
+        {
+          ...roleListItemOf({ id: 1, name: "Admin" }),
+          permissions: [new Permission(4, "users::query")],
+        },
+        { ...roleListItemOf({ id: 2, name: "Student_x" }), permissions: [] },
       ]),
     );
 

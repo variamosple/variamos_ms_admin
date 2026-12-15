@@ -44,8 +44,24 @@ const TRANSITIONS: Readonly<Record<string, readonly BugStatus[]>> = {
   closed: ["open"],
 };
 
+/**
+ * The way out of a status stored outside the list (EV-94, read as stored
+ * since REP-2026-12-15-008): to a status of an approved bug only. The inbox
+ * keeps its approval, rejection and purge keep their routes, and an unknown
+ * value never replaces another one.
+ */
+const OUT_OF_AN_UNKNOWN_STATUS: readonly BugStatus[] = [
+  "open",
+  "in_progress",
+  "resolved",
+  "closed",
+];
+
 export const canChangeStatus = (from: string, to: string): boolean =>
-  isOneOf(TRANSITIONS[from] ?? [], to);
+  isOneOf(
+    isBugStatus(from) ? (TRANSITIONS[from] ?? []) : OUT_OF_AN_UNKNOWN_STATUS,
+    to,
+  );
 
 /** Whether the GitHub issue of a bug in this status is open. */
 export const isIssueOpen = (status: string): boolean =>

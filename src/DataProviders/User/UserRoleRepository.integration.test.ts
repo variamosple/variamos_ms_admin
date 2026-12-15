@@ -204,6 +204,44 @@ describe.skipIf(!url)("UserRoleRepositoryImpl on PostgreSQL", () => {
         Student: [],
       });
     });
+
+    it("show a name stored outside the rule of roles, flagged, by name, without failing", async () => {
+      const [teacher = 0, odd = 0] = await addRoles("Teacher", "Student_x");
+      await setup.query(
+        `INSERT INTO "${SCHEMA}".permission (id, name)
+           VALUES (1, 'projects::query'), (2, 'projects::update');
+         INSERT INTO "${SCHEMA}".role_permission (role_id, permission_id)
+           VALUES (${odd}, 2), (${teacher}, 1);`,
+      );
+      await assign("u-ana", teacher, odd);
+
+      const response = await userRoles.queryUserRolesDetails(
+        new RequestModel("tx", new UserRoleFilter("u-ana")),
+      );
+
+      expect(response.errorCode).toBeUndefined();
+      expect(
+        response.data?.map(({ id, name, nameValid, permissions }) => ({
+          id,
+          name,
+          nameValid,
+          permissions: permissions.map(({ name: permission }) => permission),
+        })),
+      ).toEqual([
+        {
+          id: odd,
+          name: "Student_x",
+          nameValid: false,
+          permissions: ["projects::update"],
+        },
+        {
+          id: teacher,
+          name: "Teacher",
+          nameValid: true,
+          permissions: ["projects::query"],
+        },
+      ]);
+    });
   });
 
   describe("an assignment", () => {
