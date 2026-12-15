@@ -1,7 +1,6 @@
 import logger from "#src/common/logger.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { UserFilter } from "#src/Domain/User/Entity/UserFilter.js";
-import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { UserModel } from "./User.js";
 import { UserRepositoryImpl } from "./UserRepository.js";
 
@@ -26,9 +25,7 @@ describe("UserRepositoryImpl.queryUsers", () => {
   });
 
   it("lists every row, flags an address that is not well formed, and logs its id only", async () => {
-    vi.spyOn(VARIAMOS_ORM, "query").mockResolvedValue([
-      { count: "3" },
-    ] as never);
+    vi.spyOn(UserModel, "count").mockResolvedValue(3 as never);
     vi.spyOn(UserModel, "findAll").mockResolvedValue([
       row("u1", "a@example.com"),
       row("u2", "broken-address"),
