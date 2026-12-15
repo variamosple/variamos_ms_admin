@@ -1,0 +1,57 @@
+name: Real E2E
+
+# The real e2e of VariaMosAdmin (frontend and every service in Docker), run
+# with this pull request's commit of variamos_ms_admin, so that a change
+# reaches the real tests as a check here, with no draft pull request there.
+# variamos_ms_notifications comes from its branch of the same name when it
+# exists, else from main; the other services from main.
+# Only a change that reaches the image of the service starts it: tests,
+# documentation and the other workflows do not. On main, the run also
+# writes the layers of the test images to the cache of this repository,
+# which the pull requests read: the cache of VariaMosAdmin is not shared.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "!src/**/*.test.ts"
+      - "!src/**/fixtures/**"
+      - "package.json"
+      - "package-lock.json"
+      - "Dockerfile"
+      - "build.ts"
+      - "tsconfig.json"
+      - "tsconfig.prod.json"
+      - ".github/workflows/e2e-real.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "!src/**/*.test.ts"
+      - "!src/**/fixtures/**"
+      - "package.json"
+      - "package-lock.json"
+      - "Dockerfile"
+      - "build.ts"
+      - "tsconfig.json"
+      - "tsconfig.prod.json"
+      - ".github/workflows/e2e-real.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Read only, like the called workflow: it reads the repositories and writes
+# nothing; the image cache goes through the runtime token of Actions
+permissions:
+  contents: read
+
+jobs:
+  # A workflow of the organization, kept on its branch like those of
+  # variamosple/.github (ADR-0150, rule 4): a pin would need a pull request
+  # here at each change of the real e2e
+  real-e2e:
+    name: VariaMosAdmin
+    uses: variamosple/VariaMosAdmin/.github/workflows/e2e.yml@ci/e2e-real-dispatch-call-nightly
+    with:
+      admin_ref: ${{ github.event.pull_request.head.sha || github.sha }}

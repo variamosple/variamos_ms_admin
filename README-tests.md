@@ -34,6 +34,10 @@ The CI always runs them.
 
 `modelSchema.integration.test.ts` checks that every Sequelize model finds its table and its columns, with their type and nullability, after the migrations. It runs twice: on an empty schema for the tables the migrations create, and on `fixtures/production-schema-2026-12-13.sql` for all of them. That file is the structure of the admin tables in production after migration 0045, with the history of the migrations, so only the migrations written since then run, as in production. A column added to a model without a migration fails there. Write the migration rather than changing the fixture. Read the fixture again from the copy of the development kit only when production changes outside the migrations of the admin. Its header gives the `pg_dump` command.
 
+### Real end-to-end tests
+
+The real e2e of `VariaMosAdmin` (its frontend and every service in Docker) runs as the `Real E2E` check of a pull request whose change reaches the image of the service: `src` outside the tests and fixtures, the dependencies, the `Dockerfile` or the build (`.github/workflows/e2e-real.yml`). It builds this pull request's commit; `variamos_ms_notifications` comes from its branch of the same name when it exists, else from `main`. To run it on any branch, for instance one with only tests: `gh workflow run e2e.yml --repo variamosple/VariaMosAdmin -f admin_ref=BRANCH`.
+
 ---
 
 ## Mutation Testing with Stryker
