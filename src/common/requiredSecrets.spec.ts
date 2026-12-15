@@ -20,24 +20,29 @@ const COMPLETE: NodeJS.ProcessEnv = {
   NOTIFICATION_INTERNAL_TOKEN: LONG_TOKEN,
 };
 
+// Created here so that the environments below can name its files, which
+// are written before the tests
+const keyDir = mkdtempSync(path.join(tmpdir(), "required-secrets-"));
+const keyFile = (name: string): string => path.join(keyDir, name);
+
 const WITH_GITHUB_APP: NodeJS.ProcessEnv = {
   ...COMPLETE,
   GITHUB_MANAGED_REPOS: "variamosple/VariaMosAdmin",
   GITHUB_APP_ID: "123456",
-  GITHUB_PRIVATE_KEY: PRIVATE_KEY,
+  GITHUB_PRIVATE_KEY_PATH: keyFile("app.pem"),
 };
 
 const inProduction = (env: NodeJS.ProcessEnv) =>
   checkSecrets(env, "production");
 
-/** How the messages name the key of the GitHub App (EV-14). */
-const GITHUB_KEY = "GITHUB_PRIVATE_KEY_PATH (or GITHUB_PRIVATE_KEY)";
+/** The key of the GitHub App, only from its file since EV-14. */
+const GITHUB_KEY = "GITHUB_PRIVATE_KEY_PATH";
 
-let keyDir = "";
-const keyFile = (name: string): string => path.join(keyDir, name);
+/** Left by the switch of EV-14, named whatever its value. */
+const KEY_NO_LONGER_READ =
+  "GITHUB_PRIVATE_KEY is no longer read: the key comes only from the file of GITHUB_PRIVATE_KEY_PATH; remove it";
 
 beforeAll(() => {
-  keyDir = mkdtempSync(path.join(tmpdir(), "required-secrets-"));
   writeFileSync(keyFile("app.pem"), PRIVATE_KEY, { mode: 0o600 });
   writeFileSync(keyFile("text.pem"), "not a key", { mode: 0o600 });
   mkdirSync(keyFile("folder.pem"));
@@ -56,10 +61,9 @@ describe("checkSecrets in production", () => {
     });
   });
 
-  it("accepts the encryption keys and a private key with escaped line breaks", () => {
+  it("accepts the encryption keys", () => {
     const env = {
       ...WITH_GITHUB_APP,
-      GITHUB_PRIVATE_KEY: PRIVATE_KEY.replaceAll("\n", "\\n"),
       CONFIG_ENCRYPTION_KEY: ENCRYPTION_KEY,
       MFA_ENCRYPTION_KEY: ` ${ENCRYPTION_KEY} `,
     };
@@ -113,14 +117,14 @@ describe("checkSecrets in production", () => {
 
   it.each([
     ["GITHUB_APP_ID", { GITHUB_APP_ID: "" }, GITHUB_KEY],
-    [GITHUB_KEY, { GITHUB_PRIVATE_KEY: "" }, "GITHUB_APP_ID"],
+    [GITHUB_KEY, { GITHUB_PRIVATE_KEY_PATH: " " }, "GITHUB_APP_ID"],
   ])(
     "refuses %s without the other, even with no managed repository",
     (absent, unset, present) => {
       const env = {
         ...COMPLETE,
         GITHUB_APP_ID: "123456",
-        GITHUB_PRIVATE_KEY: PRIVATE_KEY,
+        GITHUB_PRIVATE_KEY_PATH: keyFile("app.pem"),
         ...unset,
       };
 
@@ -129,17 +133,6 @@ describe("checkSecrets in production", () => {
       ]);
     },
   );
-
-  it("refuses a key file without GITHUB_APP_ID", () => {
-    const env = {
-      ...COMPLETE,
-      GITHUB_PRIVATE_KEY_PATH: keyFile("app.pem"),
-    };
-
-    expect(inProduction(env).errors).toEqual([
-      `GITHUB_APP_ID not set while ${GITHUB_KEY} is: set GITHUB_APP_ID and ${GITHUB_KEY} together`,
-    ]);
-  });
 
   it.each([
     [
@@ -171,55 +164,49 @@ describe("checkSecrets in production", () => {
     expect(inProduction(env).errors).toEqual([]);
   });
 
-  it("refuses a private key that cannot be read", () => {
-    const env = { ...WITH_GITHUB_APP, GITHUB_PRIVATE_KEY: "not-a-key" };
-
-    expect(inProduction(env).errors).toEqual([
-      "GITHUB_PRIVATE_KEY is not a readable private key: the GitHub App cannot sign in",
-    ]);
-  });
-
-  it("accepts the key from its file, alone, without a warning", () => {
+  it("does not require GITHUB_PRIVATE_KEY, which no longer sets the key", () => {
     const env = {
       ...WITH_GITHUB_APP,
-      GITHUB_PRIVATE_KEY: undefined,
-      GITHUB_PRIVATE_KEY_PATH: keyFile("app.pem"),
-    };
-
-    expect(inProduction(env)).toEqual({ errors: [], warnings: [] });
-  });
-
-  it("uses the file when both are set, and warns to remove the value", () => {
-    const env = {
-      ...WITH_GITHUB_APP,
-      GITHUB_PRIVATE_KEY_PATH: keyFile("app.pem"),
+      GITHUB_PRIVATE_KEY_PATH: undefined,
+      GITHUB_PRIVATE_KEY: PRIVATE_KEY,
     };
 
     expect(inProduction(env)).toEqual({
-      errors: [],
-      warnings: [
-        "GITHUB_PRIVATE_KEY_PATH and GITHUB_PRIVATE_KEY are both set: the file is used, remove GITHUB_PRIVATE_KEY",
-      ],
+      errors: [`Missing in production: ${GITHUB_KEY}`],
+      warnings: [KEY_NO_LONGER_READ],
     });
   });
+
+  it.each([
+    ["a key", PRIVATE_KEY],
+    ["no key", "not-a-key"],
+    ["nothing", ""],
+  ])(
+    "only warns about GITHUB_PRIVATE_KEY still set, holding %s",
+    (_, value) => {
+      const env = { ...WITH_GITHUB_APP, GITHUB_PRIVATE_KEY: value };
+
+      expect(inProduction(env)).toEqual({
+        errors: [],
+        warnings: [KEY_NO_LONGER_READ],
+      });
+    },
+  );
 
   it.each([
     ["names no file", "absent.pem", "names no file"],
     ["names a directory", "folder.pem", "cannot be read (EISDIR)"],
     ["holds no key", "text.pem", "does not hold a readable private key"],
-  ])(
-    "refuses to start when the key path %s, even with the value set",
-    (_, name, rule) => {
-      const env = {
-        ...WITH_GITHUB_APP,
-        GITHUB_PRIVATE_KEY_PATH: keyFile(name),
-      };
+  ])("refuses to start when the key path %s", (_, name, rule) => {
+    const env = {
+      ...WITH_GITHUB_APP,
+      GITHUB_PRIVATE_KEY_PATH: keyFile(name),
+    };
 
-      expect(inProduction(env).errors).toEqual([
-        `GITHUB_PRIVATE_KEY_PATH ${rule}: the GitHub App cannot sign in`,
-      ]);
-    },
-  );
+    expect(inProduction(env).errors).toEqual([
+      `GITHUB_PRIVATE_KEY_PATH ${rule}: the GitHub App cannot sign in`,
+    ]);
+  });
 
   it("only warns about a short internal token until it is renewed", () => {
     const env = {
@@ -251,6 +238,7 @@ describe("checkSecrets in production", () => {
       ...COMPLETE,
       GITHUB_MANAGED_REPOS: value,
       GITHUB_APP_ID: value,
+      GITHUB_PRIVATE_KEY_PATH: keyFile(value),
       GITHUB_PRIVATE_KEY: value,
       SMTP_USER: value,
       SMTP_PASSWORD: "",
@@ -291,7 +279,6 @@ describe("checkSecrets outside production", () => {
   it("only warns about a key file that cannot be used", () => {
     const env = {
       ...WITH_GITHUB_APP,
-      GITHUB_PRIVATE_KEY: undefined,
       GITHUB_PRIVATE_KEY_PATH: keyFile("absent.pem"),
     };
 
