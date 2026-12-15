@@ -1,3 +1,4 @@
+import { ForeignKeyConstraintError } from "sequelize";
 import logger from "#src/common/logger.js";
 import { BugAttachment } from "#src/Domain/Bug/Entity/BugAttachment.js";
 import type { IBugAttachmentRepository } from "#src/Domain/Bug/Repository/IBugAttachmentRepository.js";
@@ -59,6 +60,13 @@ export class BugAttachmentRepositoryImpl implements IBugAttachmentRepository {
         .setBugId(attachment.bugId)
         .build();
     } catch (error) {
+      // A bug deleted since it was read: the caller removes the stored file
+      if (error instanceof ForeignKeyConstraintError) {
+        return response.withError(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          "Bug not found.",
+        );
+      }
       logger.err(error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }

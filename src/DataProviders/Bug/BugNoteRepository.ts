@@ -1,3 +1,4 @@
+import { ForeignKeyConstraintError } from "sequelize";
 import logger from "#src/common/logger.js";
 import { BugNote } from "#src/Domain/Bug/Entity/BugNote.js";
 import type {
@@ -56,6 +57,13 @@ export class BugNoteRepositoryImpl implements IBugNoteRepository {
         .setCreatedAt(dbNote.createdAt)
         .build();
     } catch (error) {
+      // A bug deleted since it was read
+      if (error instanceof ForeignKeyConstraintError) {
+        return response.withError(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          "Bug not found.",
+        );
+      }
       logger.err(error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
@@ -77,7 +85,11 @@ export class BugNoteRepositoryImpl implements IBugNoteRepository {
       const dbNotes = await BugNoteModel.findAll({
         where: { bugId },
         include: [{ model: UserModel, as: "author", attributes: ["name"] }],
-        order: [["createdAt", "ASC"]],
+        // The id keeps notes written at the same time in their order
+        order: [
+          ["createdAt", "ASC"],
+          ["id", "ASC"],
+        ],
       });
 
       response.data = dbNotes.map((dbNote) => {
