@@ -516,6 +516,7 @@ describe("createMigrator", () => {
       "0044-route-permissions",
       "0045-sign-up-roles-from-key",
       "0046-role-permission-unique-names",
+      "0047-country-code3-required",
     ]);
   });
 });

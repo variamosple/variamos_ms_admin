@@ -120,6 +120,23 @@ describe.skipIf(!url)("CountriesRepositoryImpl on PostgreSQL", () => {
       expect(await codesOf()).toEqual(["AQ", "BR", "CO", "FJ", "FR"]);
     });
 
+    it("cannot be broken by a country without its three letters (0047)", async () => {
+      for (const code3 of [null, "col"]) {
+        await expect(
+          setup.query(
+            `INSERT INTO "${SCHEMA}".country (code, name, latitude, longitude, code3)
+             VALUES ('ZZ', 'Nowhere', 0, 0, :code3)`,
+            { replacements: { code3 } },
+          ),
+        ).rejects.toThrow();
+      }
+
+      const response = await list();
+
+      expect(response.errorCode).toBeUndefined();
+      expect(response.data).toHaveLength(5);
+    });
+
     it("is empty without countries, not an error", async () => {
       await setup.query(`TRUNCATE "${SCHEMA}".country CASCADE`);
 

@@ -356,8 +356,8 @@ describe.skipIf(!url)("UserRepositoryImpl on PostgreSQL", () => {
   describe("the personal information", () => {
     it("reads and writes the country of the account, with its name", async () => {
       await setup.query(
-        `INSERT INTO "${SCHEMA}".country (code, name, latitude, longitude)
-         VALUES ('CO', 'Colombia', 4.6, -74.1)`,
+        `INSERT INTO "${SCHEMA}".country (code, name, latitude, longitude, code3)
+         VALUES ('CO', 'Colombia', 4.6, -74.1, 'COL')`,
       );
       await insert(
         { id: "u-ana", name: "Ana", email: "ana@uni.edu" },

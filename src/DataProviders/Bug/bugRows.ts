@@ -9,6 +9,7 @@ import logger from "#src/common/logger.js";
 import { Bug, type BugUserRef } from "#src/Domain/Bug/Entity/Bug.js";
 import type { BugFilter } from "#src/Domain/Bug/Entity/BugFilter.js";
 import { isBugStatus } from "#src/Domain/Bug/Entity/BugStatus.js";
+import { Email } from "#src/Domain/User/Entity/Email.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { UserModel } from "../User/User.js";
 import { BugModel } from "./Bug.js";
@@ -23,6 +24,7 @@ export type BugWhere = WhereAttributeHash & { [Op.or]?: object[] };
  */
 export const bugFromRow = (dbBug: BugModel) => {
   warnOfStoredStatus(dbBug);
+  warnOfStoredReporterEmail(dbBug);
   return Bug.builder()
     .setId(dbBug.id)
     .setTitle(dbBug.title)
@@ -35,7 +37,7 @@ export const bugFromRow = (dbBug: BugModel) => {
     .setStoredStatus(dbBug.status)
     .setGithubRepo(dbBug.githubRepo || undefined)
     .setCreatedById(dbBug.createdById || undefined)
-    .setReporterEmail(dbBug.reporterEmail || undefined)
+    .setStoredReporterEmail(dbBug.reporterEmail || undefined)
     .setCreatedAt(dbBug.createdAt)
     .setCreatedBy(
       dbBug.createdBy
@@ -59,6 +61,15 @@ const warnOfStoredStatus = ({ id, status }: BugModel) => {
   logger.warn(
     `[bugs] bug ${String(id)} has a status outside the list: ${JSON.stringify(status.slice(0, 40))}`,
   );
+};
+
+/**
+ * A malformed address of a guest reporter is read as stored and logged by
+ * the id of its bug only: an address is personal data, never logged.
+ */
+const warnOfStoredReporterEmail = ({ id, reporterEmail }: BugModel) => {
+  if (!reporterEmail || Email.isValid(reporterEmail)) return;
+  logger.warn(`[bugs] bug ${String(id)} has a malformed reporter address`);
 };
 
 /** Newest first; the id keeps bugs created at the same time on one page. */

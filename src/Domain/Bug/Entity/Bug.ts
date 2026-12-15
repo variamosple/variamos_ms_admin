@@ -43,6 +43,12 @@ export class Bug {
   public githubAssignee?: string;
   public createdById?: string;
   public reporterEmail?: string;
+  /**
+   * False when the stored address of a guest reporter is malformed (EV-94
+   * V3c, as statusValid): shown as stored and flagged instead of failing the
+   * whole list. Set by every read of a bug that has an address.
+   */
+  public reporterEmailValid?: boolean;
   public updatedById?: string;
   public createdAt!: Date;
   public updatedAt!: Date;
@@ -84,6 +90,7 @@ class BugBuilder {
   public githubAssignee?: string;
   public createdById?: string;
   public reporterEmail?: string;
+  public reporterEmailValid?: boolean;
   public updatedById?: string;
   public createdAt?: Date;
   public updatedAt?: Date;
@@ -166,6 +173,18 @@ class BugBuilder {
     this.reporterEmail = reporterEmail;
     return this;
   }
+  /**
+   * The address as the database holds it: cleaned when well formed, kept
+   * as it is and flagged otherwise, so that one row never fails a list.
+   * Writes use setReporterEmail.
+   */
+  public setStoredReporterEmail(reporterEmail?: string) {
+    this.reporterEmail = reporterEmail;
+    this.reporterEmailValid = reporterEmail
+      ? Email.isValid(reporterEmail)
+      : undefined;
+    return this;
+  }
   public setUpdatedById(updatedById?: string) {
     this.updatedById = updatedById;
     return this;
@@ -221,7 +240,8 @@ class BugBuilder {
       );
     }
     // A status outside the list, or a malformed address, is refused (EV-47),
-    // except a stored status, read as it is (setStoredStatus)
+    // except a stored one, read as it is (setStoredStatus,
+    // setStoredReporterEmail)
     if (
       this.status !== undefined &&
       this.statusValid === undefined &&
@@ -232,7 +252,7 @@ class BugBuilder {
         `Unknown bug status: ${this.status.slice(0, 40)}.`,
       );
     }
-    if (this.reporterEmail) {
+    if (this.reporterEmail && this.reporterEmailValid !== false) {
       this.reporterEmail = new Email(this.reporterEmail).getValue();
     }
     return new Bug(this);

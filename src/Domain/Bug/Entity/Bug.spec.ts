@@ -118,6 +118,27 @@ describe("Bug Entity", () => {
         Bug.builder().setReporterEmail(undefined).build().reporterEmail,
       ).toBeUndefined();
     });
+
+    it("reads a stored address as it is and flags a malformed one", () => {
+      const odd = Bug.builder().setStoredReporterEmail("guest at uni").build();
+      const clean = Bug.builder()
+        .setStoredReporterEmail(" Guest@Test.com ")
+        .build();
+      const none = Bug.builder().setStoredReporterEmail(undefined).build();
+
+      expect([odd.reporterEmail, odd.reporterEmailValid]).toEqual([
+        "guest at uni",
+        false,
+      ]);
+      expect([clean.reporterEmail, clean.reporterEmailValid]).toEqual([
+        "guest@test.com",
+        true,
+      ]);
+      expect([none.reporterEmail, none.reporterEmailValid]).toEqual([
+        undefined,
+        undefined,
+      ]);
+    });
   });
 });
 
