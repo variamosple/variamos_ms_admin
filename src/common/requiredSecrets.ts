@@ -1,6 +1,5 @@
 import { NodeEnvs } from "#src/common/misc.js";
 import {
-  GITHUB_PRIVATE_KEY,
   GITHUB_PRIVATE_KEY_PATH,
   loadGitHubPrivateKey,
 } from "#src/Infrastructure/GitHub/githubPrivateKey.js";
@@ -31,22 +30,12 @@ export const REQUIRED_IN_PRODUCTION = [
 ] as const;
 
 /**
- * The private key of the GitHub App, given by the path of its file or, until
- * every server has the file, by its value (EV-14): either one sets it.
- */
-const GITHUB_KEY = `${GITHUB_PRIVATE_KEY_PATH} (or ${GITHUB_PRIVATE_KEY})`;
-
-/** A name the checks report that any of these variables sets. */
-const ALTERNATIVES: Readonly<Record<string, readonly string[]>> = {
-  [GITHUB_KEY]: [GITHUB_PRIVATE_KEY_PATH, GITHUB_PRIVATE_KEY],
-};
-
-/**
  * Issues are written only to the repositories of GITHUB_MANAGED_REPOS: with
  * at least one, production needs the GitHub App, the only way to publish
- * (ADR-0141): no personal token stands in when it fails.
+ * (ADR-0141): no personal token stands in when it fails. Its private key is
+ * the file of GITHUB_PRIVATE_KEY_PATH (EV-14).
  */
-const GITHUB_APP = ["GITHUB_APP_ID", GITHUB_KEY] as const;
+const GITHUB_APP = ["GITHUB_APP_ID", GITHUB_PRIVATE_KEY_PATH] as const;
 
 interface SecretGroup {
   readonly names: readonly string[];
@@ -106,9 +95,7 @@ const managedRepositories = (env: NodeJS.ProcessEnv): boolean =>
     .some((repository) => repository.trim() !== "");
 
 const isSet = (env: NodeJS.ProcessEnv, name: string): boolean =>
-  (ALTERNATIVES[name] ?? [name]).some((variable) =>
-    Boolean(env[variable]?.trim()),
-  );
+  Boolean(env[name]?.trim());
 
 /** The required variables that are missing or blank, in production. */
 function missingInProduction(env: NodeJS.ProcessEnv): string[] {
@@ -176,9 +163,11 @@ export function checkSecrets(
   // not a key, it is reported by name and rule, never by content or path
   const githubKey = loadGitHubPrivateKey(env);
   if (githubKey.problem) problems.push(githubKey.problem);
-  if (githubKey.bothSet) {
+  // The key on one line, read until the switch of 2026-12-15 (EV-14): a
+  // line left behind is named, its value never looked at
+  if (env.GITHUB_PRIVATE_KEY !== undefined) {
     warnings.push(
-      `${GITHUB_PRIVATE_KEY_PATH} and ${GITHUB_PRIVATE_KEY} are both set: the file is used, remove ${GITHUB_PRIVATE_KEY}`,
+      `GITHUB_PRIVATE_KEY is no longer read: the key comes only from the file of ${GITHUB_PRIVATE_KEY_PATH}; remove it`,
     );
   }
 

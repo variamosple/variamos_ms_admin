@@ -107,9 +107,8 @@ export default {
       .map((repo) => repo.trim())
       .filter((repo) => repo !== ""),
     APP_ID: process.env.GITHUB_APP_ID ?? "",
-    // Read once at start: from the file of GITHUB_PRIVATE_KEY_PATH, else
-    // from GITHUB_PRIVATE_KEY; "" when unusable, which checkSecrets reports
-    // (EV-14)
+    // Read once at start from the file of GITHUB_PRIVATE_KEY_PATH; "" when
+    // unusable, which checkSecrets reports (EV-14)
     PRIVATE_KEY: loadGitHubPrivateKey(process.env).key,
   },
   NOTIFICATION: {

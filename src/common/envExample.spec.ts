@@ -1,10 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  GITHUB_PRIVATE_KEY,
-  GITHUB_PRIVATE_KEY_PATH,
-} from "#src/Infrastructure/GitHub/githubPrivateKey.js";
+import { GITHUB_PRIVATE_KEY_PATH } from "#src/Infrastructure/GitHub/githubPrivateKey.js";
 import { ALLOW_REMOTE_WRITES_VARIABLE } from "./automaticWrites.js";
 
 /**
@@ -29,7 +26,7 @@ const READ_BY_THE_SECURITY_PACKAGE = [
 ];
 
 // Read only to warn that they are no longer used
-const ABANDONED = ["CORS_ALLOWED_ORIGINS_PATTERNS"];
+const ABANDONED = ["CORS_ALLOWED_ORIGINS_PATTERNS", "GITHUB_PRIVATE_KEY"];
 
 function sourceFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -48,7 +45,6 @@ function namesReadBySource(): Set<string> {
     ...READ_BY_THE_SECURITY_PACKAGE,
     ALLOW_REMOTE_WRITES_VARIABLE,
     GITHUB_PRIVATE_KEY_PATH,
-    GITHUB_PRIVATE_KEY,
   ]);
   // process.env.NAME, process.env["NAME"], or envNumber("NAME", …) of EnvVars
   const reads =

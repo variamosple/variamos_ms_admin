@@ -44,20 +44,15 @@ const fromPath = (keyPath: string) =>
   loadGitHubPrivateKey({ GITHUB_PRIVATE_KEY_PATH: keyPath });
 
 describe("loadGitHubPrivateKey", () => {
-  it("has no key and no problem when neither variable is set", () => {
-    expect(loadGitHubPrivateKey({})).toEqual({ key: "", bothSet: false });
-    expect(
-      loadGitHubPrivateKey({
-        GITHUB_PRIVATE_KEY_PATH: "  ",
-        GITHUB_PRIVATE_KEY: "",
-      }),
-    ).toEqual({ key: "", bothSet: false });
+  it("has no key and no problem when the path is not set", () => {
+    expect(loadGitHubPrivateKey({})).toEqual({ key: "" });
+    expect(fromPath("  ")).toEqual({ key: "" });
   });
 
   it("reads the key from its file", () => {
     const source = fromPath(file("app.pem"));
 
-    expect(source).toEqual({ key: PRIVATE_KEY, bothSet: false });
+    expect(source).toEqual({ key: PRIVATE_KEY });
     expect(formatGitHubPrivateKey(source.key)).toBe(PRIVATE_KEY.trim());
   });
 
@@ -67,27 +62,21 @@ describe("loadGitHubPrivateKey", () => {
     expect(fromPath(` ${relative} `).key).toBe(PRIVATE_KEY);
   });
 
-  it("still reads the key from GITHUB_PRIVATE_KEY, line breaks escaped or not", () => {
+  it("no longer reads the key from GITHUB_PRIVATE_KEY (EV-14)", () => {
     for (const value of [PRIVATE_KEY, PRIVATE_KEY.replaceAll("\n", "\\n")]) {
       expect(loadGitHubPrivateKey({ GITHUB_PRIVATE_KEY: value })).toEqual({
-        key: value.trim(),
-        bothSet: false,
+        key: "",
       });
     }
   });
 
-  it("uses the file when both are set, even with a broken value", () => {
-    for (const value of [PRIVATE_KEY, "not-a-key"]) {
-      expect(
-        loadGitHubPrivateKey({
-          GITHUB_PRIVATE_KEY_PATH: file("app.pem"),
-          GITHUB_PRIVATE_KEY: value,
-        }),
-      ).toEqual({ key: PRIVATE_KEY, bothSet: true });
-    }
-  });
-
-  it("never falls back to the value when the file cannot be used", () => {
+  it("reads only the file when GITHUB_PRIVATE_KEY is still set", () => {
+    expect(
+      loadGitHubPrivateKey({
+        GITHUB_PRIVATE_KEY_PATH: file("app.pem"),
+        GITHUB_PRIVATE_KEY: "not-a-key",
+      }),
+    ).toEqual({ key: PRIVATE_KEY });
     expect(
       loadGitHubPrivateKey({
         GITHUB_PRIVATE_KEY_PATH: file("absent.pem"),
@@ -97,7 +86,6 @@ describe("loadGitHubPrivateKey", () => {
       key: "",
       problem:
         "GITHUB_PRIVATE_KEY_PATH names no file: the GitHub App cannot sign in",
-      bothSet: true,
     });
   });
 
@@ -106,7 +94,6 @@ describe("loadGitHubPrivateKey", () => {
       key: "",
       problem:
         "GITHUB_PRIVATE_KEY_PATH names no file: the GitHub App cannot sign in",
-      bothSet: false,
     });
   });
 
@@ -115,7 +102,6 @@ describe("loadGitHubPrivateKey", () => {
       key: "",
       problem:
         "GITHUB_PRIVATE_KEY_PATH cannot be read (EISDIR): the GitHub App cannot sign in",
-      bothSet: false,
     });
   });
 
@@ -127,7 +113,6 @@ describe("loadGitHubPrivateKey", () => {
         key: "",
         problem:
           "GITHUB_PRIVATE_KEY_PATH cannot be read (EACCES): the GitHub App cannot sign in",
-        bothSet: false,
       });
     },
   );
@@ -140,26 +125,14 @@ describe("loadGitHubPrivateKey", () => {
       key: "",
       problem:
         "GITHUB_PRIVATE_KEY_PATH does not hold a readable private key: the GitHub App cannot sign in",
-      bothSet: false,
     });
   });
 
-  it("refuses a value that is not a key", () => {
-    expect(loadGitHubPrivateKey({ GITHUB_PRIVATE_KEY: "not-a-key" })).toEqual({
-      key: "",
-      problem:
-        "GITHUB_PRIVATE_KEY is not a readable private key: the GitHub App cannot sign in",
-      bothSet: false,
-    });
-  });
-
-  it("never writes the key, its file content nor its path in a problem", () => {
+  it("never writes its file content nor its path in a problem", () => {
     const secretPath = path.join(dir, "do-not-print-this-path.pem");
-    const problems = [
-      fromPath(secretPath),
-      fromPath(file("text.pem")),
-      loadGitHubPrivateKey({ GITHUB_PRIVATE_KEY: "do-not-print-this-key" }),
-    ].map(({ problem }) => problem ?? "");
+    const problems = [fromPath(secretPath), fromPath(file("text.pem"))].map(
+      ({ problem }) => problem ?? "",
+    );
 
     for (const problem of problems) {
       expect(problem).not.toBe("");

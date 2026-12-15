@@ -171,7 +171,7 @@ export class BugSyncUseCase {
     try {
       if (!this.isConfigured()) {
         this.logger.warn(
-          "GitHub App is not configured (GITHUB_APP_ID, GITHUB_PRIVATE_KEY_PATH or GITHUB_PRIVATE_KEY). Synchronization aborted.",
+          "GitHub App is not configured (GITHUB_APP_ID, GITHUB_PRIVATE_KEY_PATH). Synchronization aborted.",
         );
         return response.withError(
           DomainErrorCodes.INVALID_INPUT,
