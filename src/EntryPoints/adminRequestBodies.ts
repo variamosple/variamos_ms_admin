@@ -115,8 +115,11 @@ export const userRoleBody = z.object({
   roleId: numericId,
 });
 
+// The size of page_visit.page_id: a longer page was refused by the base
+const PAGE_ID_MAX = 48;
+
 export const visitBody = z.object({
-  pageId: optionalText(NAME_MAX),
+  pageId: optionalText(PAGE_ID_MAX),
 });
 
 // The second factor (DOC-26): a password or a code as typed, never trimmed,
