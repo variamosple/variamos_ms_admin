@@ -1,4 +1,4 @@
-import { Op, type Transaction } from "sequelize";
+import { Op, type Transaction, UniqueConstraintError } from "sequelize";
 import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
@@ -157,9 +157,16 @@ export class MicroServiceConfigRepositoryImpl
     try {
       const change = { serviceName, key, value, operatorId };
       // The value and its line of the audit log are written together
-      const written = await VARIAMOS_ORM.transaction((transaction) =>
-        this.write(change, transaction),
-      );
+      const write = () =>
+        VARIAMOS_ORM.transaction((transaction) =>
+          this.write(change, transaction),
+        );
+      // A new key created meanwhile by another change: written again, now
+      // as a change of that key, under its lock and its rules
+      const written = await write().catch((error: unknown) => {
+        if (error instanceof UniqueConstraintError) return write();
+        throw error;
+      });
       if ("errorCode" in written) {
         return response.withError(written.errorCode, written.message);
       }
