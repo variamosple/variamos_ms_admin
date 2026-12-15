@@ -279,7 +279,11 @@ export class MicroServiceControlRepositoryImpl
     try {
       const logs = await MicroServiceAuditLogModel.findAll({
         where: { serviceName },
-        order: [["createdAt", "DESC"]],
+        // The id keeps the newest of the lines written at the same time
+        order: [
+          ["createdAt", "DESC"],
+          ["id", "DESC"],
+        ],
         limit,
       });
       // Older entries stored secret values in clear: mask them on the way out
