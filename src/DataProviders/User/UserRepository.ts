@@ -1,4 +1,4 @@
-import { Op, QueryTypes, type WhereOptions } from "sequelize";
+import { Op, type WhereOptions } from "sequelize";
 import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
@@ -12,8 +12,6 @@ import {
   userListItemOf,
 } from "#src/Domain/User/Entity/UserListItem.js";
 import type { IUserRepository } from "#src/Domain/User/IUserRepository.js";
-import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
-import { BaseRepository } from "../BaseRepository.js";
 import { CountryModel } from "../Countries/Country.js";
 import { likeOf } from "../likeOf.js";
 import { type UserAttributes, UserModel } from "./User.js";
@@ -25,10 +23,7 @@ import {
 } from "./userRows.js";
 
 /** The accounts: lists, reading, state and personal information. */
-export class UserRepositoryImpl
-  extends BaseRepository
-  implements IUserRepository
-{
+export class UserRepositoryImpl implements IUserRepository {
   public async queryUsers(
     request: RequestModel<UserFilter>,
   ): Promise<ResponseModel<UserListItem[]>> {
@@ -36,22 +31,6 @@ export class UserRepositoryImpl
 
     try {
       const { data: filter = new UserFilter() } = request;
-
-      const replacements = {
-        ...super.initializeReplacements(filter),
-        searchLike: filter.search ? likeOf(filter.search) : null,
-        nameLike: filter.name ? likeOf(filter.name) : null,
-      };
-
-      response.totalCount = await VARIAMOS_ORM.query<{ count: string }>(
-        `
-            SELECT COUNT(1) AS count
-            FROM ${DB_SCHEMA}.user
-            WHERE (:search IS NULL OR name ILIKE :searchLike OR email ILIKE :searchLike)
-              AND (:name IS NULL OR name ILIKE :nameLike);   
-        `,
-        { type: QueryTypes.SELECT, replacements },
-      ).then((result) => Number(result[0]?.count) || 0);
 
       const byName: WhereOptions<UserAttributes> = filter.name
         ? { name: { [Op.iLike]: likeOf(filter.name) } }
@@ -65,6 +44,10 @@ export class UserRepositoryImpl
             ...byName,
           }
         : byName;
+
+      // Counted with the conditions of the list: an empty search filters
+      // nothing in both (EV-94 V3c)
+      response.totalCount = await UserModel.count({ where });
 
       const pageNumber = filter.pageNumber ?? 1;
       const pageSize = filter.pageSize ?? 10;

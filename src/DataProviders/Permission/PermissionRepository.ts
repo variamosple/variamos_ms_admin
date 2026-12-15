@@ -1,4 +1,4 @@
-import { Op, QueryTypes, type WhereOptions } from "sequelize";
+import { Op, type WhereOptions } from "sequelize";
 import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
@@ -6,18 +6,14 @@ import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { Permission } from "#src/Domain/Permission/Entity/Permission.js";
 import { PermissionFilter } from "#src/Domain/Permission/Entity/PermissionFilter.js";
 import type { IPermissionRepository } from "#src/Domain/Permission/Repository/IPermissionRepository.js";
-import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
-import { BaseRepository } from "../BaseRepository.js";
+import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { likeOf } from "../likeOf.js";
 import { RolePermissionModel } from "../Role/RolePermission.js";
 import { type PermissionAttributes, PermissionModel } from "./Permission.js";
 
 const TAKEN = "A permission of this name already exists.";
 
-export class PermissionRepositoryImpl
-  extends BaseRepository
-  implements IPermissionRepository
-{
+export class PermissionRepositoryImpl implements IPermissionRepository {
   async queryPermissions(
     request: RequestModel<PermissionFilter>,
   ): Promise<ResponseModel<Permission[]>> {
@@ -25,25 +21,6 @@ export class PermissionRepositoryImpl
 
     try {
       const { data: filter = new PermissionFilter() } = request;
-
-      const replacements = {
-        ...super.initializeReplacements(filter),
-        nameLike: filter.name ? likeOf(filter.name) : null,
-      };
-
-      response.totalCount = await VARIAMOS_ORM.query<{
-        count: string | number;
-      }>(
-        `
-            SELECT COUNT(1)
-            FROM ${DB_SCHEMA}.permission
-            WHERE (:name IS NULL OR name ILIKE :nameLike
-                   OR CAST(id AS TEXT) = :name);
-        `,
-        { type: QueryTypes.SELECT, replacements },
-      ).then((rows) => {
-        return Number(rows[0]?.count) || 0;
-      });
 
       // A part of the name, or the exact id
       let where: WhereOptions<PermissionAttributes> = {};
@@ -57,6 +34,10 @@ export class PermissionRepositoryImpl
             ? { [Op.or]: [byName, { id }] }
             : byName;
       }
+
+      // Counted with the conditions of the list: an empty name filters
+      // nothing, and "07" finds the id 7, in both (EV-94 V3c)
+      response.totalCount = await PermissionModel.count({ where });
 
       const pageSize = filter.pageSize ?? 10;
       const pageNumber = filter.pageNumber ?? 1;

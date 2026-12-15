@@ -1,4 +1,4 @@
-import { Op, QueryTypes, type WhereOptions } from "sequelize";
+import { Op, type WhereOptions } from "sequelize";
 import logger from "#src/common/logger.js";
 import type { IAccessHierarchyRepository } from "#src/Domain/AccessControl/IAccessHierarchyRepository.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
@@ -9,9 +9,8 @@ import { Role } from "#src/Domain/Role/Entity/Role.js";
 import { RoleFilter } from "#src/Domain/Role/Entity/RoleFilter.js";
 import type { IGuestRoleRepository } from "#src/Domain/Role/Repository/IGuestRoleRepository.js";
 import type { IRoleRepository } from "#src/Domain/Role/Repository/IRoleRepository.js";
-import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
+import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { AccessHierarchyRepositoryImpl } from "../AccessControl/AccessHierarchyRepository.js";
-import { BaseRepository } from "../BaseRepository.js";
 import { likeOf } from "../likeOf.js";
 import { PermissionModel } from "../Permission/Permission.js";
 import { UserRoleModel } from "../User/UserRole.js";
@@ -19,7 +18,6 @@ import { type RoleAttributes, RoleModel } from "./Role.js";
 import { RolePermissionModel } from "./RolePermission.js";
 
 export class RoleRepositoryImpl
-  extends BaseRepository
   implements IRoleRepository, IGuestRoleRepository
 {
   public constructor(
@@ -27,9 +25,7 @@ export class RoleRepositoryImpl
       IAccessHierarchyRepository,
       "getProtectedRoles"
     > = new AccessHierarchyRepositoryImpl(),
-  ) {
-    super();
-  }
+  ) {}
 
   public async queryRoles(
     request: RequestModel<RoleFilter>,
@@ -39,25 +35,15 @@ export class RoleRepositoryImpl
     try {
       const { data: filter = new RoleFilter() } = request;
 
-      const replacements = {
-        ...super.initializeReplacements(filter),
-        nameLike: filter.name ? likeOf(filter.name) : null,
-      };
-
-      response.totalCount = await VARIAMOS_ORM.query<{ count: string }>(
-        `
-            SELECT COUNT(1) AS count
-            FROM ${DB_SCHEMA}.role
-            WHERE (:name IS NULL OR name ILIKE :nameLike);   
-        `,
-        { type: QueryTypes.SELECT, replacements },
-      ).then((result) => Number(result[0]?.count) || 0);
-
       const where: WhereOptions<RoleAttributes> = {};
 
       if (filter.name) {
         where.name = { [Op.iLike]: likeOf(filter.name) };
       }
+
+      // Counted with the conditions of the list: an empty name filters
+      // nothing in both (EV-94 V3c)
+      response.totalCount = await RoleModel.count({ where });
 
       const pageSize = filter.pageSize ?? 10;
       const pageNumber = filter.pageNumber ?? 1;
@@ -205,12 +191,19 @@ export class RoleRepositoryImpl
         );
       }
 
-      await RoleModel.update(
+      const [changed] = await RoleModel.update(
         {
           name: data.name,
         },
         { where: { id: data.id } },
       );
+      // A role that no row matches is not found, never a success to journal
+      if (changed === 0) {
+        return response.withError(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          "This role does not exist.",
+        );
+      }
 
       response.data = data;
     } catch (error) {
