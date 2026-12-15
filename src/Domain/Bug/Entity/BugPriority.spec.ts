@@ -1,3 +1,4 @@
+import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { BugPriority } from "./BugPriority.js";
 
 describe("BugPriority Value Object", () => {
@@ -13,6 +14,20 @@ describe("BugPriority Value Object", () => {
     (value) => {
       expect(() => new BugPriority(value)).toThrow(
         "Bug priority must be one of: low, medium, high, critical.",
+      );
+    },
+  );
+});
+
+describe("BugPriority.parse, missing value (TST-BACK-07)", () => {
+  it.each([undefined, null])(
+    "refuses %j as invalid input, not as a crash",
+    (value) => {
+      expect(() => BugPriority.parse(value as unknown as string)).toThrow(
+        expect.objectContaining({
+          code: DomainErrorCodes.INVALID_INPUT,
+          message: "Bug priority must be one of: low, medium, high, critical.",
+        }),
       );
     },
   );

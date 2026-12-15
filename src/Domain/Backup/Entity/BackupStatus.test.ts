@@ -98,3 +98,54 @@ describe("backup status (EV-86)", () => {
     ).toEqual([]);
   });
 });
+
+describe("backup status bounds (TST-BACK-07)", () => {
+  const HOUR = 60 * 60 * 1000;
+  const ago = (ms: number) => new Date(NOW.getTime() - ms);
+
+  it("reads a size of zero as a size, and a missing file as no backup", () => {
+    expect(
+      backupStatusOf({
+        checkedAt: "2026-11-15T02:30:00Z",
+        file: null,
+        sizeBytes: 0,
+        previousSizeBytes: 0,
+      }),
+    ).toMatchObject({ file: null, sizeBytes: 0, previousSizeBytes: 0 });
+  });
+
+  it("finds a backup of exactly 26 hours on time, and one older stale", () => {
+    expect(kindsOf({ ...healthy, createdAt: ago(26 * HOUR) })).toEqual([]);
+    expect(kindsOf({ ...healthy, createdAt: ago(26 * HOUR + 1) })).toEqual([
+      "stale",
+    ]);
+  });
+
+  it("finds a status of exactly 26 hours on time, and one older stale", () => {
+    const status = { ...healthy, checkedAt: ago(26 * HOUR) };
+    expect(kindsOf({ ...status, createdAt: ago(HOUR) })).toEqual([]);
+    expect(kindsOf({ ...healthy, checkedAt: ago(26 * HOUR + 1) })).toEqual([
+      "status-stale",
+    ]);
+  });
+
+  it("accepts a backup of exactly 1 MB, not one byte less", () => {
+    const status = { ...healthy, previousSizeBytes: null };
+    expect(kindsOf({ ...status, sizeBytes: MB })).toEqual([]);
+    expect(kindsOf({ ...status, sizeBytes: MB - 1 })).toEqual(["too-small"]);
+  });
+
+  it("accepts a backup of exactly half the one before, not less", () => {
+    const status = { ...healthy, previousSizeBytes: 64 * MB };
+    expect(kindsOf({ ...status, sizeBytes: 32 * MB })).toEqual([]);
+    expect(
+      backupProblemsOf({ ...status, sizeBytes: 32 * MB - 1 }, NOW),
+    ).toEqual([
+      {
+        kind: "shrunk",
+        message:
+          "The last backup (32.0 MB) is less than half the one before (64.0 MB).",
+      },
+    ]);
+  });
+});

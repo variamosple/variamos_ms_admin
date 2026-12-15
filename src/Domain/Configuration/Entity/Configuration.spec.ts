@@ -353,3 +353,85 @@ describe("Configuration Entity Invariants", () => {
     });
   });
 });
+
+describe("Configuration rules and bounds (TST-BACK-07)", () => {
+  const key = new ConfigurationKey("general.site_name");
+  const builderOf = () =>
+    Configuration.builder()
+      .setKey(key)
+      .setValue("VariaMos")
+      .setType("string")
+      .setCategory("general")
+      .setTargetServices(["all"]);
+
+  it.each(["Security.password", "-security.password", " security.password"])(
+    "refuses the key %j, which only ends like a key",
+    (value) => {
+      expect(() => new ConfigurationKey(value)).toThrow(
+        "Invalid configuration key format",
+      );
+    },
+  );
+
+  it("refuses a null value even for an object setting", () => {
+    expect(
+      () =>
+        new Configuration({
+          key,
+          // @ts-expect-error - typeof null is "object": the guard refuses it
+          value: null,
+          type: "object",
+          category: "general",
+          requiresMfa: false,
+          isSecret: false,
+          environmentScope: "all",
+          isReadOnly: false,
+          targetServices: ["all"],
+        }),
+    ).toThrow("Configuration value cannot be null or undefined.");
+  });
+
+  it("refuses an unknown category", () => {
+    expect(() =>
+      builderOf()
+        .setCategory("weather" as unknown as "general")
+        .build(),
+    ).toThrow("Unknown configuration category: 'weather'.");
+  });
+
+  it("accepts an object value for an object setting, not an array", () => {
+    expect(
+      builderOf().setType("object").setValue({ theme: "dark" }).build().value,
+    ).toEqual({ theme: "dark" });
+    expect(() =>
+      builderOf().setType("object").setValue(["dark"]).build(),
+    ).toThrow("must be an object");
+  });
+
+  it("checks the type of a mask stored for a setting that is not secret", () => {
+    expect(() =>
+      builderOf()
+        .setType("number")
+        .setValue("********")
+        .setIsSecret(false)
+        .build(),
+    ).toThrow("must be a number");
+  });
+
+  it("needs a target service when the builder is given none", () => {
+    expect(() =>
+      Configuration.builder().setKey(key).setCategory("general").build(),
+    ).toThrow("At least one target service is required.");
+  });
+
+  it("builds an empty text setting of the general category by default", () => {
+    const config = Configuration.builder()
+      .setKey(key)
+      .setTargetServices(["all"])
+      .build();
+
+    expect(config.value).toBe("");
+    expect(config.type).toBe("string");
+    expect(config.category).toBe("general");
+  });
+});

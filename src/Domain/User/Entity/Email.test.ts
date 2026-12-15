@@ -86,3 +86,22 @@ describe("Email Value Object", () => {
     });
   });
 });
+
+describe("Email, two @ (TST-BACK-07)", () => {
+  it("refuses an address with a second @, even after a dotted domain", () => {
+    expect(Email.isValid("jane@uni.edu@evil.org")).toBe(false);
+    expect(() => new Email("jane@uni.edu@evil.org")).toThrow(
+      "Invalid email format.",
+    );
+  });
+});
+
+describe("Email, spaces inside (TST-BACK-07)", () => {
+  it.each(["jane doe@example.org", "jane@example .org", "jane@example.org\tx"])(
+    "refuses %j, which holds a space",
+    (address) => {
+      expect(Email.isValid(address)).toBe(false);
+      expect(() => new Email(address)).toThrow("Invalid email format.");
+    },
+  );
+});

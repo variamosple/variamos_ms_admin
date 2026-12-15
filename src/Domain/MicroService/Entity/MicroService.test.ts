@@ -118,3 +118,39 @@ describe("MicroService Entity - Unit Tests", () => {
     ).toThrow("Microservice status is required.");
   });
 });
+
+describe("MicroService, blank fields (TST-BACK-07)", () => {
+  const fields = {
+    id: "s1",
+    names: ["gateway"],
+    created: new Date("2026-12-15T00:00:00Z"),
+    labels: {},
+    state: "running",
+    status: "up",
+  };
+
+  it.each([
+    [{ id: "   " }, "Microservice ID is required."],
+    [{ state: " " }, "Microservice state is required."],
+    [{ status: "\t" }, "Microservice status is required."],
+    [
+      { names: ["gateway", "  "] },
+      "Microservice names must be a non-empty list of non-empty strings.",
+    ],
+    [
+      { names: ["gateway", ""] },
+      "Microservice names must be a non-empty list of non-empty strings.",
+    ],
+  ])("refuses %j, made of spaces or partly empty", (blank, message) => {
+    expect(() => new MicroService({ ...fields, ...blank })).toThrow(message);
+  });
+
+  it("accepts several names that are all filled", () => {
+    expect(
+      new MicroService({
+        ...fields,
+        names: ["gateway", "gateway-2"],
+      }).getNames(),
+    ).toEqual(["gateway", "gateway-2"]);
+  });
+});

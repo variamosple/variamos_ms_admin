@@ -44,3 +44,26 @@ describe("MicroServiceConfigItem", () => {
     expect(item(true).getDisplayValue()).toBe("********");
   });
 });
+
+describe("MicroServiceConfigItem, required fields (TST-BACK-07)", () => {
+  const fields = {
+    serviceName: "variamos_ms_notifications",
+    key: "notification.smtp.port",
+    value: "587",
+    type: "number" as const,
+    isSecret: false,
+    isReadOnly: false,
+  };
+
+  it.each(["", "   "])("refuses the service name %j", (serviceName) => {
+    expect(
+      () => new MicroServiceConfigItem({ ...fields, serviceName }),
+    ).toThrow("Service name is required");
+  });
+
+  it.each(["", " "])("refuses the key %j", (key) => {
+    expect(() => new MicroServiceConfigItem({ ...fields, key })).toThrow(
+      "Config key is required",
+    );
+  });
+});
