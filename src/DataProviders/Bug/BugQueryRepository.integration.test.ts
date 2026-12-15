@@ -522,6 +522,81 @@ describe.skipIf(!url)("BugQueryRepositoryImpl on PostgreSQL", () => {
     });
   });
 
+  describe("a malformed reporter address", () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(async () => {
+      // The logger the repository loaded, after the modules were reset
+      const logger = (await import("#src/common/logger.js")).default;
+      warn = vi.spyOn(logger, "warn").mockImplementation(() => logger);
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    it("leaves the bug list whole: the address shown as stored and flagged", async () => {
+      const guest = await onGitHub({
+        reporterEmail: " Guest@Uni.edu ",
+        createdAt: "2026-12-01T10:00:00Z",
+      });
+      const odd = await onGitHub({
+        reporterEmail: "guest at uni",
+        createdAt: "2026-12-02T10:00:00Z",
+      });
+      const member = await onGitHub({
+        createdById: "u-ana",
+        createdAt: "2026-12-03T10:00:00Z",
+      });
+
+      const response = await list();
+
+      expect(response.errorCode).toBeUndefined();
+      expect(ids(response.data)).toEqual([member, odd, guest]);
+      expect(
+        response.data?.map(({ reporterEmail, reporterEmailValid }) => [
+          reporterEmail,
+          reporterEmailValid,
+        ]),
+      ).toEqual([
+        [undefined, undefined],
+        ["guest at uni", false],
+        ["guest@uni.edu", true],
+      ]);
+      expect(response.totalCount).toBe(3);
+    });
+
+    it("logs the bug, never the address, once per read", async () => {
+      const odd = await onGitHub({ reporterEmail: "secret\nforged line" });
+
+      await list();
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0]?.[0]);
+      expect(line).toBe(`[bugs] bug ${odd} has a malformed reporter address`);
+    });
+
+    it("leaves the local list and the bug itself readable", async () => {
+      const odd = await insert({ reporterEmail: "guest@" });
+
+      const local = await localList();
+      const one = await queries.findById(new RequestModel("tx", odd));
+
+      expect(local.errorCode).toBeUndefined();
+      expect(
+        local.data?.map(({ reporterEmail, reporterEmailValid }) => [
+          reporterEmail,
+          reporterEmailValid,
+        ]),
+      ).toEqual([["guest@", false]]);
+      expect(one.errorCode).toBeUndefined();
+      expect(one.data).toMatchObject({
+        reporterEmail: "guest@",
+        reporterEmailValid: false,
+      });
+    });
+  });
+
   describe("the rejected bugs to purge", () => {
     it("are the rejected bugs last changed strictly before the date", async () => {
       const old = await insert({
