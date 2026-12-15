@@ -7,6 +7,7 @@ import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { Permission } from "#src/Domain/Permission/Entity/Permission.js";
 import { Role } from "#src/Domain/Role/Entity/Role.js";
 import { RoleFilter } from "#src/Domain/Role/Entity/RoleFilter.js";
+import type { RoleListItem } from "#src/Domain/Role/Entity/RoleListItem.js";
 import type { IGuestRoleRepository } from "#src/Domain/Role/Repository/IGuestRoleRepository.js";
 import type { IRoleRepository } from "#src/Domain/Role/Repository/IRoleRepository.js";
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
@@ -16,6 +17,7 @@ import { PermissionModel } from "../Permission/Permission.js";
 import { UserRoleModel } from "../User/UserRole.js";
 import { type RoleAttributes, RoleModel } from "./Role.js";
 import { RolePermissionModel } from "./RolePermission.js";
+import { listedRole } from "./roleRows.js";
 
 export class RoleRepositoryImpl
   implements IRoleRepository, IGuestRoleRepository
@@ -29,8 +31,8 @@ export class RoleRepositoryImpl
 
   public async queryRoles(
     request: RequestModel<RoleFilter>,
-  ): Promise<ResponseModel<Role[]>> {
-    const response = new ResponseModel<Role[]>(request.transactionId);
+  ): Promise<ResponseModel<RoleListItem[]>> {
+    const response = new ResponseModel<RoleListItem[]>(request.transactionId);
 
     try {
       const { data: filter = new RoleFilter() } = request;
@@ -56,7 +58,7 @@ export class RoleRepositoryImpl
           [filter.sortBy, filter.sortOrder.toUpperCase()],
           ["id", "ASC"],
         ],
-      }).then((res) => res.map(({ id, name }) => new Role(id, name)));
+      }).then((res) => res.map(listedRole));
     } catch (error) {
       logger.err("Error in getRoles:");
       logger.err(error);
@@ -149,8 +151,8 @@ export class RoleRepositoryImpl
 
   public async queryById(
     request: RequestModel<string>,
-  ): Promise<ResponseModel<Role>> {
-    const response = new ResponseModel<Role>(request.transactionId);
+  ): Promise<ResponseModel<RoleListItem>> {
+    const response = new ResponseModel<RoleListItem>(request.transactionId);
 
     try {
       const { data } = request;
@@ -164,7 +166,9 @@ export class RoleRepositoryImpl
       const found = await RoleModel.findOne({
         where: { id: Number(data) },
       });
-      response.data = found ? new Role(found.id, found.name) : null;
+      // Read as the list reads it, so that a role listed can be opened and
+      // renamed
+      response.data = found ? listedRole(found) : null;
     } catch (error) {
       logger.err("Error in queryById:");
       logger.err(error);

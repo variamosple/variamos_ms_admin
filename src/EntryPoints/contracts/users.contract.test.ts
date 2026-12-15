@@ -20,6 +20,10 @@ import type {
 } from "#src/Domain/Mfa/UseCase/MfaResetUseCase.js";
 import { Permission } from "#src/Domain/Permission/Entity/Permission.js";
 import { Role } from "#src/Domain/Role/Entity/Role.js";
+import {
+  type RoleListItem,
+  roleListItemOf,
+} from "#src/Domain/Role/Entity/RoleListItem.js";
 import { User } from "#src/Domain/User/Entity/User.js";
 import {
   type UserListItem,
@@ -252,7 +256,9 @@ describe("Account routes keep the shape VariaMosAdmin reads", () => {
 
   it("GET /v1/users/:id/roles", async () => {
     roles.queryUserRoles.mockResolvedValue(
-      new ResponseModel<Role[]>("tx").withResponse([new Role(1, "Admin")]),
+      new ResponseModel<RoleListItem[]>("tx").withResponse([
+        roleListItemOf({ id: 1, name: "Admin" }),
+      ]),
     );
 
     const res = await request(app).get(

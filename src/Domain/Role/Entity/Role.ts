@@ -16,7 +16,7 @@ export class Role {
     name: string,
     permissions?: Permission[],
   ) {
-    if (!name || !Role.ROLE_NAME_REGEX.test(name)) {
+    if (!Role.isValidName(name)) {
       throw new DomainError(
         DomainErrorCodes.INVALID_INPUT,
         "Role name must start with an uppercase letter, followed by lowercase words separated by single spaces (e.g. 'Test role').",
@@ -25,6 +25,11 @@ export class Role {
     this.id = id;
     this.name = name.trim();
     this.permissions = permissions;
+  }
+
+  /** Whether a name would be accepted, without throwing. */
+  public static isValidName(name: string | null | undefined): boolean {
+    return Boolean(name) && Role.ROLE_NAME_REGEX.test(name ?? "");
   }
 
   public static builder(): RoleBuilder {

@@ -1,4 +1,4 @@
-import { QueryTypes } from "sequelize";
+import { ForeignKeyConstraintError, QueryTypes } from "sequelize";
 import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
@@ -108,27 +108,19 @@ export class RolePermissionRepositoryImpl
         );
       }
 
-      const foundRole = await RolePermissionModel.findOne({
-        where: {
-          roleId,
-          permissionId,
-        },
+      // ON CONFLICT DO NOTHING: a permission held already, or given meanwhile
+      // by a simultaneous request, is a success, never a second row nor a 500
+      await RolePermissionModel.bulkCreate([{ roleId, permissionId }], {
+        ignoreDuplicates: true,
       });
-
-      if (foundRole) {
-        response.data = request.data;
-      } else {
-        const newRolePermission = await RolePermissionModel.create({
-          roleId,
-          permissionId,
-        });
-
-        response.data = new RolePermission(
-          newRolePermission.roleId,
-          newRolePermission.permissionId,
+      response.data = new RolePermission(roleId, permissionId);
+    } catch (error) {
+      if (error instanceof ForeignKeyConstraintError) {
+        return response.withError(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          "This role or this permission does not exist.",
         );
       }
-    } catch (error) {
       logger.err("Error in createRolePermission:");
       logger.err(error);
       response.withError(

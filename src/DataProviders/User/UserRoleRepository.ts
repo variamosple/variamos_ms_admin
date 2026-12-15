@@ -1,10 +1,11 @@
-import { QueryTypes } from "sequelize";
+import { ForeignKeyConstraintError, QueryTypes } from "sequelize";
 import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { Permission } from "#src/Domain/Permission/Entity/Permission.js";
 import { Role } from "#src/Domain/Role/Entity/Role.js";
+import type { RoleListItem } from "#src/Domain/Role/Entity/RoleListItem.js";
 import { UserRole } from "#src/Domain/User/Entity/UserRole.js";
 import type { UserRoleFilter } from "#src/Domain/User/Entity/UserRoleFilter.js";
 import type { IUserRoleRepository } from "#src/Domain/User/Repository/IUserRoleRepository.js";
@@ -12,6 +13,10 @@ import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { BaseRepository } from "../BaseRepository.js";
 import { PermissionModel } from "../Permission/Permission.js";
 import { RoleModel } from "../Role/Role.js";
+// Declares the "permissions" of a role, which queryUserRolesDetails reads:
+// without it, this file worked only when another one had loaded it
+import "../Role/RolePermission.js";
+import { listedRole } from "../Role/roleRows.js";
 import { UserModel } from "./User.js";
 import { UserRoleModel } from "./UserRole.js";
 
@@ -21,8 +26,8 @@ export class UserRoleRepositoryImpl
 {
   public async queryUserRoles(
     request: RequestModel<UserRoleFilter>,
-  ): Promise<ResponseModel<Role[]>> {
-    const response = new ResponseModel<Role[]>(request.transactionId);
+  ): Promise<ResponseModel<RoleListItem[]>> {
+    const response = new ResponseModel<RoleListItem[]>(request.transactionId);
 
     try {
       const { data: filter } = request;
@@ -57,13 +62,14 @@ export class UserRoleRepositoryImpl
         FROM ${DB_SCHEMA}.role r
         INNER JOIN ${DB_SCHEMA}.user_role ur ON r.id = ur.role_id
         WHERE ur.user_id = :userId
+        ORDER BY r.name ASC, r.id ASC
         LIMIT :limit OFFSET :offset;
       `,
         {
           type: QueryTypes.SELECT,
           replacements,
         },
-      ).then((res) => res.map(({ id, name }) => new Role(id, name)));
+      ).then((res) => res.map(listedRole));
     } catch (error) {
       logger.err("Error in queryUserRoles:");
       logger.err(error);
@@ -150,24 +156,19 @@ export class UserRoleRepositoryImpl
         );
       }
 
-      const foundUserRole = await UserRoleModel.findOne({
-        where: {
-          userId,
-          roleId,
-        },
+      // ON CONFLICT DO NOTHING: a role held already, or given meanwhile by a
+      // simultaneous request, is a success, never a second row nor a 500
+      await UserRoleModel.bulkCreate([{ userId, roleId }], {
+        ignoreDuplicates: true,
       });
-
-      if (foundUserRole) {
-        response.data = request.data;
-      } else {
-        const newUserRole = await UserRoleModel.create({
-          userId,
-          roleId,
-        });
-
-        response.data = new UserRole(newUserRole.userId, newUserRole.roleId);
-      }
+      response.data = new UserRole(userId, roleId);
     } catch (error) {
+      if (error instanceof ForeignKeyConstraintError) {
+        return response.withError(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          "This account or this role does not exist.",
+        );
+      }
       logger.err("Error in createUserRole:");
       logger.err(error);
       response.withError(

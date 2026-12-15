@@ -73,7 +73,9 @@ const roles = (j: Journal) => {
   repo.createRole.mockResolvedValue(ok(new Role(3, "Editor")));
   repo.updateRole.mockResolvedValue(ok(new Role(3, "Writer")));
   repo.deleteRole.mockResolvedValue(ok());
-  repo.queryById.mockResolvedValue(ok(new Role(3, "Editor")));
+  repo.queryById.mockResolvedValue(
+    ok({ id: 3, name: "Editor", nameValid: true }),
+  );
   return new RoleManagementUseCase(repo, j);
 };
 const permissions = (j: Journal) => {
