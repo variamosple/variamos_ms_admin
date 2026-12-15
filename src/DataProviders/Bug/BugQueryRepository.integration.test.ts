@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { QueryTypes, Sequelize } from "sequelize";
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -455,6 +456,69 @@ describe.skipIf(!url)("BugQueryRepositoryImpl on PostgreSQL", () => {
       expect(missing.errorCode).toBeUndefined();
       expect(missing.data).toBeNull();
       expect(noId.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+    });
+  });
+
+  describe("a status stored outside the list", () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(async () => {
+      // The logger the repository loaded, after the modules were reset
+      const logger = (await import("#src/common/logger.js")).default;
+      warn = vi.spyOn(logger, "warn").mockImplementation(() => logger);
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    it("leaves the bug list whole: the bug shown as stored and flagged", async () => {
+      const valid = await onGitHub({ createdAt: "2026-12-01T10:00:00Z" });
+      const odd = await onGitHub({
+        status: "Open",
+        createdAt: "2026-12-02T10:00:00Z",
+      });
+
+      const response = await list();
+
+      expect(response.errorCode).toBeUndefined();
+      expect(ids(response.data)).toEqual([odd, valid]);
+      expect(
+        response.data?.map(({ status, statusValid }) => [status, statusValid]),
+      ).toEqual([
+        ["Open", false],
+        ["open", true],
+      ]);
+      expect(response.totalCount).toBe(2);
+    });
+
+    it("logs the bug and its status, once per read", async () => {
+      const odd = await onGitHub({ status: "wontfix\nforged line" });
+
+      await list();
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0]?.[0]);
+      expect(line).toContain(odd);
+      expect(line).toContain(JSON.stringify("wontfix\nforged line"));
+      expect(line).not.toContain("\n");
+    });
+
+    it("leaves the local list and the bug itself readable", async () => {
+      const odd = await insert({
+        status: "triaged",
+        reporterEmail: "ana@uni.edu",
+      });
+
+      const local = await localList();
+      const one = await queries.findById(new RequestModel("tx", odd));
+
+      expect(local.errorCode).toBeUndefined();
+      expect(local.data?.map(({ statusValid }) => statusValid)).toEqual([
+        false,
+      ]);
+      expect(one.errorCode).toBeUndefined();
+      expect(one.data).toMatchObject({ status: "triaged", statusValid: false });
     });
   });
 

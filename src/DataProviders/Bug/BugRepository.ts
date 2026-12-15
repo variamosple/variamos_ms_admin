@@ -165,7 +165,7 @@ export class BugRepositoryImpl implements IBugRepository {
 
         response.data = Bug.builder()
           .setId(dbBug.id)
-          .setStatus(dbBug.status)
+          .setStoredStatus(dbBug.status)
           .build();
       });
     } catch (error) {
@@ -375,7 +375,7 @@ export class BugRepositoryImpl implements IBugRepository {
 
         response.data = Bug.builder()
           .setId(dbBug.id)
-          .setStatus(dbBug.status)
+          .setStoredStatus(dbBug.status)
           .build();
       });
     } catch (error) {
