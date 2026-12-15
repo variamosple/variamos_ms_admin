@@ -4,8 +4,10 @@ import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { Permission } from "#src/Domain/Permission/Entity/Permission.js";
-import { Role } from "#src/Domain/Role/Entity/Role.js";
-import type { RoleListItem } from "#src/Domain/Role/Entity/RoleListItem.js";
+import type {
+  RoleDetailsItem,
+  RoleListItem,
+} from "#src/Domain/Role/Entity/RoleListItem.js";
 import { UserRole } from "#src/Domain/User/Entity/UserRole.js";
 import type { UserRoleFilter } from "#src/Domain/User/Entity/UserRoleFilter.js";
 import type { IUserRoleRepository } from "#src/Domain/User/Repository/IUserRoleRepository.js";
@@ -84,8 +86,10 @@ export class UserRoleRepositoryImpl
 
   public async queryUserRolesDetails(
     request: RequestModel<UserRoleFilter>,
-  ): Promise<ResponseModel<Role[]>> {
-    const response = new ResponseModel<Role[]>(request.transactionId);
+  ): Promise<ResponseModel<RoleDetailsItem[]>> {
+    const response = new ResponseModel<RoleDetailsItem[]>(
+      request.transactionId,
+    );
 
     try {
       const { data: filter } = request;
@@ -107,19 +111,19 @@ export class UserRoleRepositoryImpl
           },
         ],
         attributes: ["id", "name"],
+        order: [
+          ["name", "ASC"],
+          ["id", "ASC"],
+        ],
       }).then((roles) =>
-        roles.map((role) => {
-          const typedRole = role;
-          return new Role(
-            typedRole.id,
-            typedRole.name,
-            typedRole.permissions
-              ? typedRole.permissions.map(
-                  ({ id, name }) => new Permission(id, name),
-                )
-              : undefined,
-          );
-        }),
+        // As the list of the roles: a name outside the rule is flagged and
+        // logged, never a 500 for all the roles of the account (ADR-0151)
+        roles.map((role) => ({
+          ...listedRole(role),
+          permissions: (role.permissions ?? []).map(
+            ({ id, name }) => new Permission(id, name),
+          ),
+        })),
       );
     } catch (error) {
       logger.err("Error in queryUserRolesDetails:");

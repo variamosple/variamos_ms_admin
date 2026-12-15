@@ -1,4 +1,5 @@
 import type { Nullable } from "#src/Domain/Core/Entity/Nullable.js";
+import type { Permission } from "#src/Domain/Permission/Entity/Permission.js";
 import { Role } from "./Role.js";
 
 /**
@@ -14,6 +15,15 @@ export interface RoleListItem {
   name: string;
   /** False when the stored name would be refused today. */
   nameValid: boolean;
+}
+
+/**
+ * A role of an account with its permissions (the accordion of the account
+ * list), read as the lists read it: a name outside the rule is flagged, and
+ * no longer fails the roles of the account.
+ */
+export interface RoleDetailsItem extends RoleListItem {
+  permissions: Permission[];
 }
 
 /** A stored role row, as the database gives it. */

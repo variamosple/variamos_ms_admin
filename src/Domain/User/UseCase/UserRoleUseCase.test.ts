@@ -1,8 +1,10 @@
 import { type MockProxy, mock } from "vitest-mock-extended";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
-import type { Role } from "#src/Domain/Role/Entity/Role.js";
-import type { RoleListItem } from "#src/Domain/Role/Entity/RoleListItem.js";
+import type {
+  RoleDetailsItem,
+  RoleListItem,
+} from "#src/Domain/Role/Entity/RoleListItem.js";
 import { UserRole } from "../Entity/UserRole.js";
 import { UserRoleFilter } from "../Entity/UserRoleFilter.js";
 import type { IUserRoleRepository } from "../Repository/IUserRoleRepository.js";
@@ -31,7 +33,7 @@ describe("UserRoleUseCase", () => {
 
   it("should query user roles details", async () => {
     mockRepository.queryUserRolesDetails.mockResolvedValue(
-      new ResponseModel<Role[]>("tx-1").withResponse([]),
+      new ResponseModel<RoleDetailsItem[]>("tx-1").withResponse([]),
     );
     const req = new RequestModel("tx-1", new UserRoleFilter("user-123"));
     const res = await useCase.queryUserRolesDetails(req);
