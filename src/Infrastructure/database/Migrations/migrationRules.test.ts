@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Sequelize } from "sequelize";
 import { describe, expect, it, vi } from "vitest";
+import { Country } from "#src/Domain/Countries/Entity/Country.js";
 import { Permission } from "#src/Domain/Permission/Entity/Permission.js";
 import { PERMISSION_NAME_PATTERN } from "./0014-permission-name-format.js";
 import { versionedFunctions } from "./0015-versioned-functions.js";
@@ -13,6 +14,7 @@ import { signInsByHour } from "./0028-sign-ins-by-hour.js";
 import { visitsByHour } from "./0030-visits-by-hour.js";
 import { visitDayIndex } from "./0031-visit-day-index.js";
 import { anonymousVisitsMigration } from "./0032-anonymous-visits.js";
+import { COUNTRY_CODE3_PATTERN } from "./0047-country-code3-required.js";
 import type { MigrationContext } from "./MigrationContext.js";
 import { ADMIN_MIGRATIONS } from "./Migrator.js";
 
@@ -60,6 +62,26 @@ describe("migration rules", () => {
     }
     expect(new RegExp(PERMISSION_NAME_PATTERN).test(name)).toBe(domain);
   });
+
+  // The database and the domain accept the same country code3
+  it.each(["COL", "FRA", "col", "CO", "COLO", "C0L", " COL", ""])(
+    "judges the code3 %j as the domain does",
+    (code3) => {
+      let domain = true;
+      try {
+        new Country({
+          code: "CO",
+          name: "Colombia",
+          latitude: 4,
+          longitude: -74,
+          code3,
+        });
+      } catch {
+        domain = false;
+      }
+      expect(new RegExp(COUNTRY_CODE3_PATTERN).test(code3)).toBe(domain);
+    },
+  );
 
   it.each([
     ["0015", versionedFunctions],

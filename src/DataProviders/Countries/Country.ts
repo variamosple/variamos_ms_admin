@@ -39,11 +39,11 @@ CountryModel.init(
       type: NUMBER,
       allowNull: false,
     },
-    // Nullable in the database, as declared here; the domain refuses a
-    // country without its three letters (Domain/Countries/Entity/Country.ts)
+    // Required, three capital letters, since migration 0047, as the domain
+    // demands (Domain/Countries/Entity/Country.ts)
     code3: {
       type: TEXT,
-      allowNull: true,
+      allowNull: false,
     },
   },
   {

@@ -261,14 +261,17 @@ describe.skipIf(!url)("Models against the schema after the migrations", () => {
     expect(
       await differences("t79_prod", "country", [
         { field: "code", type: { key: "UUID" } },
-        { field: "code3", type: { key: "TEXT" }, allowNull: false },
         { field: "name", type: { key: "GEOMETRY" } },
       ]),
     ).toEqual([
       "country.code: varchar for UUID",
-      "country.code3: nullable, the model requires it",
       "country.name: type GEOMETRY unknown to this test",
     ]);
+    expect(
+      await differences("t79_prod", "user", [
+        { field: "country_code", type: { key: "TEXT" }, allowNull: false },
+      ]),
+    ).toEqual(["user.country_code: nullable, the model requires it"]);
     expect(await differences("t79_prod", "no_such_table", [])).toEqual([
       "no_such_table: no table",
     ]);
