@@ -108,16 +108,16 @@ const expectContract = (schema: z.ZodType, body: unknown) => {
 const attachment = () =>
   BugAttachment.builder()
     .setId(7)
-    .setFilePath("bugs/bug-1/screenshot.png")
+    .setFilePath("bugs/2d4f6a8c-0e1b-4c3d-9e5f-7a8b9c0d1e2f/screenshot.png")
     .setFileType("image/png")
-    .setBugId("bug-1")
+    .setBugId("2d4f6a8c-0e1b-4c3d-9e5f-7a8b9c0d1e2f")
     .setCreatedAt(new Date("2026-11-02T10:00:00Z"))
     .build();
 
 // A bug with every field the repositories fill
 const fullBug = () =>
   Bug.builder()
-    .setId("bug-1")
+    .setId("2d4f6a8c-0e1b-4c3d-9e5f-7a8b9c0d1e2f")
     .setTitle("The editor freezes")
     .setDescription("After the third model")
     .setOriginalTitle("editor broken!!")
@@ -306,7 +306,7 @@ describe("Bug routes keep the shape VariaMosAdmin reads", () => {
     );
 
     const res = await request(app)
-      .put("/bugs/bug-1/assignees")
+      .put("/bugs/2d4f6a8c-0e1b-4c3d-9e5f-7a8b9c0d1e2f/assignees")
       .send({ userIds: ["admin-1"] });
 
     expect(res.status).toBe(200);
@@ -342,7 +342,7 @@ describe("Bug routes keep the shape VariaMosAdmin reads", () => {
     );
 
     const res = await request(app)
-      .post("/bugs/bug-1/attachments")
+      .post("/bugs/2d4f6a8c-0e1b-4c3d-9e5f-7a8b9c0d1e2f/attachments")
       .attach("file", PNG_BYTES, {
         filename: "screenshot.png",
         contentType: "image/png",
@@ -358,7 +358,7 @@ describe("Bug routes keep the shape VariaMosAdmin reads", () => {
         BugNote.builder()
           .setId(3)
           .setBody("Reproduced")
-          .setBugId("bug-1")
+          .setBugId("2d4f6a8c-0e1b-4c3d-9e5f-7a8b9c0d1e2f")
           .setAuthorId("admin-1")
           .setCreatedAt(new Date("2026-11-02T11:00:00Z"))
           .setAuthor({ name: "Admin" })
@@ -366,7 +366,9 @@ describe("Bug routes keep the shape VariaMosAdmin reads", () => {
       ]),
     );
 
-    const res = await request(app).get("/bugs/bug-1/notes");
+    const res = await request(app).get(
+      "/bugs/2d4f6a8c-0e1b-4c3d-9e5f-7a8b9c0d1e2f/notes",
+    );
 
     expect(res.status).toBe(200);
     expectContract(envelope(notesSchema), res.body);

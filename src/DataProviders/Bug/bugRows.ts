@@ -5,8 +5,10 @@ import {
   type WhereAttributeHash,
   type WhereOptions,
 } from "sequelize";
+import logger from "#src/common/logger.js";
 import { Bug, type BugUserRef } from "#src/Domain/Bug/Entity/Bug.js";
 import type { BugFilter } from "#src/Domain/Bug/Entity/BugFilter.js";
+import { isBugStatus } from "#src/Domain/Bug/Entity/BugStatus.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { UserModel } from "../User/User.js";
 import { BugModel } from "./Bug.js";
@@ -19,8 +21,9 @@ export type BugWhere = WhereAttributeHash & { [Op.or]?: object[] };
  * A bug from its row, with the creator and attachments that the query
  * included; each read adds what it reads besides.
  */
-export const bugFromRow = (dbBug: BugModel) =>
-  Bug.builder()
+export const bugFromRow = (dbBug: BugModel) => {
+  warnOfStoredStatus(dbBug);
+  return Bug.builder()
     .setId(dbBug.id)
     .setTitle(dbBug.title)
     .setDescription(dbBug.description)
@@ -29,7 +32,7 @@ export const bugFromRow = (dbBug: BugModel) =>
     .setPriority(dbBug.priority)
     .setCategory(dbBug.category || undefined)
     .setComponent(dbBug.component || undefined)
-    .setStatus(dbBug.status)
+    .setStoredStatus(dbBug.status)
     .setGithubRepo(dbBug.githubRepo || undefined)
     .setCreatedById(dbBug.createdById || undefined)
     .setReporterEmail(dbBug.reporterEmail || undefined)
@@ -44,6 +47,19 @@ export const bugFromRow = (dbBug: BugModel) =>
         : undefined,
     )
     .setAttachments(dbBug.attachments ?? undefined);
+};
+
+/**
+ * A status outside the list is read as stored and logged, so that it is
+ * seen and set right (EV-94 V3c, as the role names of ADR-0151). A status
+ * is no personal data; JSON keeps a stored line break out of the log.
+ */
+const warnOfStoredStatus = ({ id, status }: BugModel) => {
+  if (isBugStatus(status)) return;
+  logger.warn(
+    `[bugs] bug ${String(id)} has a status outside the list: ${JSON.stringify(status.slice(0, 40))}`,
+  );
+};
 
 /** Newest first; the id keeps bugs created at the same time on one page. */
 const NEWEST_FIRST: [string, string][] = [

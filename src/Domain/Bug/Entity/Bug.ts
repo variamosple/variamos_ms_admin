@@ -30,6 +30,12 @@ export class Bug {
   public category?: string;
   public component?: BugComponentValue;
   public status!: string;
+  /**
+   * False when the stored status is outside the list (EV-94 V3c, as
+   * nameValid for the roles, ADR-0151): the bug is shown as stored and
+   * flagged instead of failing the whole list. Set by every read.
+   */
+  public statusValid?: boolean;
   public githubRepo!: string;
   public gitIssueNumber!: number;
   public githubCreator!: string;
@@ -70,6 +76,7 @@ class BugBuilder {
   // Any text until build() refuses one that is not a component
   public component?: string;
   public status!: string;
+  public statusValid?: boolean;
   public githubRepo?: string;
   public gitIssueNumber?: number;
   public githubCreator?: string;
@@ -120,6 +127,15 @@ class BugBuilder {
   }
   public setStatus(status: string) {
     this.status = status;
+    return this;
+  }
+  /**
+   * The status as the database holds it: kept even outside the list, and
+   * flagged, so that one row never fails a list. Writes use setStatus.
+   */
+  public setStoredStatus(status: string) {
+    this.status = status;
+    this.statusValid = isBugStatus(status);
     return this;
   }
   public setGithubRepo(githubRepo?: string) {
@@ -204,8 +220,13 @@ class BugBuilder {
         `Bug component must be one of: ${BUG_COMPONENTS.join(", ")}.`,
       );
     }
-    // A status outside the list, or a malformed address, is refused (EV-47)
-    if (this.status !== undefined && !isBugStatus(this.status)) {
+    // A status outside the list, or a malformed address, is refused (EV-47),
+    // except a stored status, read as it is (setStoredStatus)
+    if (
+      this.status !== undefined &&
+      this.statusValid === undefined &&
+      !isBugStatus(this.status)
+    ) {
       throw new DomainError(
         DomainErrorCodes.INVALID_INPUT,
         `Unknown bug status: ${this.status.slice(0, 40)}.`,

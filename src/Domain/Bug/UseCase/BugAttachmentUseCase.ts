@@ -154,6 +154,7 @@ export class BugAttachmentUseCase {
           filePath,
           fileType: fileType.mimeType,
           bugId: data.bugId,
+          maxPerBug: MAX_ATTACHMENTS_PER_BUG,
         }),
       );
       if (created.errorCode) {

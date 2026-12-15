@@ -30,6 +30,7 @@ import { sendError } from "./errorResponse.js";
 import { pageOf, sendInvalidPage, sendInvalidQuery } from "./pagination.js";
 import { queryText } from "./queryText.js";
 import { checkedBody, readBody, validBody } from "./requestBody.js";
+import { routeIdOf, toUuid } from "./routeIds.js";
 import { sessionAccountIdOf } from "./sessionAccount.js";
 
 /** A list of account ids, each a non-empty string. */
@@ -310,6 +311,7 @@ function addBugListRoutes(
     "/:id/assignees",
     authMiddleware,
     hasPermissions(["bugs::update"]),
+    routeIdOf(toUuid, "bugId", "setBugAssignees"),
     setBugAssignees(bugAssignmentUseCase),
   );
 

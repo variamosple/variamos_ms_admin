@@ -1,4 +1,4 @@
-import { ForeignKeyConstraintError } from "sequelize";
+import { ForeignKeyConstraintError, QueryTypes } from "sequelize";
 import logger from "#src/common/logger.js";
 import { BugAttachment } from "#src/Domain/Bug/Entity/BugAttachment.js";
 import type { IBugAttachmentRepository } from "#src/Domain/Bug/Repository/IBugAttachmentRepository.js";
@@ -6,6 +6,7 @@ import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { INTERNAL_ERROR_MESSAGE } from "#src/Domain/Core/Error/InternalErrorMessage.js";
+import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { BugAttachmentModel } from "./BugAttachment.js";
 
 /** The files attached to bugs. */
@@ -36,6 +37,7 @@ export class BugAttachmentRepositoryImpl implements IBugAttachmentRepository {
       filePath: string;
       fileType: string;
       bugId: string;
+      maxPerBug: number;
     }>,
   ): Promise<ResponseModel<BugAttachment>> {
     const response = new ResponseModel<BugAttachment>(request.transactionId);
@@ -47,12 +49,38 @@ export class BugAttachmentRepositoryImpl implements IBugAttachmentRepository {
           "Attachment data is required.",
         );
       }
-      const { filePath, fileType, bugId } = data;
-      const attachment = await BugAttachmentModel.create({
-        filePath,
-        fileType,
-        bugId,
+      const { filePath, fileType, bugId, maxPerBug } = data;
+      const attachment = await VARIAMOS_ORM.transaction(async (transaction) => {
+        // One file at a time for a bug: without the lock, two files sent at
+        // once each counted the same files, and both passed the limit
+        const bugs = await VARIAMOS_ORM.query(
+          `SELECT id FROM ${DB_SCHEMA}.bugs WHERE id = :bugId
+             FOR NO KEY UPDATE`,
+          { replacements: { bugId }, type: QueryTypes.SELECT, transaction },
+        );
+        if (bugs.length === 0) return "missing";
+        const kept = await BugAttachmentModel.count({
+          where: { bugId },
+          transaction,
+        });
+        if (kept >= maxPerBug) return "full";
+        return await BugAttachmentModel.create(
+          { filePath, fileType, bugId },
+          { transaction },
+        );
       });
+      if (attachment === "missing") {
+        return response.withError(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          "Bug not found.",
+        );
+      }
+      if (attachment === "full") {
+        return response.withError(
+          DomainErrorCodes.INVALID_INPUT,
+          `A bug keeps at most ${maxPerBug} files.`,
+        );
+      }
       response.data = BugAttachment.builder()
         .setId(attachment.id)
         .setFilePath(attachment.filePath)
