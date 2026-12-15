@@ -124,6 +124,13 @@ export const approvalNoteOf = (
     : `[Audit] The bug was approved and sent to GitHub. The fields were not modified by the administrator.${commentLine}`;
 };
 
+/**
+ * The audit note of a bug that leaves a status stored outside the list: the
+ * old status as stored, in JSON so that a line break in it stays visible.
+ */
+export const unknownStatusNoteOf = (stored: string, status: string): string =>
+  `[Audit] The stored status ${JSON.stringify(stored)} was outside the list; it was set to "${status}".`;
+
 const CORRECTED_FIELDS = [
   "title",
   "description",

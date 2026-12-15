@@ -3,7 +3,10 @@ import { withJournal } from "#src/Domain/Activity/withJournal.js";
 import type { IBugTrackerConfig } from "#src/Domain/Bug/Config/IBugTrackerConfig.js";
 import type { Bug } from "#src/Domain/Bug/Entity/Bug.js";
 import { isBugComponent } from "#src/Domain/Bug/Entity/BugComponent.js";
-import { canChangeStatus } from "#src/Domain/Bug/Entity/BugStatus.js";
+import {
+  canChangeStatus,
+  isBugStatus,
+} from "#src/Domain/Bug/Entity/BugStatus.js";
 import type { BugRepositories } from "#src/Domain/Bug/Repository/BugRepositories.js";
 import type { IBugScheduleProvider } from "#src/Domain/Bug/Service/BugScheduleService.js";
 import type { IGitHubTokenProvider } from "#src/Domain/Bug/Service/IGitHubTokenProvider.js";
@@ -21,6 +24,7 @@ import {
   invalidEdit,
   modifiedFieldsOf,
   type StatusChange,
+  unknownStatusNoteOf,
 } from "./bugApproval.js";
 
 export interface BugLifecycleUseCaseDependencies {
@@ -181,11 +185,7 @@ export class BugLifecycleUseCase {
             component,
             githubRepo: data.githubRepo,
           },
-          // Only the approval, not a bug reopened later (EV-145, MET-09)
-          note:
-            previousStatus === "pending" && data.status === "open"
-              ? approvalNoteOf(modifiedFields, data.comment)
-              : undefined,
+          note: this.noteOf(previousStatus, data, modifiedFields),
         };
       },
     );
@@ -194,6 +194,21 @@ export class BugLifecycleUseCase {
       await this.undoOnGitHub(data.id, undoing.run);
     }
     return response;
+  }
+
+  // Only the approval, not a bug reopened later (EV-145, MET-09), and the
+  // way out of a status stored outside the list, which names it
+  private noteOf(
+    previousStatus: string,
+    data: StatusChange,
+    modifiedFields: string[],
+  ): string | undefined {
+    if (!isBugStatus(previousStatus)) {
+      return unknownStatusNoteOf(previousStatus, data.status);
+    }
+    return previousStatus === "pending" && data.status === "open"
+      ? approvalNoteOf(modifiedFields, data.comment)
+      : undefined;
   }
 
   // The status was not saved: GitHub goes back to what the database keeps

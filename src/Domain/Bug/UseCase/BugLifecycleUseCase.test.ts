@@ -2026,4 +2026,194 @@ describe("BugLifecycleUseCase", () => {
       );
     });
   });
+
+  describe("updateStatus from a status stored outside the list", () => {
+    // A bug as the database reads it, with a status the list does not have
+    const storedBug = (status: string, issueNumber?: number) =>
+      Bug.builder()
+        .setId("bug-9")
+        .setTitle("Title")
+        .setDescription("Detail description")
+        .setStoredStatus(status)
+        .setGithubRepo("VariaMos/VariaMosAdmin")
+        .setGitIssueNumber(issueNumber)
+        .build();
+
+    const change = (status: string, comment?: string) =>
+      useCase.updateStatus(
+        new RequestModel("tx-1", {
+          id: "bug-9",
+          status,
+          adminId: "admin-1",
+          comment,
+        }),
+      );
+
+    beforeEach(() => {
+      mockTokenResolver.resolveGitHubToken.mockResolvedValue("token");
+      mockIssueTracker.closeIssue.mockResolvedValue(true);
+      mockIssueTracker.reopenIssue.mockResolvedValue(true);
+      mockIssueTracker.removeLabel.mockResolvedValue(true);
+    });
+
+    it("sets a status of the list, with an audit note naming the stored one", async () => {
+      mockBugRepository.findById.mockResolvedValue(
+        new ResponseModel<Bug>("tx-1").withResponse(
+          storedBug("Fixed\nby hand"),
+        ),
+      );
+
+      const res = await change("closed", "Back in the list");
+
+      expect(res.errorCode).toBeUndefined();
+      expect(mockBugRepository.changeStatus).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { id: "bug-9", from: "Fixed\nby hand" },
+        }),
+        expect.any(Function),
+      );
+      expect(written).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            id: "bug-9",
+            status: "closed",
+            comment: "Back in the list",
+          }),
+        }),
+      );
+      expect(mockBugRepository.createNote).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            bugId: "bug-9",
+            body: '[Audit] The stored status "Fixed\\nby hand" was outside the list; it was set to "closed".',
+            kind: "audit",
+          },
+        }),
+      );
+      expect(mockJournal.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "bug.status.update",
+          entityId: "bug-9",
+          before: { status: "Fixed\nby hand" },
+          after: { status: "closed" },
+          outcome: "success",
+        }),
+      );
+    });
+
+    it.each(["pending", "rejected", "purged", "Done"])(
+      "refuses %s without touching GitHub or the database",
+      async (to) => {
+        mockBugRepository.findById.mockResolvedValue(
+          new ResponseModel<Bug>("tx-1").withResponse(storedBug("Fixed", 500)),
+        );
+
+        const res = await change(to);
+
+        expect(res.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+        expect(res.message).toBe(`A bug cannot go from "Fixed" to "${to}".`);
+        expect(mockBugRepository.changeStatus).not.toHaveBeenCalled();
+        expect(mockIssueTracker.closeIssue).not.toHaveBeenCalled();
+        expect(mockIssueTracker.reopenIssue).not.toHaveBeenCalled();
+      },
+    );
+
+    it("never opens an issue for a bug that has none: publication is the approval", async () => {
+      mockBugRepository.findById.mockResolvedValue(
+        new ResponseModel<Bug>("tx-1").withResponse(storedBug("Fixed")),
+      );
+
+      const res = await change("open");
+
+      expect(res.errorCode).toBeUndefined();
+      expect(mockIssueTracker.createIssue).not.toHaveBeenCalled();
+      expect(written).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: "open",
+            gitIssueNumber: undefined,
+          }),
+        }),
+      );
+    });
+
+    it.each([
+      ["closed", "closeIssue"],
+      ["resolved", "closeIssue"],
+      ["open", "reopenIssue"],
+      ["in_progress", "reopenIssue"],
+    ] as const)(
+      "sets the issue of a bug made %s to its state with %s, whatever it was",
+      async (to, call) => {
+        mockBugRepository.findById.mockResolvedValue(
+          new ResponseModel<Bug>("tx-1").withResponse(storedBug("Fixed", 500)),
+        );
+
+        const res = await change(to);
+
+        expect(res.errorCode).toBeUndefined();
+        expect(mockIssueTracker[call]).toHaveBeenCalledWith(
+          "VariaMos/VariaMosAdmin",
+          500,
+          "token",
+        );
+        const other = call === "closeIssue" ? "reopenIssue" : "closeIssue";
+        expect(mockIssueTracker[other]).not.toHaveBeenCalled();
+      },
+    );
+
+    it("labels an issue put in progress, and takes the label off otherwise", async () => {
+      mockBugRepository.findById.mockResolvedValue(
+        new ResponseModel<Bug>("tx-1").withResponse(storedBug("Fixed", 500)),
+      );
+
+      await change("in_progress");
+      expect(mockIssueTracker.addLabels).toHaveBeenCalledWith(
+        "VariaMos/VariaMosAdmin",
+        500,
+        ["in progress"],
+        "token",
+      );
+      expect(mockIssueTracker.removeLabel).not.toHaveBeenCalled();
+
+      await change("closed");
+      expect(mockIssueTracker.removeLabel).toHaveBeenCalledWith(
+        "VariaMos/VariaMosAdmin",
+        500,
+        "in progress",
+        "token",
+      );
+    });
+
+    it("keeps the stored status when GitHub refuses", async () => {
+      mockBugRepository.findById.mockResolvedValue(
+        new ResponseModel<Bug>("tx-1").withResponse(storedBug("Fixed", 500)),
+      );
+      mockIssueTracker.closeIssue.mockResolvedValue(false);
+
+      const res = await change("closed");
+
+      expect(res.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+      expect(written).not.toHaveBeenCalled();
+      expect(mockBugRepository.createNote).not.toHaveBeenCalled();
+    });
+
+    it("does not undo the issue when the write fails: its state before is not known", async () => {
+      mockBugRepository.findById.mockResolvedValue(
+        new ResponseModel<Bug>("tx-1").withResponse(storedBug("Fixed", 500)),
+      );
+      written.mockResolvedValue(
+        new ResponseModel<Bug>("tx-1").withError(
+          DomainErrorCodes.SYSTEM_ERROR,
+          "Internal server error",
+        ),
+      );
+
+      const res = await change("closed");
+
+      expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+      expect(mockIssueTracker.closeIssue).toHaveBeenCalledTimes(1);
+      expect(mockIssueTracker.reopenIssue).not.toHaveBeenCalled();
+    });
+  });
 });

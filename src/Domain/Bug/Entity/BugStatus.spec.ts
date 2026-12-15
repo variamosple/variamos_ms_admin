@@ -21,9 +21,34 @@ describe("canChangeStatus", () => {
     ["pending", "in_progress"],
     ["closed", "resolved"],
     ["open", "open"],
-    ["unknown", "open"],
+    // Known statuses without a way out of the status route
+    ["rejected", "open"],
+    ["purged", "open"],
   ])("refuses %s to %s", (from, to) => {
     expect(canChangeStatus(from, to)).toBe(false);
+  });
+
+  describe("from a status stored outside the list", () => {
+    it.each(["open", "in_progress", "resolved", "closed"])(
+      "allows the status %s of an approved bug",
+      (to) => {
+        expect(canChangeStatus("Fixed", to)).toBe(true);
+        expect(canChangeStatus("", to)).toBe(true);
+      },
+    );
+
+    it.each([
+      // The inbox has its approval; rejection and purge have their routes
+      "pending",
+      "rejected",
+      "purged",
+      // Never another value outside the list, nor the same one
+      "Fixed",
+      "Open",
+      "",
+    ])("refuses %j", (to) => {
+      expect(canChangeStatus("Fixed", to)).toBe(false);
+    });
   });
 });
 

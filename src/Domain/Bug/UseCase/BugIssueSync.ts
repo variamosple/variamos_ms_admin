@@ -6,6 +6,7 @@ import {
 import type { Bug } from "#src/Domain/Bug/Entity/Bug.js";
 import {
   IN_PROGRESS_LABEL,
+  isBugStatus,
   isIssueOpen,
 } from "#src/Domain/Bug/Entity/BugStatus.js";
 import {
@@ -87,7 +88,11 @@ export class BugIssueSync {
     }
   }
 
-  /** Closes, reopens and labels the issue as the status moves; false on failure. */
+  /**
+   * Closes, reopens and labels the issue as the status moves; false on
+   * failure. From a status outside the list, the state of the issue is not
+   * known: it is set to the one of the new status, closed or reopened.
+   */
   public async applyStatusOnGitHub(
     repo: string,
     issueNumber: number,
@@ -97,8 +102,9 @@ export class BugIssueSync {
     const token = await this.tokenResolver.resolveGitHubToken(repo);
     if (!token) return false;
 
-    const wasOpen = isIssueOpen(from);
+    const knownFrom = isBugStatus(from);
     const willBeOpen = isIssueOpen(to);
+    const wasOpen = knownFrom ? isIssueOpen(from) : !willBeOpen;
     if (wasOpen && !willBeOpen) {
       if (
         !(await this.issueTrackerService.closeIssue(repo, issueNumber, token))
@@ -121,7 +127,7 @@ export class BugIssueSync {
         [IN_PROGRESS_LABEL],
         token,
       );
-    } else if (from === "in_progress") {
+    } else if (from === "in_progress" || !knownFrom) {
       await this.issueTrackerService.removeLabel(
         repo,
         issueNumber,
@@ -135,6 +141,8 @@ export class BugIssueSync {
   /**
    * Opens the issue of an approved bug, or moves its issue along the status;
    * a string tells why GitHub refused. `undoing` receives the way back.
+   * A bug leaving a status outside the list never opens an issue (that is
+   * the approval of a pending bug), and its issue has no known way back.
    */
   public async changeFor(
     bug: Bug,
@@ -144,8 +152,9 @@ export class BugIssueSync {
     const { from: previousStatus, to: status, comment } = change;
     const { githubRepo, gitIssueNumber } = bug;
     if (!githubRepo) return undefined;
+    const knownFrom = isBugStatus(previousStatus);
 
-    if (status === "open" && !gitIssueNumber) {
+    if (status === "open" && !gitIssueNumber && knownFrom) {
       const published = await this.publishApproved(bug, githubRepo, comment);
       if (typeof published !== "string") {
         undoing.run = () =>
@@ -166,6 +175,7 @@ export class BugIssueSync {
       if (!synced) {
         return "The GitHub issue could not be updated; the status was not changed.";
       }
+      if (!knownFrom) return undefined;
       undoing.run = async () => {
         await this.applyStatusOnGitHub(
           githubRepo,
