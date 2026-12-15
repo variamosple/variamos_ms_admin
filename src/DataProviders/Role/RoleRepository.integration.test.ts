@@ -131,25 +131,16 @@ describe.skipIf(!url)("RoleRepositoryImpl on PostgreSQL", () => {
       });
     });
 
-    it("pages roles of one name in the order of their ids", async () => {
-      const [first, second] = await addRoles("Same", "Same");
+    it("pages in the order asked without losing or repeating a role", async () => {
+      const page = async (pageNumber: number) =>
+        listed({ name: "", pageNumber, pageSize: 2, sortOrder: "desc" });
 
-      const page = (pageNumber: number) =>
-        roles.queryRoles(
-          new RequestModel(
-            "tx",
-            new RoleFilter({
-              name: "same",
-              pageNumber,
-              pageSize: 1,
-              sortOrder: "desc",
-            }),
-          ),
-        );
-
-      expect((await page(1)).data?.map(({ id }) => id)).toEqual([first]);
-      expect((await page(2)).data?.map(({ id }) => id)).toEqual([second]);
-      expect((await page(2)).totalCount).toBe(2);
+      expect(await page(1)).toEqual({
+        names: ["Teacher", "Student tutor"],
+        total: 5,
+      });
+      expect(await page(2)).toEqual({ names: ["Student", "Editor"], total: 5 });
+      expect(await page(3)).toEqual({ names: ["Admin"], total: 5 });
     });
   });
 
@@ -249,6 +240,48 @@ describe.skipIf(!url)("RoleRepositoryImpl on PostgreSQL", () => {
 
       expect(response.errorCode).toBe(DomainErrorCodes.ENTITY_NOT_FOUND);
       expect(await links("user_role")).toHaveLength(3);
+    });
+  });
+
+  describe("one name per role (0046)", () => {
+    it("creates one role only for simultaneous creations of one name", async () => {
+      const create = () =>
+        roles.createRole(new RequestModel("tx", new Role(null, "Tutor")));
+
+      const answers = await Promise.all([create(), create(), create()]);
+
+      expect(
+        answers
+          .map(({ errorCode }) => errorCode ?? "created")
+          .sort((a, b) => a.localeCompare(b)),
+      ).toEqual(["created", "DUPLICATE_ENTITY", "DUPLICATE_ENTITY"]);
+      expect(await listed({ name: "tutor" })).toEqual({
+        names: ["Tutor"],
+        total: 1,
+      });
+    });
+
+    it("refuses a name held by another role, at creation and at renaming", async () => {
+      const [admin = 0, editor = 0] = await addRoles("Admin", "Editor");
+
+      const created = await roles.createRole(
+        new RequestModel("tx", new Role(null, "Admin")),
+      );
+      const renamed = await roles.updateRole(
+        new RequestModel("tx", new Role(editor, "Admin")),
+      );
+      const kept = await roles.updateRole(
+        new RequestModel("tx", new Role(admin, "Admin")),
+      );
+
+      expect(created.errorCode).toBe(DomainErrorCodes.DUPLICATE_ENTITY);
+      expect(created.message).toBe("A role of this name already exists.");
+      expect(renamed.errorCode).toBe(DomainErrorCodes.DUPLICATE_ENTITY);
+      expect(kept.errorCode).toBeUndefined();
+      expect(await listed({ name: "" })).toEqual({
+        names: ["Admin", "Editor"],
+        total: 2,
+      });
     });
   });
 

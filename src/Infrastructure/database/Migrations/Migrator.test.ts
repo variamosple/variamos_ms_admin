@@ -515,6 +515,7 @@ describe("createMigrator", () => {
       "0043-service-actions-by-account",
       "0044-route-permissions",
       "0045-sign-up-roles-from-key",
+      "0046-role-permission-unique-names",
     ]);
   });
 });

@@ -121,7 +121,13 @@ describe.skipIf(!url)("UserRoleRepositoryImpl on PostgreSQL", () => {
     let ids: number[];
 
     beforeEach(async () => {
-      ids = await addRoles("Teacher", "Admin", "Student", "Editor", "Admin");
+      ids = await addRoles(
+        "Teacher",
+        "Admin",
+        "Student",
+        "Editor",
+        "Assistant",
+      );
       await assign("u-ana", ...ids);
       await assign("u-bruno", ids[0] ?? 0);
     });
@@ -135,16 +141,16 @@ describe.skipIf(!url)("UserRoleRepositoryImpl on PostgreSQL", () => {
       expect((await page("u-nobody")).totalCount).toBe(0);
     });
 
-    it("come by name, then by id, so that the pages lose and repeat none", async () => {
+    it("come by name, so that the pages lose and repeat none", async () => {
       const pages = [
         await page("u-ana", 1, 2),
         await page("u-ana", 2, 2),
         await page("u-ana", 3, 2),
       ];
 
-      const [teacher, admin, student, editor, otherAdmin] = ids;
+      const [teacher, admin, student, editor, assistant] = ids;
       expect(pages.map(({ data }) => data?.map(({ id }) => id))).toEqual([
-        [admin, otherAdmin],
+        [admin, assistant],
         [editor, student],
         [teacher],
       ]);
