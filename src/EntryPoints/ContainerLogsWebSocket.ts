@@ -81,10 +81,7 @@ interface ContainerLogsAccess {
  * expired: "unchecked" when it could not be read.
  */
 export type LogsSessionCheck =
-  | "allowed"
-  | "access-denied"
-  | "session-expired"
-  | "unchecked";
+  "allowed" | "access-denied" | "session-expired" | "unchecked";
 
 /**
  * What ends an open logs socket besides its account (EV-163, ADR-0139):

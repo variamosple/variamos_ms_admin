@@ -25,11 +25,7 @@ export const isConfigurationCategory = (
 ): value is ConfigurationCategory => CATEGORY_SET.has(value);
 
 export type ConfigurationValue =
-  | string
-  | number
-  | boolean
-  | string[]
-  | Record<string, unknown>;
+  string | number | boolean | string[] | Record<string, unknown>;
 
 // How the refusal of a value names the expected type
 const EXPECTED_TYPE_TEXT: Record<

@@ -13,8 +13,7 @@ export interface GoogleProfile {
 }
 
 export type GoogleSignInRefusal =
-  | "google_email_unverified"
-  | "google_password_account";
+  "google_email_unverified" | "google_password_account";
 
 export const GOOGLE_SIGN_IN_REFUSALS: readonly GoogleSignInRefusal[] = [
   "google_email_unverified",

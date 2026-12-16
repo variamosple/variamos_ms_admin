@@ -3,11 +3,7 @@ import type { EnvironmentScope } from "#src/Domain/Configuration/Entity/Configur
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 
 export type ConfigurationValue =
-  | string
-  | number
-  | boolean
-  | string[]
-  | Record<string, unknown>;
+  string | number | boolean | string[] | Record<string, unknown>;
 
 export interface ConfigurationAttributes {
   id?: number;

@@ -63,7 +63,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
+    "@biomejs/biome": "^2.6.11",
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.2.4",
     "@stryker-mutator/core": "^10.1.1",
@@ -90,7 +90,7 @@
     "lint-staged": "^17.7.0",
     "supertest": "^7.3.2",
     "taze": "^21.3.0",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12",
     "vitest-mock-extended": "^6.0.1"
@@ -101,6 +101,9 @@
     "uuid": "^14.0.1",
     "@stryker-mutator/core": {
       "minimatch": "^11.0.1"
+    },
+    "@rushstack/node-core-library": {
+      "semver": "^7.8.6"
     }
   },
   "allowScripts": {

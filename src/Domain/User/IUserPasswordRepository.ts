@@ -3,10 +3,7 @@ import type { ResponseModel } from "../Core/Entity/ResponseModel.js";
 import type { PasswordUpdate } from "./Entity/PasswordUpdate.js";
 
 export type PasswordResetOutcome =
-  | "reset"
-  | "invalid_token"
-  | "inactive_account"
-  | "same_password";
+  "reset" | "invalid_token" | "inactive_account" | "same_password";
 
 /** Passwords: changed by their owner, or reset with a single-use token. */
 export interface IUserPasswordRepository {

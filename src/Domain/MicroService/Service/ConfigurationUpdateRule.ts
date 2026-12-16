@@ -9,11 +9,7 @@ import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { isSecretMask } from "#src/Domain/Core/Secret/SecretMask.js";
 
 export type ConfigurationValueType =
-  | "boolean"
-  | "string"
-  | "number"
-  | "array"
-  | "object";
+  "boolean" | "string" | "number" | "array" | "object";
 
 export interface ExistingConfiguration {
   isReadOnly: boolean;
