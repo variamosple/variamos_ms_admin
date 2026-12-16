@@ -9,20 +9,17 @@ name: Real E2E
 # documentation and the other workflows do not. On main, the run also
 # writes the layers of the test images to the cache of this repository,
 # which the pull requests read: the cache of VariaMosAdmin is not shared.
+#
+# Every pull request gets the check "Real E2E", so that it can be required:
+# a path filter on the event would leave no check at all on a pull request
+# that does not touch the image, and a required check that never reports
+# blocks the merge. The job "changes" reads the files of the pull request
+# instead; without an image change, the e2e is skipped and "Real E2E"
+# succeeds at once.
 on:
   pull_request:
     branches: [main]
-    paths:
-      - "src/**"
-      - "!src/**/*.test.ts"
-      - "!src/**/fixtures/**"
-      - "package.json"
-      - "package-lock.json"
-      - "Dockerfile"
-      - "build.ts"
-      - "tsconfig.json"
-      - "tsconfig.prod.json"
-      - ".github/workflows/e2e-real.yml"
+  # Keep this list in step with IMAGE_FILES of the job "changes"
   push:
     branches: [main]
     paths:
@@ -47,11 +44,89 @@ permissions:
   contents: read
 
 jobs:
+  # Does the change reach the image of the service? Always yes on main, whose
+  # pushes are filtered by the paths above
+  changes:
+    name: Image change
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The list of the files of a pull request needs this read access
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    steps:
+      - name: Find whether the change reaches the image
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          # Same rule as the paths of the push event above: src without the
+          # tests and their fixtures, the dependencies, the build and this
+          # workflow
+          IMAGE_FILES: '^(src/.*|package\.json|package-lock\.json|Dockerfile|build\.ts|tsconfig\.json|tsconfig\.prod\.json|\.github/workflows/e2e-real\.yml)$'
+          NOT_IMAGE_FILES: '^src/(.*\.test\.ts|(.*/)?fixtures/.*)$'
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "image=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A renamed file counts by its old path as well as its new one
+          files=$(gh api --paginate \
+            "repos/$REPOSITORY/pulls/$NUMBER/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)')
+          matched=$(printf '%s\n' "$files" | grep -E "$IMAGE_FILES" \
+            | grep -v -E "$NOT_IMAGE_FILES" || true)
+          if [ -n "$matched" ]; then
+            echo "The change reaches the image:"
+            printf '%s\n' "$matched"
+            echo "image=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No file of the image changes: the real e2e is skipped."
+            echo "image=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # A workflow of the organization, kept on its branch like those of
   # variamosple/.github (ADR-0150, rule 4): a pin would need a pull request
   # here at each change of the real e2e
   real-e2e:
     name: VariaMosAdmin
+    needs: changes
+    if: needs.changes.outputs.image == 'true'
     uses: variamosple/VariaMosAdmin/.github/workflows/e2e.yml@main
     with:
       admin_ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+  # The one check to require: a success when the e2e passed or had nothing to
+  # test, a failure when it failed or was cancelled, or when the files could
+  # not be read. always() also runs it in a cancelled run, so that a
+  # cancellation never reads as a skipped, hence passing, check.
+  result:
+    name: Real E2E
+    needs: [changes, real-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report the result of the real e2e
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          IMAGE: ${{ needs.changes.outputs.image }}
+          E2E: ${{ needs.real-e2e.result }}
+        run: |
+          echo "Image change: ${CHANGES} (${IMAGE:-unknown}); real e2e: ${E2E}."
+          if [ "$CHANGES" != "success" ]; then
+            echo "::error::The files of the change could not be read."
+            exit 1
+          fi
+          if [ "$IMAGE" = "false" ] && [ "$E2E" = "skipped" ]; then
+            echo "No file of the image changes: nothing to test."
+            exit 0
+          fi
+          if [ "$E2E" != "success" ]; then
+            echo "::error::The real e2e did not pass (${E2E})."
+            exit 1
+          fi
