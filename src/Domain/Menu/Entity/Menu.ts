@@ -1,8 +1,5 @@
 type NavigationTarget =
-  | "newWindow"
-  | "sameWindow"
-  | "parentContainer"
-  | "rootContainer";
+  "newWindow" | "sameWindow" | "parentContainer" | "rootContainer";
 
 interface MenuItemBase {
   title: string;

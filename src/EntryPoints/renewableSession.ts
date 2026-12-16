@@ -35,9 +35,7 @@ export const canRenewSession = (
  *   factor turned off, or "Sign out everywhere".
  */
 export type SessionEndReason =
-  | "session-expired"
-  | "session-too-old"
-  | "session-ended";
+  "session-expired" | "session-too-old" | "session-ended";
 
 /**
  * Why session-info may not refresh an expired session, or null when it

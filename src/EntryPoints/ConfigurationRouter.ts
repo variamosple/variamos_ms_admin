@@ -34,11 +34,7 @@ export const CONFIGURATION_V1_ROUTE = "/v1/configurations";
 const DEFAULT_TARGET_SERVICE = "variamos_ms_admin";
 
 type ConfigurationValueDto =
-  | string
-  | number
-  | boolean
-  | string[]
-  | Record<string, unknown>;
+  string | number | boolean | string[] | Record<string, unknown>;
 
 export interface ConfigurationResponseDto {
   id?: number;

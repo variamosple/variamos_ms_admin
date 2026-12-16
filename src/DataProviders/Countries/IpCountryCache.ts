@@ -13,8 +13,7 @@ export const IP_COUNTRY_CACHE_LIMITS = {
 
 /** What the service said about an address: a country, none, or a failure. */
 export type IpCountryLookup =
-  | { failed: false; countryCode?: string }
-  | { failed: true };
+  { failed: false; countryCode?: string } | { failed: true };
 
 interface Entry {
   lookup: IpCountryLookup;
