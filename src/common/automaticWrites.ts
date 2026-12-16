@@ -49,11 +49,18 @@ export function isLocalDatabaseHost(host: string): boolean {
 /**
  * `refuseToStart`: the service does not start at all, rather than starting
  * without its automatic writes (ADR-0138 for the notifications, ADR-0143
- * for this service).
+ * and ADR-0153 for this service). `note`: what the decision rests on,
+ * written in the journal at each start (ADM-N56).
  */
 export type AutomaticWrites =
-  | { allowed: true; warning?: string }
-  | { allowed: false; reason: string; refuseToStart: boolean };
+  | { allowed: true; note?: string; warning?: string }
+  | {
+      allowed: false;
+      reason: string;
+      /** What lets the service start or write, for the journal */
+      remedy: string;
+      refuseToStart: boolean;
+    };
 
 export interface DatabaseTarget {
   nodeEnv: string;
@@ -64,11 +71,19 @@ export interface DatabaseTarget {
   allowRemote: string | undefined;
 }
 
+const PRODUCTION = NodeEnvs.Production.valueOf();
+
 /**
  * Whether the service may write to its database without being asked:
  * migrations, encryption of the configurations, background jobs. A
  * workstation linked to the production database applied the migrations of
  * its branch and ran the purges, the GitHub sync and the alerts there.
+ *
+ * In production, the database must say what it is: without the setting,
+ * the service does not start (ADR-0153). NODE_ENV=production alone no longer
+ * lets a workstation write anywhere, and a production database recreated
+ * without its setting is seen at once. The variable does not lift this: the
+ * cure is to set the setting.
  *
  * On the production database outside production (NODE_ENV absent
  * included), the service does not start at all: its requests write too, on
@@ -76,28 +91,59 @@ export interface DatabaseTarget {
  * without the setting still starts, without the automatic writes (ADR-0036).
  */
 export function decideAutomaticWrites(target: DatabaseTarget): AutomaticWrites {
-  if (target.nodeEnv === NodeEnvs.Production.valueOf()) {
-    return { allowed: true };
+  const environment = target.databaseEnvironment || null;
+  if (target.nodeEnv === PRODUCTION) {
+    if (environment === null) {
+      return {
+        allowed: false,
+        reason: `NODE_ENV is production and the database does not say what it is (no ${DATABASE_ENVIRONMENT_SETTING})`,
+        remedy: `Set it on the database: 'production' on the production one, another value (development, test) on any other`,
+        refuseToStart: true,
+      };
+    }
+    return {
+      allowed: true,
+      note: `the database says it is ${JSON.stringify(environment)} (${DATABASE_ENVIRONMENT_SETTING})`,
+    };
   }
-  const production =
-    target.databaseEnvironment === NodeEnvs.Production.valueOf();
-  const remote = production
-    ? "the database says it is the production database"
-    : describeRemoteHost(target.host);
-  if (remote === null) {
-    return { allowed: true };
+  if (environment === PRODUCTION) {
+    return allowedByTheVariable(
+      target,
+      "the database says it is the production database and NODE_ENV is not production",
+      `Set ${ALLOW_REMOTE_WRITES_VARIABLE}=true to start it anyway, writes included`,
+      true,
+    );
   }
+  // A name without a dot stays local: Compose names its services so (db,
+  // ev92-pg), and the production database is known by its setting whatever
+  // its name. The name is written in the journal, so that an alias of
+  // /etc/hosts to another machine shows (ADM-N56).
+  if (isLocalDatabaseHost(target.host)) {
+    return {
+      allowed: true,
+      note: `the database host ${JSON.stringify(target.host)} is taken for one of this machine or of the Compose project`,
+    };
+  }
+  return allowedByTheVariable(
+    target,
+    "the database host is not on this machine",
+    `Set ${ALLOW_REMOTE_WRITES_VARIABLE}=true to allow them`,
+    false,
+  );
+}
+
+// The variable lets a workstation write anyway, with a warning
+function allowedByTheVariable(
+  target: DatabaseTarget,
+  reason: string,
+  remedy: string,
+  refuseToStart: boolean,
+): AutomaticWrites {
   if (target.allowRemote === "true") {
     return {
       allowed: true,
-      warning: `${remote}, and ${ALLOW_REMOTE_WRITES_VARIABLE} lets this service migrate and run its jobs on it`,
+      warning: `${reason}, and ${ALLOW_REMOTE_WRITES_VARIABLE} lets this service migrate and run its jobs on it`,
     };
   }
-  return { allowed: false, reason: remote, refuseToStart: production };
-}
-
-function describeRemoteHost(host: string): string | null {
-  return isLocalDatabaseHost(host)
-    ? null
-    : "the database host is not on this machine";
+  return { allowed: false, reason, remedy, refuseToStart };
 }

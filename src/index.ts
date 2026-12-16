@@ -160,14 +160,21 @@ try {
     allowRemote: process.env[ALLOW_REMOTE_WRITES_VARIABLE],
   });
   // The production database outside production: its requests would write
-  // there too, on a schema that may not be this one (ADR-0143)
+  // there too, on a schema that may not be this one (ADR-0143). In
+  // production, a database that does not say what it is (ADR-0153).
   if (!automaticWrites.allowed && automaticWrites.refuseToStart) {
     logger.err(
-      `[DATABASE] ${automaticWrites.reason} and NODE_ENV is not production: the server does not start. Set ${ALLOW_REMOTE_WRITES_VARIABLE}=true to start it anyway, writes included.`,
+      `[DATABASE] ${automaticWrites.reason}: the server does not start. ${automaticWrites.remedy}.`,
     );
     process.exit(1);
   }
   if (automaticWrites.allowed) {
+    // What the decision rests on, before the migrations (ADM-N56)
+    if (automaticWrites.warning) {
+      logger.warn(`[DATABASE] ${automaticWrites.warning}`);
+    } else if (automaticWrites.note) {
+      logger.info(`[DATABASE] ${automaticWrites.note}`);
+    }
     const applied = await runMigrations(VARIAMOS_ORM, DB_SCHEMA);
     logger.info(`[MIGRATION] ${applied.length} migration(s) applied`);
     // Retention of the journals (T-24), on tables the migrations made
@@ -191,10 +198,8 @@ try {
 
 if (!automaticWrites.allowed) {
   logger.warn(
-    `[DATABASE] ${automaticWrites.reason}: no migration, no encryption of the configurations and no background job. Set ${ALLOW_REMOTE_WRITES_VARIABLE}=true to allow them.`,
+    `[DATABASE] ${automaticWrites.reason}: no migration, no encryption of the configurations and no background job. ${automaticWrites.remedy}.`,
   );
-} else if (automaticWrites.warning) {
-  logger.warn(`[DATABASE] ${automaticWrites.warning}`);
 }
 
 // Secret configurations still in clear are encrypted (T-13); on failure they

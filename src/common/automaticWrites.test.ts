@@ -50,8 +50,18 @@ describe("decideAutomaticWrites", () => {
     allowRemote: undefined,
   };
 
-  it("lets a workstation write to its own database", () => {
-    expect(decideAutomaticWrites(workstation)).toEqual({ allowed: true });
+  it("lets a workstation write to its own database, and names its host", () => {
+    expect(decideAutomaticWrites(workstation)).toEqual({
+      allowed: true,
+      note: 'the database host "localhost" is taken for one of this machine or of the Compose project',
+    });
+  });
+
+  it("takes a name without a dot for a Compose service, and names it", () => {
+    expect(decideAutomaticWrites({ ...workstation, host: "ev92-pg" })).toEqual({
+      allowed: true,
+      note: 'the database host "ev92-pg" is taken for one of this machine or of the Compose project',
+    });
   });
 
   it("refuses the production database reached through a tunnel", () => {
@@ -62,7 +72,10 @@ describe("decideAutomaticWrites", () => {
       }),
     ).toEqual({
       allowed: false,
-      reason: "the database says it is the production database",
+      reason:
+        "the database says it is the production database and NODE_ENV is not production",
+      remedy:
+        "Set ALLOW_AUTOMATIC_WRITES_ON_REMOTE_DATABASE=true to start it anyway, writes included",
       refuseToStart: true,
     });
   });
@@ -73,6 +86,8 @@ describe("decideAutomaticWrites", () => {
     ).toEqual({
       allowed: false,
       reason: "the database host is not on this machine",
+      remedy:
+        "Set ALLOW_AUTOMATIC_WRITES_ON_REMOTE_DATABASE=true to allow them",
       refuseToStart: false,
     });
   });
@@ -126,7 +141,7 @@ describe("decideAutomaticWrites", () => {
     );
   });
 
-  it("always lets production write to its database", () => {
+  it("lets production write to the database that says it is production", () => {
     expect(
       decideAutomaticWrites({
         nodeEnv: "production",
@@ -134,12 +149,81 @@ describe("decideAutomaticWrites", () => {
         databaseEnvironment: "production",
         allowRemote: undefined,
       }),
-    ).toEqual({ allowed: true });
+    ).toEqual({
+      allowed: true,
+      note: 'the database says it is "production" (variamos.environment)',
+    });
   });
+
+  it.each(["development", "test"])(
+    "lets NODE_ENV=production write to a database that says it is %s",
+    (databaseEnvironment) => {
+      expect(
+        decideAutomaticWrites({
+          ...workstation,
+          nodeEnv: "production",
+          host: "db",
+          databaseEnvironment,
+        }),
+      ).toEqual({
+        allowed: true,
+        note: `the database says it is "${databaseEnvironment}" (variamos.environment)`,
+      });
+    },
+  );
+
+  it.each([null, ""])(
+    "refuses to start in production on a database that says nothing (%j)",
+    (databaseEnvironment) => {
+      expect(
+        decideAutomaticWrites({
+          nodeEnv: "production",
+          host: "db",
+          databaseEnvironment,
+          allowRemote: undefined,
+        }),
+      ).toEqual({
+        allowed: false,
+        reason:
+          "NODE_ENV is production and the database does not say what it is (no variamos.environment)",
+        remedy:
+          "Set it on the database: 'production' on the production one, another value (development, test) on any other",
+        refuseToStart: true,
+      });
+    },
+  );
+
+  it.each(["localhost", "db.example.org"])(
+    "keeps refusing in production without the setting, the variable set, on %s",
+    (host) => {
+      expect(
+        decideAutomaticWrites({
+          nodeEnv: "production",
+          host,
+          databaseEnvironment: null,
+          allowRemote: "true",
+        }),
+      ).toMatchObject({ allowed: false, refuseToStart: true });
+    },
+  );
 
   it("lets a local database marked for another environment be written", () => {
     expect(
       decideAutomaticWrites({ ...workstation, databaseEnvironment: "kit" }),
-    ).toEqual({ allowed: true });
+    ).toMatchObject({ allowed: true });
+  });
+
+  it("lets the variable allow a remote database, with a warning", () => {
+    expect(
+      decideAutomaticWrites({
+        ...workstation,
+        host: "db.example.org",
+        allowRemote: "true",
+      }),
+    ).toEqual({
+      allowed: true,
+      warning:
+        "the database host is not on this machine, and ALLOW_AUTOMATIC_WRITES_ON_REMOTE_DATABASE lets this service migrate and run its jobs on it",
+    });
   });
 });

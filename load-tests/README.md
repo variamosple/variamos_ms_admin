@@ -33,7 +33,9 @@ App at each start, held in memory only. `up.sh` ends once `/health` answers
 `UP`; if the admin stops or is not `UP` within `TIMEOUT` seconds (default
 180), it prints the end of the admin log and exits with an error. The test
 `src/loadTestsEnvironment.test.ts` checks, at each `npm test`, that `up.sh`
-still gives the admin every variable required in production.
+still gives the admin every variable required in production. The database
+says it is a test one (`variamos.environment = 'test'`): in production mode,
+the admin refuses to start on a database that does not say what it is.
 
 The admin container reads the Docker socket of the host, as in production, to
 list the monitored services. It sees the other containers of the host but

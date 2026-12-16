@@ -120,6 +120,8 @@ Replace `<container-name>` with the name of your PostgreSQL container.
 
 The tables of this service (bugs, configurations, password reset tokens, microservice monitoring) are created by versioned migrations in `src/Infrastructure/database/Migrations/`, run with [umzug](https://github.com/sequelize/umzug) before the server starts and recorded in `admin_migrations`. The server does not start if `DB_SCHEMA` is empty or a migration fails. Shared tables (`user`, `role`, `permission`…) are not managed here and must already exist.
 
+The database says what it is through the setting `variamos.environment`: `production` on the production database, another value elsewhere (`development` in the development kit, `test` in the CI and the load tests). In production mode (`NODE_ENV=production`, the default of the image), the server does not start on a database without it; set it once with `ALTER DATABASE "VariamosDB" SET variamos.environment = 'test'`. Outside production, the server does not start on the database that says `production`, and migrates and runs its jobs only on a database of this machine or of the Compose project (it writes in the log which host it took for one); `ALLOW_AUTOMATIC_WRITES_ON_REMOTE_DATABASE=true` lifts these two rules on a workstation, not the first.
+
 To change the schema, add a migration and append it to `ADMIN_MIGRATIONS` in `Migrator.ts`. Never use `Model.sync()`. The migration tests need a disposable PostgreSQL:
 
 ```shell

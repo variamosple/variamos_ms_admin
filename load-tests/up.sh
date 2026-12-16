@@ -30,6 +30,9 @@ until docker exec ev92-pg pg_isready -q -h 127.0.0.1 -U variamos_admin -d Variam
 psql_in() { docker exec -i "$@" ev92-pg psql -q -U variamos_admin -d VariamosDB -v ON_ERROR_STOP=1; }
 psql_in < "$FRONT/tests/db/VariamosDB.sql" >/dev/null
 psql_in -e PGOPTIONS="-c search_path=variamos,public" < "$FRONT/tests/db/config.sql" >/dev/null
+# The database says it is a test one: in production mode, the admin refuses
+# a database that does not say what it is (ADM-N56)
+psql_in -c "ALTER DATABASE \"VariamosDB\" SET variamos.environment = 'test'" >/dev/null
 
 # Stand-ins for the monitored services: the admin lists them through Docker
 # and checks their /health every 30 s, as in production

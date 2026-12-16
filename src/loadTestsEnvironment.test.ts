@@ -63,6 +63,16 @@ describe("load test environment", () => {
     expect(checkSecrets(env, "production").errors).toEqual([]);
   });
 
+  it("marks its database as a test one, which production mode requires", () => {
+    const marker =
+      /ALTER DATABASE \\"VariamosDB\\" SET variamos\.environment = '(\w+)'/.exec(
+        upScript,
+      );
+
+    expect(marker?.[1]).toBeDefined();
+    expect(marker?.[1]).not.toBe("production");
+  });
+
   it("gives the GitHub App key as a file, as production does (EV-14)", () => {
     const names = adminVariables.map(({ name }) => name);
 
