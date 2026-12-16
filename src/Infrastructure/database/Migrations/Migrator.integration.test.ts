@@ -1,6 +1,14 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { QueryTypes, Sequelize } from "sequelize";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+} from "vitest";
 import { BUG_COMPONENTS } from "#src/Domain/Bug/Entity/BugComponent.js";
 import { BUG_PRIORITIES } from "#src/Domain/Bug/Entity/BugPriority.js";
 import { BASELINE_TABLES, baseline } from "./0001-baseline.js";
@@ -158,6 +166,18 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
       `CREATE TABLE "${schema}"."user" ("id" text PRIMARY KEY)`,
     );
   };
+  // A test that writes in a migrated schema, or changes it, builds its own:
+  // it never reads what another test left there, whatever their order (EV-94)
+  const migratedSchema = async (schema: string) => {
+    await createSchema(schema);
+    await migrate(schema);
+  };
+  const migratedProductionSchema = async (schema: string) => {
+    await sequelize.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    await sequelize.query(`CREATE SCHEMA "${schema}"`);
+    await sequelize.query(productionSchema(schema));
+    await migrate(schema);
+  };
   // The columns of the shared user table that the statistics read
   const addAccountColumns = (schema: string) =>
     sequelize.query(`ALTER TABLE "${schema}"."user"
@@ -199,9 +219,10 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
   });
 
   it("stores every priority and component of the domain, and no other component", async () => {
+    await migratedSchema("t07_components");
     const insert = (priority: string, component: string | null) =>
       sequelize.query(
-        `INSERT INTO "t07_fresh"."bugs" ("title", "description", "priority", "component")
+        `INSERT INTO "t07_components"."bugs" ("title", "description", "priority", "component")
          VALUES ('t', 'd', :priority, :component)`,
         { replacements: { priority, component } },
       );
@@ -546,10 +567,11 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
   });
 
   it("indexes the foreign keys and drops the duplicates, also on a second run (0039)", async () => {
+    await migratedProductionSchema("t39_indexes");
     const indexes = async () =>
       (
         await sequelize.query<{ indexname: string }>(
-          `SELECT indexname FROM pg_indexes WHERE schemaname = 't07_prod'`,
+          `SELECT indexname FROM pg_indexes WHERE schemaname = 't39_indexes'`,
           { type: QueryTypes.SELECT },
         )
       ).map(({ indexname }) => indexname);
@@ -567,16 +589,16 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     // An index left invalid by a build cut short is built again
     await sequelize.query(
       `UPDATE pg_index SET indisvalid = false
-        WHERE indexrelid = '"t07_prod"."bugs_created_by_id_idx"'::regclass`,
+        WHERE indexrelid = '"t39_indexes"."bugs_created_by_id_idx"'::regclass`,
     );
     await foreignKeyIndexes.up({
       name: foreignKeyIndexes.name,
-      context: { sequelize, schema: "t07_prod" },
+      context: { sequelize, schema: "t39_indexes" },
     });
 
     const [valid] = await sequelize.query<{ valid: boolean }>(
       `SELECT indisvalid AS valid FROM pg_index
-        WHERE indexrelid = '"t07_prod"."bugs_created_by_id_idx"'::regclass`,
+        WHERE indexrelid = '"t39_indexes"."bugs_created_by_id_idx"'::regclass`,
       { type: QueryTypes.SELECT },
     );
     expect(valid?.valid).toBe(true);
@@ -585,8 +607,11 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
   });
 
   it("gives a new database the same structure as production", async () => {
-    expect(await structureOf("t07_fresh")).toEqual(
-      await structureOf("t07_prod"),
+    await migratedSchema("t07_new");
+    await migratedProductionSchema("t07_from_prod");
+
+    expect(await structureOf("t07_new")).toEqual(
+      await structureOf("t07_from_prod"),
     );
   });
 
@@ -611,34 +636,35 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
   });
 
   it("keeps one second factor per user, dropped with the user", async () => {
+    await migratedSchema("t07_mfa");
     await sequelize.query(
-      `INSERT INTO "t07_fresh"."user" ("id") VALUES ('u-1'), ('u-2')`,
+      `INSERT INTO "t07_mfa"."user" ("id") VALUES ('u-1'), ('u-2')`,
     );
     await sequelize.query(
-      `INSERT INTO "t07_fresh"."user_mfa" ("user_id", "secret_encrypted") VALUES ('u-1', 'v1:x')`,
+      `INSERT INTO "t07_mfa"."user_mfa" ("user_id", "secret_encrypted") VALUES ('u-1', 'v1:x')`,
     );
     await sequelize.query(
-      `INSERT INTO "t07_fresh"."user_mfa_recovery_code" ("user_id", "code_hash") VALUES ('u-1', 'h1'), ('u-1', 'h2'), ('u-2', 'h1')`,
+      `INSERT INTO "t07_mfa"."user_mfa_recovery_code" ("user_id", "code_hash") VALUES ('u-1', 'h1'), ('u-1', 'h2'), ('u-2', 'h1')`,
     );
 
     await expect(
       sequelize.query(
-        `INSERT INTO "t07_fresh"."user_mfa" ("user_id", "secret_encrypted") VALUES ('u-1', 'v1:y')`,
+        `INSERT INTO "t07_mfa"."user_mfa" ("user_id", "secret_encrypted") VALUES ('u-1', 'v1:y')`,
       ),
     ).rejects.toThrow();
     await expect(
       sequelize.query(
-        `INSERT INTO "t07_fresh"."user_mfa_recovery_code" ("user_id", "code_hash") VALUES ('u-1', 'h1')`,
+        `INSERT INTO "t07_mfa"."user_mfa_recovery_code" ("user_id", "code_hash") VALUES ('u-1', 'h1')`,
       ),
     ).rejects.toThrow();
 
-    await sequelize.query(`DELETE FROM "t07_fresh"."user" WHERE "id" = 'u-1'`);
+    await sequelize.query(`DELETE FROM "t07_mfa"."user" WHERE "id" = 'u-1'`);
 
     expect(
       await sequelize.query(
         `SELECT
-           (SELECT count(*)::int FROM "t07_fresh"."user_mfa") AS factors,
-           (SELECT count(*)::int FROM "t07_fresh"."user_mfa_recovery_code") AS codes`,
+           (SELECT count(*)::int FROM "t07_mfa"."user_mfa") AS factors,
+           (SELECT count(*)::int FROM "t07_mfa"."user_mfa_recovery_code") AS codes`,
         { type: QueryTypes.SELECT },
       ),
     ).toEqual([{ factors: 0, codes: 1 }]);
@@ -1290,12 +1316,13 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     ]);
   });
   it("links one Google account per account, dropped with the account (EV-70 lot 5)", async () => {
+    await migratedSchema("t17_google");
     await sequelize.query(
-      `INSERT INTO "t07_fresh"."user" ("id") VALUES ('g-1'), ('g-2')`,
+      `INSERT INTO "t17_google"."user" ("id") VALUES ('g-1'), ('g-2')`,
     );
     const link = (sub: string, user: string) =>
       sequelize.query(
-        `INSERT INTO "t07_fresh"."${GOOGLE_IDENTITY_TABLE}" ("google_sub", "user_id") VALUES (:sub, :user)`,
+        `INSERT INTO "t17_google"."${GOOGLE_IDENTITY_TABLE}" ("google_sub", "user_id") VALUES (:sub, :user)`,
         { replacements: { sub, user } },
       );
 
@@ -1303,19 +1330,20 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     await expect(link("sub-1", "g-2")).rejects.toThrow();
     await expect(link("sub-2", "g-1")).rejects.toThrow();
     await link("sub-2", "g-2");
-    await sequelize.query(`DELETE FROM "t07_fresh"."user" WHERE "id" = 'g-1'`);
+    await sequelize.query(`DELETE FROM "t17_google"."user" WHERE "id" = 'g-1'`);
 
     expect(
       await sequelize.query(
-        `SELECT "google_sub", "user_id" FROM "t07_fresh"."${GOOGLE_IDENTITY_TABLE}"`,
+        `SELECT "google_sub", "user_id" FROM "t17_google"."${GOOGLE_IDENTITY_TABLE}"`,
         { type: QueryTypes.SELECT },
       ),
     ).toEqual([{ google_sub: "sub-2", user_id: "g-2" }]);
   });
   it("keeps one planned change per setting, dropped with the setting (EV-115 lot B)", async () => {
-    const table = `"t07_fresh"."${SCHEDULED_CHANGES_TABLE}"`;
+    await migratedSchema("t19_planned");
+    const table = `"t19_planned"."${SCHEDULED_CHANGES_TABLE}"`;
     await sequelize.query(
-      `INSERT INTO "t07_fresh"."configurations"
+      `INSERT INTO "t19_planned"."configurations"
          ("key", "value", "type", "category", "target_services", "created_at", "updated_at")
        VALUES ('test.planned', '1', 'number', 'general', '{all}', now(), now())`,
     );
@@ -1346,7 +1374,7 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     ]);
 
     await sequelize.query(
-      `DELETE FROM "t07_fresh"."configurations" WHERE "key" = 'test.planned'`,
+      `DELETE FROM "t19_planned"."configurations" WHERE "key" = 'test.planned'`,
     );
     expect(
       await sequelize.query(`SELECT 1 FROM ${table}`, {
@@ -1355,9 +1383,10 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     ).toEqual([]);
   });
   it("keeps one row of preferences per account, dropped with the account (EV-115 lot C)", async () => {
-    const table = `"t07_fresh"."${USER_DISPLAY_PREFERENCES_TABLE}"`;
+    await migratedSchema("t21_display");
+    const table = `"t21_display"."${USER_DISPLAY_PREFERENCES_TABLE}"`;
     await sequelize.query(
-      `INSERT INTO "t07_fresh"."user" ("id") VALUES ('p-1'), ('p-2')`,
+      `INSERT INTO "t21_display"."user" ("id") VALUES ('p-1'), ('p-2')`,
     );
     const save = (user: string, zone: string | null) =>
       sequelize.query(
@@ -1369,7 +1398,9 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     await expect(save("p-1", "Europe/Paris")).rejects.toThrow();
     await expect(save("nobody", null)).rejects.toThrow();
     await save("p-2", null);
-    await sequelize.query(`DELETE FROM "t07_fresh"."user" WHERE "id" = 'p-1'`);
+    await sequelize.query(
+      `DELETE FROM "t21_display"."user" WHERE "id" = 'p-1'`,
+    );
 
     expect(
       await sequelize.query(`SELECT "user_id", "time_zone" FROM ${table}`, {
@@ -1735,6 +1766,7 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     });
 
     it("gives every chart of the page for a period, empty without the tables of the other services", async () => {
+      await migratedSchema("t18_empty");
       const read = async (schema: string) => {
         const [row] = await sequelize.query<{
           data: { id: string; data: unknown }[];
@@ -1762,8 +1794,8 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
       ];
 
       expect((await read(S)).map((c) => c.id)).toEqual(ids);
-      await addAccountColumns("t07_fresh");
-      const empty = await read("t07_fresh");
+      await addAccountColumns("t18_empty");
+      const empty = await read("t18_empty");
       expect(empty.map((c) => c.id)).toEqual(ids);
       // The key figures count 0 (no account yet); the charts have nothing to draw
       expect(empty.filter((c) => c.data !== null).map((c) => c.id)).toEqual([
@@ -1794,8 +1826,6 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
 
     beforeAll(async () => {
       await createSchema(S);
-      // The job deleted each summed day from page_visit: the 15th is in both,
-      // as on the night it ran, and must be counted once, from page_visit
       await sequelize.query(`
         CREATE TABLE "${S}".page_visit ("page_id" varchar(48), "user_id" text NOT NULL,
           "visit_date" date NOT NULL, "country_code" varchar(2));
@@ -1804,11 +1834,20 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
         INSERT INTO "${S}".visits_summary VALUES
           ('home', 2, 5, '2025-04-30'), ('home', 2, 3, '2025-05-12'),
           ('list', 1, 4, '2025-05-12'), ('home', 9, 9, '2025-05-15');
+      `);
+      await migrate(S);
+    });
+
+    // The job deleted each summed day from page_visit: the 15th is in both,
+    // as on the night it ran, and must be counted once, from page_visit. A
+    // test empties the table: each one starts from these rows (EV-94)
+    beforeEach(async () => {
+      await sequelize.query(`
+        TRUNCATE "${S}".page_visit;
         INSERT INTO "${S}".page_visit VALUES
           ('home', 'u1', '2025-05-15', 'CO'), ('home', 'u1', '2025-05-15', 'CO'),
           ('list', 'u2', '2025-05-16', 'FR');
       `);
-      await migrate(S);
     });
 
     it("adds the summed days before the first recorded visit, without counting a day twice", async () => {
@@ -2065,6 +2104,11 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
     it("reads the creation of an account from a timestamp as from a date (0027)", async () => {
       await sequelize.query(`ALTER TABLE "${S}"."user"
         ALTER COLUMN "created_at" TYPE timestamptz USING "created_at"::timestamptz`);
+      // The other tests of the period read the column as a date
+      onTestFinished(async () => {
+        await sequelize.query(`ALTER TABLE "${S}"."user"
+          ALTER COLUMN "created_at" TYPE date USING "created_at"::date`);
+      });
       const accounts = (await chartOf(`get_new_accounts_metrics${week}`)) as {
         count: number;
         date: string;

@@ -1,5 +1,5 @@
 import { QueryTypes, Sequelize } from "sequelize";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { runMigrations } from "#src/Infrastructure/database/Migrations/Migrator.js";
 import { scopeOf } from "../transactionOf.js";
 import { SessionCutoffRepositoryImpl } from "./SessionCutoffRepository.js";
@@ -24,10 +24,6 @@ describe.skipIf(!url)("Session cutoffs on PostgreSQL (EV-163)", () => {
       `CREATE TABLE "${SCHEMA}"."user" ("id" text PRIMARY KEY, "email" text,
          "is_enabled" boolean, "is_deleted" boolean)`,
     );
-    await sequelize.query(
-      `INSERT INTO "${SCHEMA}"."user" ("id") VALUES (:ada), (:bob)`,
-      { replacements: { ada: ADA, bob: BOB } },
-    );
     const connection = new Sequelize(url as string, { logging: false });
     try {
       await runMigrations(connection, SCHEMA);
@@ -35,6 +31,16 @@ describe.skipIf(!url)("Session cutoffs on PostgreSQL (EV-163)", () => {
       await connection.close();
     }
     cutoffs = new SessionCutoffRepositoryImpl(sequelize, SCHEMA);
+  });
+
+  // Each test starts from the two accounts, never cut (EV-94): one test
+  // deletes an account, others cut them
+  beforeEach(async () => {
+    await sequelize.query(`DELETE FROM "${SCHEMA}"."user"`);
+    await sequelize.query(
+      `INSERT INTO "${SCHEMA}"."user" ("id") VALUES (:ada), (:bob)`,
+      { replacements: { ada: ADA, bob: BOB } },
+    );
   });
 
   afterAll(async () => {

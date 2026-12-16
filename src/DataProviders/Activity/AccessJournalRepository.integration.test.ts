@@ -1,5 +1,5 @@
 import { QueryTypes, Sequelize } from "sequelize";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { AccessEntry } from "#src/Domain/Activity/AccessEntry.js";
 import { runMigrations } from "#src/Infrastructure/database/Migrations/Migrator.js";
 import { AccessJournalRepositoryImpl } from "./AccessJournalRepository.js";
@@ -60,6 +60,19 @@ describe.skipIf(!url)("Access journal on PostgreSQL (T-24)", () => {
     journal = new AccessJournalRepositoryImpl(sequelize, SCHEMA);
   });
 
+  // Each test starts from empty journals (EV-94). Their append-only guard
+  // is set aside for this reset alone, in one transaction, by their owner
+  beforeEach(async () => {
+    const activity = `"${SCHEMA}"."admin_activity_logs"`;
+    await sequelize.query(`
+      ALTER TABLE ${TABLE} DISABLE TRIGGER USER;
+      ALTER TABLE ${activity} DISABLE TRIGGER USER;
+      TRUNCATE ${TABLE}, ${activity} RESTART IDENTITY;
+      ALTER TABLE ${TABLE} ENABLE TRIGGER USER;
+      ALTER TABLE ${activity} ENABLE TRIGGER USER;
+    `);
+  });
+
   afterAll(async () => {
     await sequelize?.query(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
     await sequelize?.close();
@@ -113,6 +126,9 @@ describe.skipIf(!url)("Access journal on PostgreSQL (T-24)", () => {
   });
 
   it("refuses to change, delete or empty recent entries", async () => {
+    await journal.record(entry());
+    await journal.record(entry({ event: "access.refused" }));
+
     await expect(
       sequelize.query(`UPDATE ${TABLE} SET "user_id" = 'someone-else'`),
     ).rejects.toThrow("append-only");
@@ -133,7 +149,7 @@ describe.skipIf(!url)("Access journal on PostgreSQL (T-24)", () => {
     );
 
     expect(await journal.purgeExpired()).toBe(1);
-    expect((await rows()).length).toBe(3);
+    expect((await rows()).length).toBe(1);
   });
 
   it("purges the activity entries older than one year, and only those", async () => {

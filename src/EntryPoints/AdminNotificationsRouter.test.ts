@@ -57,6 +57,13 @@ describe("AdminNotificationsRouter Integration Tests", () => {
   // A new router for each test, so that each starts below the limits
   beforeEach(() => {
     vi.clearAllMocks();
+    // clearAllMocks keeps what a test made the models and the client answer:
+    // each test sets its own (EV-94)
+    vi.mocked(UserModel.findAll).mockReset();
+    vi.mocked(UserModel.findAndCountAll).mockReset();
+    vi.mocked(RoleModel.findAll).mockReset();
+    vi.mocked(RoleModel.findAndCountAll).mockReset();
+    vi.mocked(NotificationClientInstance.dispatchNotification).mockReset();
     app = express();
     app.use(express.json());
     // Simulate req.user for express; x-test-user signs in another account
@@ -363,6 +370,10 @@ describe("AdminNotificationsRouter Integration Tests", () => {
     });
 
     it("passes the key of the message, prefixed, to the notification service (EV-99)", async () => {
+      // user-1 is an active account
+      vi.mocked(UserModel.findAll).mockResolvedValue([
+        { id: "user-1" },
+      ] as UserModel[]);
       vi.mocked(
         NotificationClientInstance.dispatchNotification,
       ).mockResolvedValue(undefined);
@@ -385,6 +396,10 @@ describe("AdminNotificationsRouter Integration Tests", () => {
     });
 
     it("sends no key when the interface gives none", async () => {
+      // user-1 is an active account
+      vi.mocked(UserModel.findAll).mockResolvedValue([
+        { id: "user-1" },
+      ] as UserModel[]);
       vi.mocked(
         NotificationClientInstance.dispatchNotification,
       ).mockResolvedValue(undefined);
@@ -445,6 +460,10 @@ describe("AdminNotificationsRouter Integration Tests", () => {
     });
 
     it("records the setting a message announces (EV-115 lot A)", async () => {
+      // user-1 is an active account
+      vi.mocked(UserModel.findAll).mockResolvedValue([
+        { id: "user-1" },
+      ] as UserModel[]);
       vi.mocked(
         NotificationClientInstance.dispatchNotification,
       ).mockResolvedValue(undefined);
@@ -521,6 +540,10 @@ describe("AdminNotificationsRouter Integration Tests", () => {
     });
 
     it("answers a generic message when the dispatch fails", async () => {
+      // user-1 is an active account
+      vi.mocked(UserModel.findAll).mockResolvedValue([
+        { id: "user-1" },
+      ] as UserModel[]);
       vi.mocked(
         NotificationClientInstance.dispatchNotification,
       ).mockRejectedValue(new Error("connect ECONNREFUSED 10.0.0.5:3001"));

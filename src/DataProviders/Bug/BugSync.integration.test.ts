@@ -1,6 +1,14 @@
 import { readFileSync } from "node:fs";
 import { QueryTypes, Sequelize } from "sequelize";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { GitHubIssue } from "#src/Domain/Core/Service/IIssueTrackerService.js";
 import { runMigrations } from "#src/Infrastructure/database/Migrations/Migrator.js";
 
@@ -125,13 +133,14 @@ describe.skipIf(!url)("GitHub bug sync on PostgreSQL (2026-11-25)", () => {
     syncBugs = () => useCase.syncBugs(new RequestModel("tx-sync"));
   });
 
-  afterAll(async () => {
-    await orm?.close();
-    await setup?.query(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
-    await setup?.close();
+  // Each test starts without any bug (EV-94); CASCADE empties the tables
+  // that point to them (logs, notes, assignees)
+  beforeEach(async () => {
+    await setup.query(`TRUNCATE "${SCHEMA}".bugs RESTART IDENTITY CASCADE`);
   });
 
-  it("writes nothing on a second pass over unchanged issues", async () => {
+  // The pass of the first test: three issues, one assigned and labelled
+  const firstPass = () => {
     issues = [
       issue(1, { assignee: { login: "alice" }, labels: [{ name: "high" }] }),
       // No assignee, no text, no author: what GitHub leaves out
@@ -139,8 +148,17 @@ describe.skipIf(!url)("GitHub bug sync on PostgreSQL (2026-11-25)", () => {
       issue(3, { state: "closed" }),
       issue(4, { pull_request: {} }),
     ];
+    return syncBugs();
+  };
 
-    expect((await syncBugs()).errorCode).toBeUndefined();
+  afterAll(async () => {
+    await orm?.close();
+    await setup?.query(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
+    await setup?.close();
+  });
+
+  it("writes nothing on a second pass over unchanged issues", async () => {
+    expect((await firstPass()).errorCode).toBeUndefined();
     const first = await rows();
     expect(first.map((row) => row.git_issue_number)).toEqual([1, 2, 3]);
     const logsBefore = await logLines();
@@ -152,6 +170,7 @@ describe.skipIf(!url)("GitHub bug sync on PostgreSQL (2026-11-25)", () => {
   });
 
   it("writes only the issues that changed, then nothing again", async () => {
+    expect((await firstPass()).errorCode).toBeUndefined();
     const before = await rows();
     issues = [
       issue(1, { labels: [{ name: "high" }] }),
