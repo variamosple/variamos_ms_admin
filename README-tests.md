@@ -36,7 +36,7 @@ The CI always runs them.
 
 ### Real end-to-end tests
 
-The real e2e of `VariaMosAdmin` (its frontend and every service in Docker) runs as the `Real E2E` check of a pull request whose change reaches the image of the service: `src` outside the tests and fixtures, the dependencies, the `Dockerfile` or the build (`.github/workflows/e2e-real.yml`). It builds this pull request's commit; `variamos_ms_notifications` comes from its branch of the same name when it exists, else from `main`. To run it on any branch, for instance one with only tests: `gh workflow run e2e.yml --repo variamosple/VariaMosAdmin -f admin_ref=BRANCH`.
+The real e2e of `VariaMosAdmin` (its frontend and every service in Docker) runs in the `Real E2E` check of a pull request whose change reaches the image of the service: `src` outside the tests and fixtures, the dependencies, the `Dockerfile` or the build (`.github/workflows/e2e-real.yml`). Every pull request to `main` gets the `Real E2E` check: when no file of the image changes, the e2e is skipped and the check succeeds at once, so that it can be required. It builds this pull request's commit; `variamos_ms_notifications` comes from its branch of the same name when it exists, else from `main`. To run it on any branch, for instance one with only tests: `gh workflow run e2e.yml --repo variamosple/VariaMosAdmin -f admin_ref=BRANCH`.
 
 ---
 
