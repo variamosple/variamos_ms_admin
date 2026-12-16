@@ -32,6 +32,10 @@ The three settings stop the database from waiting for the disk at each commit: i
 
 The CI always runs them.
 
+Each Vitest worker runs its database files in a database of its own on that server, named after the one given with `_worker_` and the number of the worker (`postgres_worker_1`, …). It is created at the first file of the worker and kept for the next run; each file drops and creates its own schema (`vitest.setup.ts`). A full run of the migrations builds indexes `CONCURRENTLY`, which waits for every transaction of the database: with one database for all the workers, it waited for the files of the others and went past the 5 seconds of a test (EV-94).
+
+A test never counts on what another test left: in a database file, a `beforeEach` empties the tables the file writes in, or the test builds a schema of its own. The append-only journals refuse `DELETE` and `TRUNCATE`; their tests empty them with the guard set aside for that statement only (`ALTER TABLE … DISABLE TRIGGER USER`, by the owner of the table).
+
 `modelSchema.integration.test.ts` checks that every Sequelize model finds its table and its columns, with their type and nullability, after the migrations. It runs twice: on an empty schema for the tables the migrations create, and on `fixtures/production-schema-2026-12-13.sql` for all of them. That file is the structure of the admin tables in production after migration 0045, with the history of the migrations, so only the migrations written since then run, as in production. A column added to a model without a migration fails there. Write the migration rather than changing the fixture. Read the fixture again from the copy of the development kit only when production changes outside the migrations of the admin. Its header gives the `pg_dump` command.
 
 ### Real end-to-end tests
