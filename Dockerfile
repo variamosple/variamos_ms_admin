@@ -18,6 +18,16 @@ RUN npm run build && npm prune --omit=dev
 # Run stage: the compiled code and the production dependencies only (T-30)
 FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e
 
+# npm and npx only install packages: the service starts with node and its
+# health check uses wget, and no command runs them in the container (server,
+# kit, CI, real e2e). They leave the run stage, with the tar that npm ships
+# and its 22 high flaws (2026-12-17). node:26 ships neither corepack nor
+# yarn: the build fails if a new digest brings one of them back or moves npm,
+# so that this list is looked at again
+RUN rm -r /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+  && rmdir /usr/local/lib/node_modules \
+  && [ -z "$(find /usr/local/bin /opt -maxdepth 1 -name 'corepack' -o -name 'yarn*')" ]
+
 WORKDIR /variaMosAdminService
 COPY --from=build /variaMosAdminService/package.json ./package.json
 COPY --from=build /variaMosAdminService/node_modules ./node_modules
