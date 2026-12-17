@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { QueryTypes, Sequelize } from "sequelize";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { runMigrations } from "#src/Infrastructure/database/Migrations/Migrator.js";
 import { KnownDeviceRepositoryImpl } from "./KnownDeviceRepository.js";
 
@@ -29,13 +29,6 @@ describe.skipIf(!url)("Known devices on PostgreSQL (EV-88)", () => {
       `CREATE TABLE "${SCHEMA}"."user" ("id" text PRIMARY KEY, "email" text,
          "is_enabled" boolean, "is_deleted" boolean)`,
     );
-    await sequelize.query(
-      `INSERT INTO "${SCHEMA}"."user" VALUES
-         ('user-1', 'ana@example.com', true, false),
-         ('user-2', 'off@example.com', false, false),
-         ('user-3', 'gone@example.com', true, true),
-         ('user-4', NULL, true, false)`,
-    );
     const connection = new Sequelize(url as string, { logging: false });
     try {
       await runMigrations(connection, SCHEMA);
@@ -44,6 +37,27 @@ describe.skipIf(!url)("Known devices on PostgreSQL (EV-88)", () => {
     }
     devices = new KnownDeviceRepositoryImpl(sequelize, SCHEMA);
   });
+
+  // Each test starts from the same accounts and no browser (EV-94): one
+  // test deletes an account, the others learn browsers
+  beforeEach(async () => {
+    await sequelize.query(`TRUNCATE ${TABLE}`);
+    await sequelize.query(`DELETE FROM "${SCHEMA}"."user"`);
+    await sequelize.query(
+      `INSERT INTO "${SCHEMA}"."user" VALUES
+         ('user-1', 'ana@example.com', true, false),
+         ('user-2', 'off@example.com', false, false),
+         ('user-3', 'gone@example.com', true, true),
+         ('user-4', NULL, true, false)`,
+    );
+  });
+
+  // Two browsers of user-1, and the first of them on user-2
+  const learnBrowsers = async () => {
+    await devices.remember("user-1", "browser-a");
+    await devices.remember("user-1", "browser-b");
+    await devices.remember("user-2", "browser-a");
+  };
 
   afterAll(async () => {
     await sequelize?.query(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
@@ -71,6 +85,7 @@ describe.skipIf(!url)("Known devices on PostgreSQL (EV-88)", () => {
   });
 
   it("keeps only the SHA-256 of the identifier, once per account", async () => {
+    await learnBrowsers();
     const digest = createHash("sha256").update("browser-a").digest("hex");
 
     expect(await rows()).toEqual([
@@ -92,6 +107,7 @@ describe.skipIf(!url)("Known devices on PostgreSQL (EV-88)", () => {
   });
 
   it("purges the browsers not seen for 400 days, and only those", async () => {
+    await learnBrowsers();
     await sequelize.query(
       `UPDATE ${TABLE} SET "last_seen_at" = now() - interval '401 days'
         WHERE "user_id" = 'user-2'`,
@@ -105,10 +121,12 @@ describe.skipIf(!url)("Known devices on PostgreSQL (EV-88)", () => {
   });
 
   it("forgets the browsers of a deleted account", async () => {
+    await learnBrowsers();
+
     await sequelize.query(
       `DELETE FROM "${SCHEMA}"."user" WHERE "id" = 'user-1'`,
     );
 
-    expect(await rows()).toEqual([]);
+    expect((await rows()).map((row) => row.user_id)).toEqual(["user-2"]);
   });
 });

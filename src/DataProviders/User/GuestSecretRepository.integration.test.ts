@@ -1,5 +1,5 @@
 import { QueryTypes, Sequelize } from "sequelize";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { runMigrations } from "#src/Infrastructure/database/Migrations/Migrator.js";
 import { GuestSecretRepositoryImpl } from "./GuestSecretRepository.js";
 
@@ -40,6 +40,11 @@ describe.skipIf(!url)("Guest secrets on PostgreSQL (EV-146, SEC-14)", () => {
     secrets = new GuestSecretRepositoryImpl(sequelize, SCHEMA);
   });
 
+  // Each test starts without any secret (EV-94)
+  beforeEach(async () => {
+    await sequelize.query(`TRUNCATE ${TABLE}`);
+  });
+
   afterAll(async () => {
     await sequelize?.query(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
     await sequelize?.close();
@@ -59,6 +64,7 @@ describe.skipIf(!url)("Guest secrets on PostgreSQL (EV-146, SEC-14)", () => {
   });
 
   it("records when the guest comes back", async () => {
+    await secrets.keep(GUEST, HASH);
     await sequelize.query(
       `UPDATE ${TABLE} SET "last_used_at" = now() - interval '1 day'`,
     );

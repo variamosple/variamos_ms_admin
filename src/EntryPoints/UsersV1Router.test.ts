@@ -73,7 +73,10 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
   let app: express.Application;
   let permissionsCalls: string[][][];
 
-  beforeAll(() => {
+  // A new router for each test, so that each starts below the limits of the
+  // routes (EV-94): a test that reaches one leaves the others untouched
+  beforeEach(() => {
+    vi.clearAllMocks();
     app = express();
     app.use(express.json());
     const mockUserQueryUseCase = new UserQueryUseCase(
@@ -118,10 +121,6 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
       }),
     );
     permissionsCalls = [...mockHasPermissions.mock.calls];
-  });
-
-  beforeEach(() => {
-    vi.clearAllMocks();
   });
 
   describe("Route Permissions", () => {
@@ -404,7 +403,6 @@ describe("UsersV1Router Integration Tests - Extended Coverage", () => {
         }),
       );
       const { limit } = RATE_LIMITS.recoveryLinkPerAccount;
-      // The links of the tests above count too: one operator, one router
       const statuses: number[] = [];
       for (let i = 0; i <= limit; i++) {
         statuses.push(

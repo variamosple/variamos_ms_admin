@@ -12,14 +12,17 @@ describe("UserPasswordRepositoryImpl forgets the trusted browsers", () => {
   const repository = new UserPasswordRepositoryImpl(
     new BcryptPasswordHasher({ getCost: async () => 4 }),
   );
-  const transaction = {
-    commit: vi.fn(),
-    rollback: vi.fn(),
-    LOCK: { UPDATE: "UPDATE" },
-  } as unknown as Transaction;
+  // A new transaction for each test: restoreAllMocks restores the spies,
+  // not the calls counted by these functions (EV-94)
+  let transaction: Transaction;
   let query: ReturnType<typeof vi.spyOn>;
 
   beforeEach(async () => {
+    transaction = {
+      commit: vi.fn(),
+      rollback: vi.fn(),
+      LOCK: { UPDATE: "UPDATE" },
+    } as unknown as Transaction;
     const hash = await bcrypt.hash("Old-password-1", 4);
     vi.spyOn(UserModel, "findOne").mockResolvedValue({
       id: "u1",

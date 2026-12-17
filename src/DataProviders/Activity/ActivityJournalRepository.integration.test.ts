@@ -1,5 +1,5 @@
 import { QueryTypes, Sequelize } from "sequelize";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { ActivityEntry } from "#src/Domain/Activity/ActivityEntry.js";
 import { runMigrations } from "#src/Infrastructure/database/Migrations/Migrator.js";
 import { ActivityJournalRepositoryImpl } from "./ActivityJournalRepository.js";
@@ -51,6 +51,16 @@ describe.skipIf(!url)("Activity journal on PostgreSQL (T-24)", () => {
     journal = new ActivityJournalRepositoryImpl(sequelize, SCHEMA);
   });
 
+  // Each test starts from an empty journal (EV-94). Its append-only guard
+  // is set aside for this reset alone, in one transaction, by its owner
+  beforeEach(async () => {
+    await sequelize.query(`
+      ALTER TABLE ${TABLE} DISABLE TRIGGER USER;
+      TRUNCATE ${TABLE} RESTART IDENTITY;
+      ALTER TABLE ${TABLE} ENABLE TRIGGER USER;
+    `);
+  });
+
   afterAll(async () => {
     await sequelize?.query(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
     await sequelize?.close();
@@ -83,12 +93,17 @@ describe.skipIf(!url)("Activity journal on PostgreSQL (T-24)", () => {
   });
 
   it("refuses to change an entry", async () => {
+    await journal.record(entry());
+
     await expect(
       sequelize.query(`UPDATE ${TABLE} SET "actor_id" = 'someone-else'`),
     ).rejects.toThrow("append-only");
   });
 
   it("refuses to delete a recent entry, or to empty the table", async () => {
+    await journal.record(entry());
+    await journal.record(entry({ outcome: "failed" }));
+
     await expect(sequelize.query(`DELETE FROM ${TABLE}`)).rejects.toThrow(
       "append-only",
     );
@@ -99,6 +114,7 @@ describe.skipIf(!url)("Activity journal on PostgreSQL (T-24)", () => {
   });
 
   it("lets the purge delete an entry older than the retention", async () => {
+    await journal.record(entry());
     await sequelize.query(
       `INSERT INTO ${TABLE} ("occurred_at", "action", "entity_type", "outcome")
        VALUES (now() - interval '13 months', 'role.delete', 'role', 'success')`,
@@ -108,7 +124,8 @@ describe.skipIf(!url)("Activity journal on PostgreSQL (T-24)", () => {
       `DELETE FROM ${TABLE} WHERE "occurred_at" < now() - interval '1 year'`,
     );
 
-    expect((await rows()).length).toBe(2);
+    // The recent entry stays
+    expect((await rows()).length).toBe(1);
   });
 
   it("never throws when the entry cannot be written", async () => {

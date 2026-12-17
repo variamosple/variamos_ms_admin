@@ -62,11 +62,15 @@ describe("ConfigurationRouter Integration Tests", () => {
       mockPublisher,
       activityJournal,
     );
-    development = false;
     app.use(
       "/v1/configurations",
       createConfigurationRouter(mockUseCase, () => development, allowAll),
     );
+  });
+
+  // Some tests set development: each one starts from production (EV-94)
+  beforeEach(() => {
+    development = false;
   });
 
   describe("GET /v1/configurations/menu", () => {

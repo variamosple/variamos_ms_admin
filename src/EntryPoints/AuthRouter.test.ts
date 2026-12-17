@@ -269,6 +269,13 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    // clearAllMocks keeps what a test made these answer (a refused signature,
+    // a token that throws): each test starts from none of it (EV-94)
+    vi.mocked(getToken).mockReset();
+    vi.mocked(validateToken).mockReset();
+    vi.mocked(isSessionExpired).mockReset();
+    vi.mocked(sessionInfoToSessionUser).mockReset();
+    vi.mocked(createJwt).mockReset().mockResolvedValue("signed-token");
     const actualErrorMapper =
       await vi.importActual<typeof import("./errorMapper.js")>(
         "./errorMapper.js",
