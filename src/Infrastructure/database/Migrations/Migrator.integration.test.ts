@@ -1258,10 +1258,12 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
   });
 
   it("adds no sign-up trigger without the shared user_role table", async () => {
+    await migratedSchema("t15_no_signup");
+
     expect(
       await sequelize.query(
         `SELECT t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-          WHERE c.relnamespace = 't07_fresh'::regnamespace AND t.tgname = 'after_insert_user'`,
+          WHERE c.relnamespace = 't15_no_signup'::regnamespace AND t.tgname = 'after_insert_user'`,
         { type: QueryTypes.SELECT },
       ),
     ).toEqual([]);

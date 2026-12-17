@@ -20,6 +20,11 @@ export default defineConfig({
     // after each test, whatever the test does (EV-53)
     unstubEnvs: true,
     unstubGlobals: true,
+    // Files and tests run in a random order (EV-94, ADR-0157): a test that
+    // counts on what another one left fails. The run prints its seed at the
+    // top ("Running tests with seed"); `npm test -- --sequence.seed=N`
+    // runs that order again, to find the cause and repair it.
+    sequence: { shuffle: true },
     exclude: [...configDefaults.exclude, "**/dist/**", "**/.stryker-tmp/**"],
     coverage: {
       provider: "v8",

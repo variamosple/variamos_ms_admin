@@ -19,6 +19,20 @@ This guide provides developers with the essential principles, standards, and com
    - Validate the repositories, the migrations, the jobs, the sockets, the shutdown and the configuration (`src/DataProviders`, `src/Infrastructure`, `src/common` and the files at the root of `src`).
    - *Command*: `npm run test:integration`
 
+### Random order
+
+The files and the tests run in a random order (`sequence.shuffle` in `vitest.config.ts`, EV-94, ADR-0157). Each run draws a seed and prints it at the top, locally as in the CI log of the test step:
+
+```text
+Running tests with seed "1765912345678"
+```
+
+A test that fails in one order and passes in another counts on what another test left. Run that order again with its seed, find the state it reads, and repair it (a `beforeEach`, a mock reset, a schema of its own). Do not run the suite again until it passes, and do not take the test out of the random order.
+
+```shell
+npm test -- --sequence.seed=1765912345678
+```
+
 ### Database tests
 
 The `*.integration.test.ts` files run on a real PostgreSQL, the version of production, and are skipped without one. Start a disposable database and give its address:
@@ -83,6 +97,10 @@ A file that gains code that runs leaves this list. Any other file stays mutated,
 - **Run all unit & integration tests**:
   ```bash
   npm run test
+  ```
+- **Run the suite again in the order of a failed run** (its seed is at the top of the run):
+  ```bash
+  npm test -- --sequence.seed=SEED
   ```
 - **Run tests with coverage**:
   ```bash
