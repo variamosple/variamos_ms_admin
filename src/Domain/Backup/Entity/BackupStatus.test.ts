@@ -14,6 +14,7 @@ const healthy: BackupStatus = {
   sizeBytes: 69 * MB,
   previousSizeBytes: 68 * MB,
   intact: true,
+  lastFailureAt: null,
 };
 
 const kindsOf = (status: BackupStatus | null) =>
@@ -29,6 +30,7 @@ describe("backup status (EV-86)", () => {
         sizeBytes: 69 * MB,
         previousSizeBytes: 68 * MB,
         intact: true,
+        lastFailureAt: null,
       }),
     ).toEqual(healthy);
   });
@@ -49,6 +51,7 @@ describe("backup status (EV-86)", () => {
       sizeBytes: null,
       previousSizeBytes: null,
       intact: false,
+      lastFailureAt: null,
     });
   });
 
@@ -147,5 +150,84 @@ describe("backup status bounds (TST-BACK-07)", () => {
           "The last backup (32.0 MB) is less than half the one before (64.0 MB).",
       },
     ]);
+  });
+});
+
+describe("last failed run of the backup (EV-159)", () => {
+  const failedAt = (iso: string) => ({
+    ...healthy,
+    lastFailureAt: new Date(iso),
+  });
+
+  it("reads the status from before EV-159, without lastFailureAt", () => {
+    expect(
+      backupStatusOf({
+        checkedAt: "2026-11-15T02:30:00Z",
+        file: "db_backup_2026-11-15.sql.gz",
+        createdAt: "2026-11-15T02:01:00Z",
+        sizeBytes: 69 * MB,
+        previousSizeBytes: 68 * MB,
+        intact: true,
+      }),
+    ).toEqual(healthy);
+  });
+
+  it("reads the date of the last failed run, and an odd one as none", () => {
+    expect(
+      backupStatusOf({
+        checkedAt: "2026-11-15T02:30:00Z",
+        file: null,
+        intact: false,
+        lastFailureAt: "2026-11-15T02:00:07Z",
+      }),
+    ).toMatchObject({ lastFailureAt: new Date("2026-11-15T02:00:07Z") });
+    expect(
+      backupStatusOf({
+        checkedAt: "2026-11-15T02:30:00Z",
+        file: null,
+        lastFailureAt: "never",
+      }),
+    ).toMatchObject({ lastFailureAt: null });
+  });
+
+  it("finds nothing wrong when a backup succeeded after the last failure", () => {
+    expect(kindsOf(failedAt("2026-11-14T02:00:07Z"))).toEqual([]);
+  });
+
+  it("finds a backup made at the very time of the failure fine", () => {
+    expect(kindsOf(failedAt("2026-11-15T02:01:00Z"))).toEqual([]);
+  });
+
+  it("says when the last run failed after the last backup", () => {
+    const status = {
+      ...healthy,
+      createdAt: new Date("2026-11-14T02:01:00Z"),
+      lastFailureAt: new Date("2026-11-15T02:00:07Z"),
+    };
+    expect(backupProblemsOf(status, NOW)).toEqual([
+      {
+        kind: "last-run-failed",
+        message:
+          "The last nightly run failed at 2026-11-15 02:00 UTC, after the last backup (2026-11-14 02:01 UTC): the backup kept is an older one.",
+      },
+    ]);
+    expect(
+      kindsOf({ ...status, lastFailureAt: new Date("2026-11-14T02:01:01Z") }),
+    ).toEqual(["last-run-failed"]);
+  });
+
+  it("adds the failure to the other problems of the backup kept", () => {
+    expect(
+      kindsOf({
+        ...failedAt("2026-11-15T02:00:07Z"),
+        createdAt: new Date("2026-11-13T02:01:00Z"),
+      }),
+    ).toEqual(["stale", "last-run-failed"]);
+  });
+
+  it("leaves a failure without a known backup to the alerts already sent", () => {
+    const failed = failedAt("2026-11-15T02:00:07Z");
+    expect(kindsOf({ ...failed, createdAt: null })).toEqual(["stale"]);
+    expect(kindsOf({ ...failed, file: null })).toEqual(["no-backup"]);
   });
 });

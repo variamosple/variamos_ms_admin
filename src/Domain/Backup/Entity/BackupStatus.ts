@@ -1,7 +1,8 @@
 /**
  * What the status check of the server writes after the nightly database
  * backup (cron at 02:30 UTC, after the backup at 02:00): no data, only the
- * date, the size and the integrity of the last backup file.
+ * date, the size and the integrity of the last backup file, and the date of
+ * the last failed run.
  */
 export interface BackupStatus {
   /** When the status check ran. */
@@ -14,6 +15,11 @@ export interface BackupStatus {
   previousSizeBytes: number | null;
   /** The archive passes gzip -t. */
   intact: boolean;
+  /**
+   * When the last run of the backup failed; null when none was recorded, or
+   * when the server writes the format from before EV-159 without this field.
+   */
+  lastFailureAt: Date | null;
 }
 
 type BackupProblemKind =
@@ -23,7 +29,8 @@ type BackupProblemKind =
   | "stale"
   | "corrupt"
   | "too-small"
-  | "shrunk";
+  | "shrunk"
+  | "last-run-failed";
 
 export interface BackupProblem {
   kind: BackupProblemKind;
@@ -62,6 +69,7 @@ export const backupStatusOf = (raw: unknown): BackupStatus | null => {
     sizeBytes: sizeOf(fieldOf(raw, "sizeBytes")),
     previousSizeBytes: sizeOf(fieldOf(raw, "previousSizeBytes")),
     intact: fieldOf(raw, "intact") === true,
+    lastFailureAt: dateOf(fieldOf(raw, "lastFailureAt")),
   };
 };
 
@@ -108,6 +116,16 @@ const lastBackupProblems = (
     problems.push({
       kind: "shrunk",
       message: `The last backup (${megabytes(size)}) is less than half the one before (${megabytes(status.previousSizeBytes)}).`,
+    });
+  }
+  if (
+    status.createdAt &&
+    status.lastFailureAt &&
+    status.lastFailureAt.getTime() > status.createdAt.getTime()
+  ) {
+    problems.push({
+      kind: "last-run-failed",
+      message: `The last nightly run failed at ${utcMinute(status.lastFailureAt)}, after the last backup (${utcMinute(status.createdAt)}): the backup kept is an older one.`,
     });
   }
   return problems;

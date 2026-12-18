@@ -109,6 +109,39 @@ describe("backup alerts (EV-86)", () => {
     );
   });
 
+  it("sends a failed nightly run, then the next successful backup (EV-159)", async () => {
+    const { alerts, reader, notifier } = setUp();
+    reader.read.mockResolvedValue(
+      statusFile({
+        createdAt: "2026-11-14T02:01:00Z",
+        lastFailureAt: "2026-11-15T02:00:07Z",
+      }),
+    );
+
+    await alerts.check(NOW);
+    await alerts.check(NOW);
+
+    expect(notifier.notify).toHaveBeenCalledOnce();
+    expect(notifier.notify).toHaveBeenCalledWith(["ops@example.com"], {
+      title: "Database backup problem",
+      body: "The last nightly run failed at 2026-11-15 02:00 UTC, after the last backup (2026-11-14 02:01 UTC): the backup kept is an older one. The backups are made by the nightly cron of the server (02:00 UTC).",
+    });
+
+    const nextNight = new Date("2026-11-16T03:00:00Z");
+    reader.read.mockResolvedValue(
+      statusFile({
+        checkedAt: "2026-11-16T02:30:00Z",
+        createdAt: "2026-11-16T02:01:00Z",
+        lastFailureAt: "2026-11-15T02:00:07Z",
+      }),
+    );
+    await alerts.check(nextNight);
+    expect(notifier.notify).toHaveBeenLastCalledWith(["ops@example.com"], {
+      title: "Database backup is fine again",
+      body: "The last nightly backup of the database is recent, complete and intact.",
+    });
+  });
+
   it("reports the status and its problems", async () => {
     const { alerts, reader } = setUp();
     reader.read.mockResolvedValue(statusFile({ sizeBytes: 10 }));
