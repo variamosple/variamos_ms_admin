@@ -158,8 +158,9 @@ const ADMIN_PAGES: AdminPage[] = [
   adminPage("Monitoring", "/monitoring", "micro-services::query"),
   adminPage("Bugs", "/bugs", "bugs::query"),
   adminPage("Configurations", "/configurations", "configurations::query"),
+  // Not "Notifications": the header bell bears that name (see the test)
   adminPage(
-    "Notifications",
+    "Send notifications",
     "/admin/notifications",
     "admin::notifications::dispatch",
   ),
