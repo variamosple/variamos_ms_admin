@@ -118,6 +118,25 @@ describe("ConfigurationRouter Integration Tests", () => {
       );
     });
 
+    // The header bell of @variamosple/variamos-components is a button named
+    // "Notifications": an entry of the same name could not be told apart
+    // from it by a screen reader.
+    it("names the page that sends notifications apart from the header bell", async () => {
+      const response = await supertest(app).get("/v1/configurations/menu");
+
+      const { subMenu } = (response.body as MenuApiResponse).data;
+      const adminPages = subMenu.find(
+        (menu) => menu.accessibleFrom === "/variamos_admin/",
+      );
+      const titles = adminPages?.items.map((page) => page.title);
+      expect(titles).not.toContain("Notifications");
+      expect(
+        adminPages?.items.find(
+          (page) => page.location === "/admin/notifications",
+        )?.title,
+      ).toBe("Send notifications");
+    });
+
     it("should rewrite URLs to localhost in development environment", async () => {
       development = true;
 
