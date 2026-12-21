@@ -68,6 +68,29 @@ describe("reading the journals (T-24 lot 3)", () => {
     });
   });
 
+  it.each(["success", "failed", "warning"])(
+    "filters the activity journal on the %s outcome",
+    async (outcome) => {
+      const { reader, useCase } = setUp();
+
+      const response = await useCase.queryActivity(request({ outcome }));
+
+      expect(response.errorCode).toBeUndefined();
+      expect(reader.queryActivity).toHaveBeenCalledWith(
+        expect.objectContaining({ outcome }),
+      );
+    },
+  );
+
+  it("refuses an unknown outcome for the activity journal", async () => {
+    const { reader, useCase } = setUp();
+
+    const response = await useCase.queryActivity(request({ outcome: "maybe" }));
+
+    expect(response.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+    expect(reader.queryActivity).not.toHaveBeenCalled();
+  });
+
   it("answers the page with the total count", async () => {
     const { reader, useCase } = setUp();
     reader.queryActivity.mockResolvedValue({
@@ -92,6 +115,10 @@ describe("reading the journals (T-24 lot 3)", () => {
       { from: "2026-10-05T00:00:00Z", to: "2026-10-01T00:00:00Z" },
     ],
     ["an unknown outcome", { outcome: "maybe" }],
+    [
+      "the warning outcome, which only the activity journal has",
+      { outcome: "warning" },
+    ],
     ["an unknown access event", { event: "sign-out" }],
     ["a repeated parameter", { user: ["a", "b"] }],
     ["a text too long", { ip: "x".repeat(256) }],

@@ -50,6 +50,7 @@ import { routePermissions } from "./0044-route-permissions.js";
 import { signUpRolesFromKey } from "./0045-sign-up-roles-from-key.js";
 import { roleAndPermissionUniqueNames } from "./0046-role-permission-unique-names.js";
 import { countryCode3Required } from "./0047-country-code3-required.js";
+import { activityWarningOutcome } from "./0048-activity-warning-outcome.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 
 // Applied in order at start-up, each one once; append new migrations here
@@ -101,6 +102,7 @@ export const ADMIN_MIGRATIONS: SchemaMigration[] = [
   signUpRolesFromKey,
   roleAndPermissionUniqueNames,
   countryCode3Required,
+  activityWarningOutcome,
 ];
 
 // The schema is shared with other services: a name of our own

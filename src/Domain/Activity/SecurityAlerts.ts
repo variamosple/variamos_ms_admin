@@ -5,7 +5,7 @@ import {
 } from "#src/Domain/AccessControl/ProtectedRoles.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { AccessEntry } from "./AccessEntry.js";
-import type { ActivityEntry } from "./ActivityEntry.js";
+import type { ActivityEntry, ActivityValues } from "./ActivityEntry.js";
 import type { IAccessJournal } from "./IAccessJournal.js";
 import type { IActivityJournal } from "./IActivityJournal.js";
 import type {
@@ -23,6 +23,8 @@ export interface SecurityAlert {
   target: string;
   title: string;
   body: string;
+  /** Written in the journal line only: the notifier sends title and body. */
+  details?: ActivityValues;
 }
 
 export interface SecurityAlertRecipient {
@@ -98,6 +100,8 @@ export interface SecurityAlertDetectorDependencies {
 export class SecurityAlertDetector {
   private readonly events = new Map<string, number[]>();
   private readonly lastRaised = new Map<string, number>();
+  // Apart from lastRaised: a delivery tried again writes no second line
+  private readonly lastWritten = new Map<string, number>();
 
   private readonly policyProvider: ISecurityAlertPolicyProvider;
   private readonly recipients: ISecurityAlertRecipients;
@@ -154,6 +158,14 @@ export class SecurityAlertDetector {
                 target,
                 title: "Repeated failed sign-ins",
                 body: `${count} failed sign-ins in ${windowMs / 60_000} minutes for ${describeTarget(target)}.`,
+                // The account found, never the identifier typed; the address
+                // of the failure that crossed the threshold
+                details: {
+                  count,
+                  windowMinutes: windowMs / 60_000,
+                  account: entry.userId,
+                  address: entry.ip,
+                },
               },
               policy.cooldownMs,
               at,
@@ -276,8 +288,10 @@ export class SecurityAlertDetector {
       const last = times.at(-1);
       if (last !== undefined && at - last >= horizon) this.events.delete(key);
     }
-    for (const [key, time] of this.lastRaised) {
-      if (at - time >= policy.cooldownMs) this.lastRaised.delete(key);
+    for (const raised of [this.lastRaised, this.lastWritten]) {
+      for (const [key, time] of raised) {
+        if (at - time >= policy.cooldownMs) raised.delete(key);
+      }
     }
   }
 
@@ -285,7 +299,8 @@ export class SecurityAlertDetector {
    * Once per cooldown for a rule and a target; journal first, then notify.
    * The cooldown is held while the alert goes out, and kept only when a
    * channel took it (MET-28): without a recipient, or when every channel
-   * fails, the next event of the attack raises it again.
+   * fails, the next event of the attack raises it again. The journal line
+   * is written once per cooldown all the same (EV88-journal-warn).
    */
   private async raise(
     alert: SecurityAlert,
@@ -298,25 +313,50 @@ export class SecurityAlertDetector {
     this.lastRaised.set(key, at);
     let taken = false;
     try {
-      taken = await this.raised(alert);
+      await this.writeOnce(key, alert, cooldownMs, at);
+      taken = await this.delivered(alert);
     } finally {
       if (!taken) this.lastRaised.delete(key);
     }
   }
 
+  /**
+   * A "warning" line of the activity journal, once per cooldown for a rule
+   * and a target. Its failure is logged and never holds the alert back.
+   */
+  private async writeOnce(
+    key: string,
+    alert: SecurityAlert,
+    cooldownMs: number,
+    at: number,
+  ): Promise<void> {
+    const last = this.lastWritten.get(key);
+    if (last !== undefined && at - last < cooldownMs) return;
+    this.lastWritten.set(key, at);
+    try {
+      await this.journal.record({
+        actorId: null,
+        action: "security.alert",
+        entityType: "security-alert",
+        entityId: alert.target,
+        outcome: "warning",
+        errorCode: null,
+        before: null,
+        after: {
+          rule: alert.rule,
+          title: alert.title,
+          body: alert.body,
+          ...alert.details,
+        },
+        transactionId: null,
+      });
+    } catch (error) {
+      this.logger.err(error);
+    }
+  }
+
   /** True when at least one channel took the alert. */
-  private async raised(alert: SecurityAlert): Promise<boolean> {
-    await this.journal.record({
-      actorId: null,
-      action: "security.alert",
-      entityType: "security-alert",
-      entityId: alert.target,
-      outcome: "success",
-      errorCode: null,
-      before: null,
-      after: { rule: alert.rule, title: alert.title, body: alert.body },
-      transactionId: null,
-    });
+  private async delivered(alert: SecurityAlert): Promise<boolean> {
     const recipients = await this.recipients.list();
     if (recipients.length === 0) {
       this.logger.warn(`[ALERT] ${alert.rule}: no recipient`);

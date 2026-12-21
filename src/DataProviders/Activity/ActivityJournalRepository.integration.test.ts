@@ -92,6 +92,29 @@ describe.skipIf(!url)("Activity journal on PostgreSQL (T-24)", () => {
     ]);
   });
 
+  it("records the warning line of a security alert (0048)", async () => {
+    await journal.record(
+      entry({
+        actorId: null,
+        action: "security.alert",
+        entityType: "security-alert",
+        entityId: "address:203.0.113.7",
+        outcome: "warning",
+        before: null,
+        after: { rule: "failed-sign-ins", count: 10, windowMinutes: 15 },
+        transactionId: null,
+      }),
+    );
+
+    expect(await rows()).toEqual([
+      expect.objectContaining({
+        action: "security.alert",
+        outcome: "warning",
+        after: { rule: "failed-sign-ins", count: 10, windowMinutes: 15 },
+      }),
+    ]);
+  });
+
   it("refuses to change an entry", async () => {
     await journal.record(entry());
 
