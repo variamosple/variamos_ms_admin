@@ -418,18 +418,149 @@ describe("SecurityAlertDetector, delivery", () => {
     }
   };
 
-  it("records the alert in the activity journal", async () => {
+  it("records the alert in the activity journal, as a warning", async () => {
     const { detector, journal } = setup();
 
     await raiseOne(detector);
 
-    expect(journal.record).toHaveBeenCalledWith(
+    expect(journal.record).toHaveBeenCalledExactlyOnceWith({
+      actorId: null,
+      action: "security.alert",
+      entityType: "security-alert",
+      entityId: "account:user-1",
+      outcome: "warning",
+      errorCode: null,
+      before: null,
+      after: {
+        rule: "failed-sign-ins",
+        title: "Repeated failed sign-ins",
+        body: "10 failed sign-ins in 15 minutes for account user-1.",
+        count: 10,
+        windowMinutes: 15,
+        account: "user-1",
+        address: null,
+      },
+      transactionId: null,
+    });
+  });
+
+  it("names the account and the address of the failure, never what was typed", async () => {
+    const { detector, journal } = setup();
+
+    for (let i = 0; i < 9; i++) {
+      await detector.observeAccess(failedSignIn({ ip: "198.51.100.1" }));
+    }
+    await detector.observeAccess(failedSignIn({ ip: "198.51.100.2" }));
+    for (let i = 0; i < 9; i++) {
+      await detector.observeAccess(failedSignIn({ ip: "198.51.100.2" }));
+    }
+
+    const lines = journal.record.mock.calls.map(([line]) => [
+      line.entityId,
+      line.after,
+    ]);
+    expect(lines).toEqual([
+      [
+        "account:user-1",
+        expect.objectContaining({
+          count: 10,
+          account: "user-1",
+          address: "198.51.100.2",
+        }),
+      ],
+      [
+        "address:198.51.100.2",
+        expect.objectContaining({
+          count: 10,
+          account: "user-1",
+          address: "198.51.100.2",
+        }),
+      ],
+    ]);
+  });
+
+  it("names no account for an unknown one", async () => {
+    const { detector, journal } = setup();
+
+    for (let i = 0; i < 10; i++) {
+      await detector.observeAccess(failedSignIn({ userId: null }));
+    }
+
+    expect(journal.record).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        actorId: null,
-        action: "security.alert",
-        entityType: "security-alert",
-        entityId: "account:user-1",
-        after: expect.objectContaining({ rule: "failed-sign-ins" }),
+        entityId: "address:203.0.113.7",
+        after: expect.objectContaining({
+          account: null,
+          address: "203.0.113.7",
+        }),
+      }),
+    );
+  });
+
+  it("writes one line per cooldown, then another", async () => {
+    const { detector, journal, advance } = setup();
+
+    await raiseOne(detector);
+    await raiseOne(detector);
+    expect(journal.record).toHaveBeenCalledOnce();
+
+    advance(60 * MINUTE_MS);
+    await raiseOne(detector);
+    expect(journal.record).toHaveBeenCalledTimes(2);
+  });
+
+  it("writes one line while the delivery is tried again", async () => {
+    const { detector, recipients, notifier, journal, advance } = setup();
+    recipients.list.mockResolvedValueOnce([]);
+    notifier.notify.mockResolvedValueOnce(0);
+
+    await raiseOne(detector);
+    await detector.observeAccess(failedSignIn({ ip: null }));
+    await detector.observeAccess(failedSignIn({ ip: null }));
+    expect(notifier.notify).toHaveBeenCalledTimes(2);
+    expect(journal.record).toHaveBeenCalledOnce();
+
+    // Still within the cooldown of the line, one minute before its end
+    advance(59 * MINUTE_MS);
+    for (let i = 0; i < 10; i++) {
+      await detector.observeAccess(failedSignIn({ ip: null }));
+    }
+    expect(journal.record).toHaveBeenCalledOnce();
+  });
+
+  it("sends the alert when the journal cannot record it", async () => {
+    const { detector, journal, notifier, logger } = setup();
+    journal.record.mockRejectedValue(new Error("journal down"));
+
+    await raiseOne(detector);
+
+    expect(notifier.notify).toHaveBeenCalledOnce();
+    expect(logger.err).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "journal down" }),
+    );
+  });
+
+  it("writes each sensitive change, without cooldown", async () => {
+    const { detector, journal } = setup();
+    const renamed = operation({
+      action: "permission.update",
+      entityId: "5",
+      before: { name: "a::b" },
+      after: { name: "a::c" },
+    });
+
+    await detector.observeActivity(renamed);
+    await detector.observeActivity(renamed);
+
+    expect(journal.record).toHaveBeenCalledTimes(2);
+    expect(journal.record).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        outcome: "warning",
+        after: {
+          rule: "sensitive-change",
+          title: "Permission renamed",
+          body: "Administrator admin-1 renamed the permission a::b to a::c.",
+        },
       }),
     );
   });
@@ -467,6 +598,16 @@ describe("SecurityAlertDetector, delivery", () => {
 
     // Taken the second time: the cooldown holds for the third
     expect(notifier.notify).toHaveBeenCalledTimes(2);
+  });
+
+  it("raises again at the next event when the delivery failed", async () => {
+    const { detector, recipients, notifier } = setup();
+    recipients.list.mockRejectedValueOnce(new Error("database down"));
+
+    await raiseOne(detector);
+    await detector.observeAccess(failedSignIn({ ip: null }));
+
+    expect(notifier.notify).toHaveBeenCalledOnce();
   });
 
   it("never throws: a failure is logged", async () => {

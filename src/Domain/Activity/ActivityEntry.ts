@@ -1,7 +1,8 @@
 /** Values kept before and after an operation; secrets are never kept. */
 export type ActivityValues = Record<string, unknown>;
 
-type ActivityOutcome = "success" | "failed";
+/** "warning": a security alert, never an operation (EV88-journal-warn). */
+type ActivityOutcome = "success" | "failed" | "warning";
 
 /**
  * One administration operation of the activity journal (T-24, EV-88 lot B):

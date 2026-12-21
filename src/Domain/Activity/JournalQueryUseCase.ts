@@ -27,6 +27,10 @@ const ACCESS_EVENTS = [
   "access.refused",
 ];
 
+// Only the activity journal has warning lines: its security alerts
+const ACTIVITY_OUTCOMES = ["success", "failed", "warning"] as const;
+const ACCESS_OUTCOMES = ["success", "failed"] as const;
+
 class InvalidFilter extends Error {}
 
 const text = (input: JournalQueryInput, key: string): string | null => {
@@ -77,7 +81,11 @@ const oneOf = <T extends string>(
 };
 
 /** Period, account, outcome and page, common to both journals. */
-function commonFilter(input: JournalQueryInput, now: Date) {
+function commonFilter<O extends string>(
+  input: JournalQueryInput,
+  now: Date,
+  outcomes: readonly O[],
+) {
   const to = date(input, "to") ?? now;
   const from =
     date(input, "from") ??
@@ -89,7 +97,7 @@ function commonFilter(input: JournalQueryInput, now: Date) {
     from,
     to,
     user: text(input, "user"),
-    outcome: oneOf(input, "outcome", ["success", "failed"] as const),
+    outcome: oneOf(input, "outcome", outcomes),
     pageNumber: integer(input, "pageNumber", 1, Number.MAX_SAFE_INTEGER),
     pageSize: integer(input, "pageSize", DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE),
   };
@@ -110,7 +118,7 @@ export class JournalQueryUseCase {
   ): Promise<ResponseModel<ActivityRecord[]>> {
     return this.query(request, (input) => {
       const filter: ActivityFilter = {
-        ...commonFilter(input, this.now()),
+        ...commonFilter(input, this.now(), ACTIVITY_OUTCOMES),
         action: text(input, "action"),
         entityType: text(input, "entityType"),
         entityId: text(input, "entityId"),
@@ -124,7 +132,7 @@ export class JournalQueryUseCase {
   ): Promise<ResponseModel<AccessRecord[]>> {
     return this.query(request, (input) => {
       const filter: AccessFilter = {
-        ...commonFilter(input, this.now()),
+        ...commonFilter(input, this.now(), ACCESS_OUTCOMES),
         event: oneOf(input, "event", ACCESS_EVENTS),
         reason: text(input, "reason"),
         ip: text(input, "ip"),

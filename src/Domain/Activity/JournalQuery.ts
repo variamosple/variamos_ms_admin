@@ -1,21 +1,22 @@
 /** Filters shared by the two journals (T-24 lot 3). */
-interface JournalFilter {
+interface JournalFilter<O extends string> {
   from: Date;
   to: Date;
   /** An account id, or a part of a name or an e-mail. */
   user: string | null;
-  outcome: "success" | "failed" | null;
+  outcome: O | null;
   pageNumber: number;
   pageSize: number;
 }
 
-export interface ActivityFilter extends JournalFilter {
+export interface ActivityFilter
+  extends JournalFilter<"success" | "failed" | "warning"> {
   action: string | null;
   entityType: string | null;
   entityId: string | null;
 }
 
-export interface AccessFilter extends JournalFilter {
+export interface AccessFilter extends JournalFilter<"success" | "failed"> {
   event: string | null;
   reason: string | null;
   ip: string | null;
