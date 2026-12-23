@@ -15,7 +15,6 @@ import {
   decideAutomaticWrites,
 } from "#src/common/automaticWrites.js";
 import EnvVars from "#src/common/EnvVars.js";
-import { checkLocalDevOrigins } from "#src/common/localDevOrigins.js";
 import { NodeEnvs } from "#src/common/misc.js";
 import { checkSecrets } from "#src/common/requiredSecrets.js";
 import { checkSignInSettings } from "#src/common/signInSettings.js";
@@ -103,16 +102,6 @@ const originList = checkOriginList(process.env, EnvVars.NodeEnv);
 for (const warning of originList.warnings) logger.warn(`[CONFIG] ${warning}`);
 if (originList.errors.length > 0) {
   for (const error of originList.errors) {
-    logger.err(`[CONFIG] ${error}, the server does not start`);
-  }
-  process.exit(1);
-}
-
-// Temporary sign-in of local interfaces on production (2026-11-17)
-const localDev = checkLocalDevOrigins(process.env);
-for (const warning of localDev.warnings) logger.warn(`[CONFIG] ${warning}`);
-if (localDev.errors.length > 0) {
-  for (const error of localDev.errors) {
     logger.err(`[CONFIG] ${error}, the server does not start`);
   }
   process.exit(1);
