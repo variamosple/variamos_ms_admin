@@ -1367,39 +1367,47 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
     });
   });
 
-  // Temporary sign-in of a local interface on production (2026-11-17)
-  describe("local interfaces of AUTH_LOCAL_DEV_ORIGINS", () => {
+  // The exception of 2026-11-17 (AUTH_LOCAL_DEV_ORIGINS) was removed: its
+  // variables may still be set on a server, they must bring nothing back
+  describe("local interfaces, without the former exception", () => {
     const LOCAL = "http://localhost:3000";
+    const originalOrigins = EnvVars.CORS.AllowedOrigins;
 
-    const allowLocalDev = (until: string) => {
-      vi.stubEnv("AUTH_LOCAL_DEV_ORIGINS", `${LOCAL},http://127.0.0.1:3000`);
-      vi.stubEnv("AUTH_LOCAL_DEV_UNTIL", until);
+    const allowOrigins = (origins: string[]) => {
+      Object.defineProperty(EnvVars.CORS, "AllowedOrigins", {
+        value: origins,
+        configurable: true,
+      });
     };
 
-    const validSession = (exp: number) => {
-      const payload = {
-        sub: "user-123",
-        exp,
-        iat: Math.floor(Date.now() / 1000),
-        roles: ["admin"],
-      } as SessionInfo;
+    beforeEach(() => {
+      vi.stubEnv("AUTH_LOCAL_DEV_ORIGINS", LOCAL);
+      vi.stubEnv("AUTH_LOCAL_DEV_UNTIL", "2999-12-31");
+    });
+
+    afterEach(() => {
+      allowOrigins(originalOrigins);
+    });
+
+    const session = (expired: boolean) => {
       vi.mocked(getToken).mockReturnValue("current-token");
       vi.mocked(validateToken).mockResolvedValue(
         new SecurityResponseModel<SessionInfo>({
           transactionId: "getSessionInfo",
-        }).withResponse(payload),
+        }).withResponse({
+          sub: "user-123",
+          exp: expired ? 1000 : 9999999999,
+          iat: Math.floor(Date.now() / 1000),
+          roles: ["admin"],
+        } as SessionInfo),
       );
+      vi.mocked(isSessionExpired).mockReturnValue(expired);
       vi.mocked(sessionInfoToSessionUser).mockReturnValue({
         id: "user-123",
         name: "John Doe",
         user: "john",
         email: "john@example.com",
       });
-    };
-
-    const refreshedSession = () => {
-      validSession(1000);
-      vi.mocked(isSessionExpired).mockReturnValue(true);
       (UserQueryUseCase.prototype.sessionUser as Mock).mockResolvedValue(
         new ResponseModel("getSessionInfo").withResponse(
           User.builder().setId("user-123").setName("John Doe").build(),
@@ -1408,46 +1416,7 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
       vi.mocked(createJwt).mockResolvedValue("refreshed-token");
     };
 
-    it("gives the current token in the address back to a listed local page", async () => {
-      allowLocalDev("2999-12-31");
-      validSession(9999999999);
-      vi.mocked(isSessionExpired).mockReturnValue(false);
-
-      const response = await supertest(app)
-        .get("/auth/session-info")
-        .set("Cookie", [`redirectTo=${LOCAL}/dashboard`]);
-
-      expect(response.status).toBe(HttpStatusCodes.OK);
-      const body = response.body as {
-        data: { redirect?: string; authToken?: string };
-      };
-      expect(body.data.redirect).toBe(
-        `${LOCAL}/dashboard?authToken=current-token`,
-      );
-      expect(body.data.authToken).toBeUndefined();
-    });
-
-    it("gives a refreshed token in the body and the address to a listed local page", async () => {
-      allowLocalDev("2999-12-31");
-      refreshedSession();
-
-      const response = await supertest(app)
-        .get("/auth/session-info")
-        .set("Origin", LOCAL)
-        .set("Cookie", [`redirectTo=${LOCAL}/dashboard`]);
-
-      expect(response.status).toBe(HttpStatusCodes.OK);
-      const body = response.body as {
-        data: { redirect?: string; authToken?: string };
-      };
-      expect(body.data.authToken).toBe("refreshed-token");
-      expect(body.data.redirect).toBe(
-        `${LOCAL}/dashboard?authToken=refreshed-token`,
-      );
-    });
-
-    it("gives the token to a guest sent back to a listed local page", async () => {
-      allowLocalDev("2999-12-31");
+    const guest = () => {
       vi.mocked(createJwt).mockResolvedValue("guest-jwt-token");
       (UserAuthUseCase.prototype.signInAsGuest as Mock).mockResolvedValue(
         new ResponseModel("signInAsGuest").withResponse({
@@ -1455,45 +1424,75 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
           guestSecret: GUEST_SECRET,
         }),
       );
+    };
 
-      const response = await supertest(app)
-        .post("/auth/guest/sign-in")
-        .set("Cookie", ["redirectTo=http://127.0.0.1:3000/"])
-        .send({ guestId: GUEST_ID });
-
-      expect(response.status).toBe(HttpStatusCodes.OK);
-      const body = response.body as { data: { redirect: string } };
-      expect(body.data.redirect).toBe(
-        "http://127.0.0.1:3000/?authToken=guest-jwt-token",
-      );
-    });
-
-    it("gives nothing to a local page that is not listed", async () => {
-      allowLocalDev("2999-12-31");
-      refreshedSession();
-
-      const response = await supertest(app)
-        .get("/auth/session-info")
-        .set("Origin", "http://localhost:4000")
-        .set("Cookie", ["redirectTo=http://localhost:4000/dashboard"]);
-
-      expect(response.status).toBe(HttpStatusCodes.OK);
-      expect(JSON.stringify(response.body)).not.toContain("refreshed-token");
-    });
-
-    it("stops once the end date is past, without a restart", async () => {
-      allowLocalDev("2026-01-31");
-      refreshedSession();
-
-      const response = await supertest(app)
+    const sessionInfoFrom = (page: string) =>
+      supertest(app)
         .get("/auth/session-info")
         .set("Origin", LOCAL)
-        .set("Cookie", [`redirectTo=${LOCAL}/dashboard`]);
+        .set("Cookie", [`redirectTo=${page}`]);
+
+    const guestSignInFrom = (page: string) =>
+      supertest(app)
+        .post("/auth/guest/sign-in")
+        .set("Cookie", [`redirectTo=${page}`])
+        .send({ guestId: GUEST_ID });
+
+    it.each([
+      ["current", false],
+      ["refreshed", true],
+    ])(
+      "ignores the local page and keeps the %s token out of session-info",
+      async (_, expired) => {
+        allowOrigins(["https://app.variamos.com"]);
+        session(expired);
+
+        const response = await sessionInfoFrom(`${LOCAL}/dashboard`);
+
+        expect(response.status).toBe(HttpStatusCodes.OK);
+        expect(response.body.data).not.toHaveProperty("redirect");
+        expect(response.body.data).not.toHaveProperty("authToken");
+        expect(JSON.stringify(response.body)).not.toContain("-token");
+      },
+    );
+
+    it.each([
+      ["current", false],
+      ["refreshed", true],
+    ])(
+      "goes back to a local page of CORS_ALLOWED_ORIGINS without the %s token",
+      async (_, expired) => {
+        allowOrigins([LOCAL]);
+        session(expired);
+
+        const response = await sessionInfoFrom(`${LOCAL}/dashboard`);
+
+        expect(response.status).toBe(HttpStatusCodes.OK);
+        expect(response.body.data.redirect).toBe(`${LOCAL}/dashboard`);
+        expect(response.body.data).not.toHaveProperty("authToken");
+      },
+    );
+
+    it("sends a guest from an unlisted local page to the home page", async () => {
+      allowOrigins(["https://app.variamos.com"]);
+      guest();
+
+      const response = await guestSignInFrom(`${LOCAL}/dashboard`);
 
       expect(response.status).toBe(HttpStatusCodes.OK);
-      expect(JSON.stringify(response.body)).not.toContain("refreshed-token");
-      const body = response.body as { data: { redirect?: string } };
-      expect(body.data.redirect).toBeUndefined();
+      expect(response.body.data.redirect).toBe(`${web.homeRedirectUri}`);
+      expect(JSON.stringify(response.body)).not.toContain("guest-jwt-token");
+    });
+
+    it("sends a guest back to a listed local page without the token", async () => {
+      allowOrigins([LOCAL]);
+      guest();
+
+      const response = await guestSignInFrom(`${LOCAL}/`);
+
+      expect(response.status).toBe(HttpStatusCodes.OK);
+      expect(response.body.data.redirect).toBe(`${LOCAL}/`);
+      expect(JSON.stringify(response.body)).not.toContain("guest-jwt-token");
     });
   });
 

@@ -69,18 +69,14 @@ describe("isAllowedOrigin with the exact list", () => {
   });
 });
 
-describe("isAllowedOrigin with AUTH_LOCAL_DEV_ORIGINS", () => {
-  it("adds the listed local origins until their end date", () => {
+describe("isAllowedOrigin with the former AUTH_LOCAL_DEV_* still set", () => {
+  it("does not allow the local origins", () => {
     useList(["https://app.variamos.com"]);
     vi.stubEnv("AUTH_LOCAL_DEV_ORIGINS", "http://localhost:3000");
     vi.stubEnv("AUTH_LOCAL_DEV_UNTIL", "2999-12-31");
 
-    expect(isAllowedOrigin("http://localhost:3000")).toBe(true);
-    expect(isAllowedOrigin("http://localhost:3001")).toBe(false);
-    expect(isAllowedOrigin("https://app.variamos.com")).toBe(true);
-
-    vi.stubEnv("AUTH_LOCAL_DEV_UNTIL", "2026-01-31");
     expect(isAllowedOrigin("http://localhost:3000")).toBe(false);
+    expect(isAllowedOrigin("https://app.variamos.com")).toBe(true);
   });
 });
 
@@ -146,6 +142,41 @@ describe("checkOriginList", () => {
     expect(checkOriginList(env, "production")).toEqual({
       errors: [],
       warnings: ["CORS_ALLOWED_ORIGINS_PATTERNS is no longer read: remove it"],
+    });
+  });
+
+  it.each([
+    ["valid", "http://localhost:3000", "2999-12-31"],
+    ["invalid", "https://x.example", "tomorrow"],
+  ])(
+    "starts with %s values of the former local exception, and asks to remove them",
+    (_, origins, until) => {
+      const env = {
+        ...SET,
+        AUTH_LOCAL_DEV_ORIGINS: origins,
+        AUTH_LOCAL_DEV_UNTIL: until,
+      };
+
+      expect(checkOriginList(env, "production")).toEqual({
+        errors: [],
+        warnings: [
+          "AUTH_LOCAL_DEV_ORIGINS is no longer read: remove it",
+          "AUTH_LOCAL_DEV_UNTIL is no longer read: remove it",
+        ],
+      });
+    },
+  );
+
+  it("says nothing of the former local exception when it is left blank", () => {
+    const env = {
+      ...SET,
+      AUTH_LOCAL_DEV_ORIGINS: "",
+      AUTH_LOCAL_DEV_UNTIL: " ",
+    };
+
+    expect(checkOriginList(env, "production")).toEqual({
+      errors: [],
+      warnings: [],
     });
   });
 
