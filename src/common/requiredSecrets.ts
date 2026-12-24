@@ -44,8 +44,7 @@ interface SecretGroup {
 }
 
 /**
- * Variables that work only together: both or neither. A later pair, such as
- * the account the migrations use, is one more line here.
+ * Variables that work only together: both or neither.
  */
 const SET_TOGETHER: readonly SecretGroup[] = [
   {
@@ -56,6 +55,8 @@ const SET_TOGETHER: readonly SecretGroup[] = [
     names: ["SMTP_USER", "SMTP_PASSWORD"],
     withoutThem: "mails are only logged, not sent",
   },
+  // Without them, the account of the service applies the migrations
+  { names: ["DB_MIGRATION_USER", "DB_MIGRATION_PASSWORD"] },
 ];
 
 interface SecretFormat {

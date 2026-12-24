@@ -32,6 +32,10 @@ export default {
     PORT: envNumber("DB_PORT", 5432),
     SSL: process.env.DB_SSL === "true",
     SCHEMA: process.env.DB_SCHEMA ?? "variamos",
+    // The account that applies the migrations; without it, the account of
+    // the service does (EV-69)
+    MIGRATION_USER: process.env.DB_MIGRATION_USER?.trim() ?? "",
+    MIGRATION_PASSWORD: process.env.DB_MIGRATION_PASSWORD ?? "",
   },
   CORS: {
     // Exact origins (EV-75)
