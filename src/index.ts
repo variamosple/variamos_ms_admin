@@ -53,8 +53,8 @@ import { isCutSession } from "./EntryPoints/sessionCutoff.js";
 import { checkSessionSigning } from "./EntryPoints/sessionSigningCheck.js";
 import { startJournalPurge } from "./Infrastructure/Activity/JournalPurge.js";
 import {
+  migrateAtStart,
   readDatabaseEnvironment,
-  runMigrations,
   waitForDatabase,
 } from "./Infrastructure/database/Migrations/Migrator.js";
 import {
@@ -63,7 +63,10 @@ import {
   onShutdownSignals,
 } from "./Infrastructure/Lifecycle/GracefulShutdown.js";
 import { startBackgroundJobs } from "./Infrastructure/Scheduling/BackgroundJobs.js";
-import VARIAMOS_ORM, { DB_SCHEMA } from "./Infrastructure/VariamosORM.js";
+import VARIAMOS_ORM, {
+  createMigrationOrm,
+  DB_SCHEMA,
+} from "./Infrastructure/VariamosORM.js";
 import { createServer } from "./server.js";
 
 // A missing, half set or malformed secret: in production, the server does
@@ -164,8 +167,12 @@ try {
     } else if (automaticWrites.note) {
       logger.info(`[DATABASE] ${automaticWrites.note}`);
     }
-    const applied = await runMigrations(VARIAMOS_ORM, DB_SCHEMA);
-    logger.info(`[MIGRATION] ${applied.length} migration(s) applied`);
+    const migrated = await migrateAtStart(
+      VARIAMOS_ORM,
+      createMigrationOrm(),
+      DB_SCHEMA,
+    );
+    logger.info(`[MIGRATION] ${migrated}`);
     // Retention of the journals (T-24), on tables the migrations made
     void startJournalPurge(
       [

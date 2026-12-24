@@ -98,7 +98,9 @@
     "enumtypid",
     "enumsortorder",
     "typname",
-    "typnamespace"
+    "typnamespace",
+    "tableowner",
+    "usename"
   ],
   "ignorePaths": [
     "node_modules/**",
