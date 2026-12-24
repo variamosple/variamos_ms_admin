@@ -1,4 +1,4 @@
-import type { WhereOptions } from "sequelize";
+import { UniqueConstraintError, type WhereOptions } from "sequelize";
 import logger from "#src/common/logger.js";
 import {
   Configuration,
@@ -194,35 +194,33 @@ export class ConfigurationRepositoryImpl
         );
       }
 
-      // The key is unique: an existing one is never overwritten
-      const [model, created] = await ConfigurationModel.findOrCreate({
-        where: { key },
-        defaults: {
-          key,
-          value: configuration.isSecret
-            ? this.secrets.encrypt(key, configuration.value)
-            : configuration.value,
-          type: configuration.type,
-          category: configuration.category,
-          requiresMfa: configuration.requiresMfa,
-          isSecret: configuration.isSecret,
-          environmentScope: configuration.environmentScope,
-          isReadOnly: configuration.isReadOnly,
-          targetServices: configuration.targetServices,
-          description: configuration.description,
-          updatedBy: configuration.updatedBy,
-        },
+      // The key is unique: an existing one is never overwritten. Not
+      // findOrCreate: it creates a temporary function, a right the database
+      // account of the service does not have in production.
+      const model = await ConfigurationModel.create({
+        key,
+        value: configuration.isSecret
+          ? this.secrets.encrypt(key, configuration.value)
+          : configuration.value,
+        type: configuration.type,
+        category: configuration.category,
+        requiresMfa: configuration.requiresMfa,
+        isSecret: configuration.isSecret,
+        environmentScope: configuration.environmentScope,
+        isReadOnly: configuration.isReadOnly,
+        targetServices: configuration.targetServices,
+        description: configuration.description,
+        updatedBy: configuration.updatedBy,
       });
-
-      if (!created) {
-        return response.withError(
-          DomainErrorCodes.DUPLICATE_ENTITY,
-          `Configuration with key '${key}' already exists.`,
-        );
-      }
 
       response.data = this.mapToDomain(model);
     } catch (error) {
+      if (error instanceof UniqueConstraintError && "key" in error.fields) {
+        return response.withError(
+          DomainErrorCodes.DUPLICATE_ENTITY,
+          `Configuration with key '${request.data?.key.getValue()}' already exists.`,
+        );
+      }
       logger.err("Error in createConfiguration:");
       logger.err(error);
       response.withError(

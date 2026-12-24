@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { UniqueConstraintError } from "sequelize";
 import {
   Configuration,
   ConfigurationKey,
@@ -44,10 +45,8 @@ describe("ConfigurationRepositoryImpl.createConfiguration", () => {
 
   it("stores a new key and gives it back", async () => {
     const write = vi
-      .spyOn(ConfigurationModel, "findOrCreate")
-      .mockImplementation(
-        async (options) => [stored(options.defaults), true] as never,
-      );
+      .spyOn(ConfigurationModel, "create")
+      .mockImplementation(async (values) => stored(values) as never);
 
     const response = await new ConfigurationRepositoryImpl(
       secrets,
@@ -56,15 +55,13 @@ describe("ConfigurationRepositoryImpl.createConfiguration", () => {
     expect(response.errorCode).toBeUndefined();
     expect(response.data?.id).toBe(9);
     expect(response.data?.value).toBe("a value");
-    expect(write.mock.calls[0]?.[0].where).toEqual({ key: "general.motd" });
+    expect(write.mock.calls[0]?.[0]).toMatchObject({ key: "general.motd" });
   });
 
   it("writes a new secret encrypted", async () => {
     const write = vi
-      .spyOn(ConfigurationModel, "findOrCreate")
-      .mockImplementation(
-        async (options) => [stored(options.defaults), true] as never,
-      );
+      .spyOn(ConfigurationModel, "create")
+      .mockImplementation(async (values) => stored(values) as never);
 
     const response = await new ConfigurationRepositoryImpl(
       secrets,
@@ -72,7 +69,7 @@ describe("ConfigurationRepositoryImpl.createConfiguration", () => {
       new RequestModel("tx", setting("notification.api.token", true)),
     );
 
-    const value = write.mock.calls[0]?.[0].defaults?.value as
+    const value = write.mock.calls[0]?.[0]?.value as
       | ConfigurationValue
       | undefined;
     expect(SecretConfigurationValue.isEncrypted(value)).toBe(true);
@@ -80,7 +77,7 @@ describe("ConfigurationRepositoryImpl.createConfiguration", () => {
   });
 
   it("refuses a secret without an encryption key", async () => {
-    const write = vi.spyOn(ConfigurationModel, "findOrCreate");
+    const write = vi.spyOn(ConfigurationModel, "create");
 
     const response = await new ConfigurationRepositoryImpl(
       noKey,
@@ -93,10 +90,9 @@ describe("ConfigurationRepositoryImpl.createConfiguration", () => {
   });
 
   it("never overwrites a key that exists", async () => {
-    vi.spyOn(ConfigurationModel, "findOrCreate").mockResolvedValue([
-      stored({ key: "general.motd" }),
-      false,
-    ] as never);
+    vi.spyOn(ConfigurationModel, "create").mockRejectedValue(
+      new UniqueConstraintError({ fields: { key: "general.motd" } }),
+    );
 
     const response = await new ConfigurationRepositoryImpl(
       secrets,
@@ -108,8 +104,20 @@ describe("ConfigurationRepositoryImpl.createConfiguration", () => {
     );
   });
 
+  it("does not call a clash on another column an existing key", async () => {
+    vi.spyOn(ConfigurationModel, "create").mockRejectedValue(
+      new UniqueConstraintError({ fields: { id: "9" } }),
+    );
+
+    const response = await new ConfigurationRepositoryImpl(
+      secrets,
+    ).createConfiguration(new RequestModel("tx", setting("general.motd")));
+
+    expect(response.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+  });
+
   it("answers a system error when the database fails", async () => {
-    vi.spyOn(ConfigurationModel, "findOrCreate").mockRejectedValue(
+    vi.spyOn(ConfigurationModel, "create").mockRejectedValue(
       new Error("connection lost"),
     );
 
