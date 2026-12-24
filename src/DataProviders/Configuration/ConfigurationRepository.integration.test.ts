@@ -29,6 +29,9 @@ import { SecretConfigurationValue } from "./SecretConfigurationValue.js";
 //   MIGRATIONS_TEST_DATABASE_URL=postgres://postgres:pg@localhost:55432/postgres npm test
 const url = process.env.MIGRATIONS_TEST_DATABASE_URL;
 const SCHEMA = "t_configuration_repository";
+// The service signs in without any right on the structure, nor on temporary
+// objects, as in production
+const ACCOUNT = "t_configuration_account";
 
 const productionSchema = () =>
   readFileSync(
@@ -102,14 +105,27 @@ describe.skipIf(!url)("ConfigurationRepositoryImpl on PostgreSQL", () => {
     await setup.query(`CREATE SCHEMA "${SCHEMA}"`);
     await setup.query(productionSchema());
     await runMigrations(setup, SCHEMA);
+    const password = randomBytes(16).toString("hex");
+    const [database] = await setup.query<{ name: string }>(
+      "SELECT quote_ident(current_database()) AS name",
+      { type: QueryTypes.SELECT },
+    );
+    await setup.query(`
+      DROP ROLE IF EXISTS ${ACCOUNT};
+      CREATE ROLE ${ACCOUNT} LOGIN PASSWORD '${password}';
+      REVOKE TEMPORARY ON DATABASE ${database?.name} FROM PUBLIC;
+      GRANT USAGE ON SCHEMA "${SCHEMA}" TO ${ACCOUNT};
+      GRANT SELECT, INSERT, UPDATE, DELETE
+        ON ALL TABLES IN SCHEMA "${SCHEMA}" TO ${ACCOUNT};
+      GRANT USAGE ON ALL SEQUENCES IN SCHEMA "${SCHEMA}" TO ${ACCOUNT}`);
 
     // The models are bound to the connection read from the environment when
     // they load: point it at the test schema, then load them again
     const target = new URL(url as string);
     vi.stubEnv("DB_HOST", target.hostname);
     vi.stubEnv("DB_PORT", target.port || "5432");
-    vi.stubEnv("DB_USER", decodeURIComponent(target.username));
-    vi.stubEnv("DB_PASSWORD", decodeURIComponent(target.password));
+    vi.stubEnv("DB_USER", ACCOUNT);
+    vi.stubEnv("DB_PASSWORD", password);
     vi.stubEnv("DB_DATABASE", target.pathname.slice(1));
     vi.stubEnv("DB_SCHEMA", SCHEMA);
     vi.stubEnv("DB_SSL", "false");
@@ -133,6 +149,7 @@ describe.skipIf(!url)("ConfigurationRepositoryImpl on PostgreSQL", () => {
   afterAll(async () => {
     await orm?.close();
     await setup?.query(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
+    await setup?.query(`DROP ROLE IF EXISTS ${ACCOUNT}`);
     await setup?.close();
   });
 
