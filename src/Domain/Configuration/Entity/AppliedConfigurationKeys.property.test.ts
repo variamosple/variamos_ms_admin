@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   SECURITY_ALERT_KEYS,
   SecurityAlertPolicy,
@@ -79,13 +79,13 @@ const isWholeNumberWithin = (value: unknown, min: number, max: number) =>
 describe("applied configuration properties", () => {
   it.each(NUMBER_KEYS)(
     "%s accepts exactly the whole numbers within the bounds the screen gets",
-    (key) => {
+    async (key) => {
       const accepted = acceptedValuesOf(key);
       expect(accepted?.min).toBeDefined();
       expect(accepted?.max).toBeDefined();
       const { min, max } = accepted as { min: number; max: number };
 
-      fc.assert(
+      await fc.assert(
         fc.property(valueAround(key), (value) => {
           expect(refusalOfConfigurationValue(key, value) === null).toBe(
             isWholeNumberWithin(value, min, max),
@@ -142,8 +142,8 @@ describe("applied configuration properties", () => {
     ],
   ] as const)(
     "%s is used as saved, or replaced by its default",
-    (key, read, used, fallback) => {
-      fc.assert(
+    async (key, read, used, fallback) => {
+      await fc.assert(
         fc.property(valueAround(key), (value) => {
           const accepted = refusalOfConfigurationValue(key, value) === null;
 
@@ -153,8 +153,8 @@ describe("applied configuration properties", () => {
     },
   );
 
-  it("uses any accepted health check interval as saved", () => {
-    fc.assert(
+  it("uses any accepted health check interval as saved", async () => {
+    await fc.assert(
       fc.property(valueAround(HEALTH_CHECK_INTERVAL_KEY), (value) => {
         fc.pre(
           refusalOfConfigurationValue(HEALTH_CHECK_INTERVAL_KEY, value) ===
@@ -166,7 +166,7 @@ describe("applied configuration properties", () => {
     );
   });
 
-  it("sends the alerts to the addresses of the list, 10 at most", () => {
+  it("sends the alerts to the addresses of the list, 10 at most", async () => {
     const address = fc
       .tuple(
         fc.stringMatching(/^[a-z0-9.]{1,8}$/),
@@ -175,7 +175,7 @@ describe("applied configuration properties", () => {
       )
       .map(([user, domain, tld]) => `${user}@${domain}.${tld}`);
     const separator = fc.constantFrom(",", ", ", ";", " ");
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.array(address, { maxLength: 12 }),
         separator,

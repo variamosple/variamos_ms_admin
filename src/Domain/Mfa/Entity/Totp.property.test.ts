@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   base32Decode,
   base32Encode,
@@ -20,16 +20,16 @@ const instant = fc.integer({
 });
 
 describe("TOTP properties", () => {
-  it("reads back any secret it encodes in base32", () => {
-    fc.assert(
+  it("reads back any secret it encodes in base32", async () => {
+    await fc.assert(
       fc.property(secret, (bytes) => {
         expect(base32Decode(base32Encode(bytes))).toEqual(bytes);
       }),
     );
   });
 
-  it("accepts the code of the current step for any secret and instant", () => {
-    fc.assert(
+  it("accepts the code of the current step for any secret and instant", async () => {
+    await fc.assert(
       fc.property(secret, instant, (key, now) => {
         const code = totpCode(key, totpStep(now));
 
@@ -38,8 +38,8 @@ describe("TOTP properties", () => {
     );
   });
 
-  it("never accepts a code again for the step it was used for", () => {
-    fc.assert(
+  it("never accepts a code again for the step it was used for", async () => {
+    await fc.assert(
       fc.property(
         secret,
         instant,
@@ -57,8 +57,8 @@ describe("TOTP properties", () => {
     );
   });
 
-  it("refuses any code that is not six digits", () => {
-    fc.assert(
+  it("refuses any code that is not six digits", async () => {
+    await fc.assert(
       fc.property(
         secret,
         instant,
