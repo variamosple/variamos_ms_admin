@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { hashRecoveryCode, normalizeRecoveryCode } from "./RecoveryCodes.js";
 
 // A recovery code as shown to the user: two groups of five base32 letters
@@ -33,8 +33,8 @@ const typedAs = (code: string) =>
     );
 
 describe("recovery code properties", () => {
-  it("recognizes a code whatever its case, spaces and dashes", () => {
-    fc.assert(
+  it("recognizes a code whatever its case, spaces and dashes", async () => {
+    await fc.assert(
       fc.property(
         shownCode.chain((code) => fc.tuple(fc.constant(code), typedAs(code))),
         ([code, typed]) => {
@@ -44,8 +44,8 @@ describe("recovery code properties", () => {
     );
   });
 
-  it("tells apart two codes that differ once normalized", () => {
-    fc.assert(
+  it("tells apart two codes that differ once normalized", async () => {
+    await fc.assert(
       fc.property(shownCode, shownCode, (first, second) => {
         fc.pre(normalizeRecoveryCode(first) !== normalizeRecoveryCode(second));
 
