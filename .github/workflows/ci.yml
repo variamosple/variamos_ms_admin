@@ -78,12 +78,12 @@ jobs:
         npm run build
 
     - name: Run TruffleHog Secret Scan
-      uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
+      uses: trufflesecurity/trufflehog@1b6c76a75e7c73c7b84fab503cc15fe4d3b1a821 # v3.100.2
       with:
         path: ./
         # The image of the same release, not "latest": change it with the
         # SHA above when Dependabot updates the action
-        version: 3.100.1
+        version: 3.100.2
 
   # The unit tests, then SonarCloud on their coverage
   coverage:
