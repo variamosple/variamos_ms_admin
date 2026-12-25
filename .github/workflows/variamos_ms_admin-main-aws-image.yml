@@ -34,7 +34,7 @@ permissions:
 
 jobs:
   deploy:
-    uses: variamosple/.github/.github/workflows/deploy.yml@59d859bc99c59bdfa4282e9940cdcc8a526a598c # v2.2
+    uses: variamosple/.github/.github/workflows/deploy.yml@ebf0e29519d4749f1602cc6c4e0f7dca41fcfe07 # v2.3
     with:
       image: variamos_ms_admin
       service: variamos_ms_admin
