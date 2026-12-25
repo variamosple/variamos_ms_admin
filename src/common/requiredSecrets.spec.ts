@@ -134,6 +134,34 @@ describe("checkSecrets in production", () => {
     },
   );
 
+  it("accepts the migration account, and starts without it", () => {
+    const env = {
+      ...COMPLETE,
+      DB_MIGRATION_USER: "migrator",
+      DB_MIGRATION_PASSWORD: "migration-password",
+    };
+
+    expect(inProduction(env).errors).toEqual([]);
+    expect(
+      inProduction({
+        ...COMPLETE,
+        DB_MIGRATION_USER: "",
+        DB_MIGRATION_PASSWORD: " ",
+      }),
+    ).toEqual({ errors: [], warnings: [] });
+  });
+
+  it.each([
+    ["DB_MIGRATION_USER", "DB_MIGRATION_PASSWORD"],
+    ["DB_MIGRATION_PASSWORD", "DB_MIGRATION_USER"],
+  ])("refuses %s without %s", (present, absent) => {
+    expect(
+      inProduction({ ...COMPLETE, [present]: "half-set-value" }).errors,
+    ).toEqual([
+      `${absent} not set while ${present} is: set DB_MIGRATION_USER and DB_MIGRATION_PASSWORD together`,
+    ]);
+  });
+
   it.each([
     [
       "CONFIG_ENCRYPTION_KEY",
@@ -222,11 +250,10 @@ describe("checkSecrets in production", () => {
     });
   });
 
-  it("ignores the variables it does not check, such as a later migration account", () => {
+  it("ignores the variables it does not check", () => {
     const env = {
       ...COMPLETE,
-      DB_MIGRATION_USER: "migrator",
-      DB_MIGRATION_PASSWORD: "",
+      ANOTHER_SECRET: "",
     };
 
     expect(inProduction(env)).toEqual({ errors: [], warnings: [] });

@@ -20,4 +20,35 @@ describe("VariamosORM", () => {
 
     expect((await loadOrm()).config.port).toBe(5432);
   });
+
+  const loadMigrationOrm = async (user: string, password: string) => {
+    vi.stubEnv("DB_USER", "service");
+    vi.stubEnv("DB_HOST", "db");
+    vi.stubEnv("DB_DATABASE", "the-database");
+    vi.stubEnv("DB_MIGRATION_USER", user);
+    vi.stubEnv("DB_MIGRATION_PASSWORD", password);
+    vi.resetModules();
+    const orm = await import("#src/Infrastructure/VariamosORM.js");
+    return { service: orm.default, migration: orm.createMigrationOrm() };
+  };
+
+  it("signs in to the same database as the migration account (EV-69)", async () => {
+    const { service, migration } = await loadMigrationOrm("migrator", "word");
+
+    expect(migration?.config).toMatchObject({
+      username: "migrator",
+      password: "word",
+      host: "db",
+      database: "the-database",
+    });
+    expect(service.config.username).toBe("service");
+  });
+
+  it.each([
+    ["", ""],
+    ["migrator", ""],
+    ["", "word"],
+  ])("has no migration account with %j and %j", async (user, password) => {
+    expect((await loadMigrationOrm(user, password)).migration).toBeNull();
+  });
 });

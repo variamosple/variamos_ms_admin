@@ -1,5 +1,4 @@
 import EnvVars from "#src/common/EnvVars.js";
-import { isLocalDevOrigin } from "#src/common/localDevOrigins.js";
 import { NodeEnvs } from "#src/common/misc.js";
 
 /*
@@ -10,8 +9,11 @@ import { NodeEnvs } from "#src/common/misc.js";
  * CORS_ALLOWED_ORIGINS holds exact origins, compared after normalization.
  * Without it, no origin is allowed, and production does not start. The former
  * CORS_ALLOWED_ORIGINS_PATTERNS (regular expressions) is no longer read since
- * 2026-11-17.
+ * 2026-11-17, nor the exception of the local interfaces since 2026-12-23.
  */
+
+/** The former exception that gave the session token to local interfaces. */
+const REMOVED_LOCAL_DEV = ["AUTH_LOCAL_DEV_ORIGINS", "AUTH_LOCAL_DEV_UNTIL"];
 
 /** The origin of an http(s) address; null for anything else, "null" included. */
 export const originOf = (value: string): string | null => {
@@ -38,16 +40,13 @@ const isPlainOrigin = (entry: string): boolean =>
 
 /**
  * Whether a browser origin may call the API with the session cookie. The
- * origin "null" (sandboxed frame, data: page) is never allowed. The local
- * origins of AUTH_LOCAL_DEV_ORIGINS are allowed until their end date.
+ * origin "null" (sandboxed frame, data: page) is never allowed.
  */
 export const isAllowedOrigin = (origin: string): boolean => {
   const normalized = originOf(origin);
   if (normalized === null) return false;
-  return (
-    EnvVars.CORS.AllowedOrigins.some(
-      (entry) => originOf(entry) === normalized,
-    ) || isLocalDevOrigin(normalized)
+  return EnvVars.CORS.AllowedOrigins.some(
+    (entry) => originOf(entry) === normalized,
   );
 };
 
@@ -84,6 +83,11 @@ export const checkOriginList = (
           ? "remove it"
           : "set the exact origins in CORS_ALLOWED_ORIGINS"),
     );
+  }
+  for (const name of REMOVED_LOCAL_DEV) {
+    if (env[name]?.trim()) {
+      warnings.push(`${name} is no longer read: remove it`);
+    }
   }
   if (exact.length === 0) {
     if (nodeEnv === NodeEnvs.Production.valueOf()) {

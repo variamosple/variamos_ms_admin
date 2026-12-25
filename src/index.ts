@@ -15,7 +15,6 @@ import {
   decideAutomaticWrites,
 } from "#src/common/automaticWrites.js";
 import EnvVars from "#src/common/EnvVars.js";
-import { checkLocalDevOrigins } from "#src/common/localDevOrigins.js";
 import { NodeEnvs } from "#src/common/misc.js";
 import { checkSecrets } from "#src/common/requiredSecrets.js";
 import { checkSignInSettings } from "#src/common/signInSettings.js";
@@ -54,8 +53,8 @@ import { isCutSession } from "./EntryPoints/sessionCutoff.js";
 import { checkSessionSigning } from "./EntryPoints/sessionSigningCheck.js";
 import { startJournalPurge } from "./Infrastructure/Activity/JournalPurge.js";
 import {
+  migrateAtStart,
   readDatabaseEnvironment,
-  runMigrations,
   waitForDatabase,
 } from "./Infrastructure/database/Migrations/Migrator.js";
 import {
@@ -64,7 +63,10 @@ import {
   onShutdownSignals,
 } from "./Infrastructure/Lifecycle/GracefulShutdown.js";
 import { startBackgroundJobs } from "./Infrastructure/Scheduling/BackgroundJobs.js";
-import VARIAMOS_ORM, { DB_SCHEMA } from "./Infrastructure/VariamosORM.js";
+import VARIAMOS_ORM, {
+  createMigrationOrm,
+  DB_SCHEMA,
+} from "./Infrastructure/VariamosORM.js";
 import { createServer } from "./server.js";
 
 // A missing, half set or malformed secret: in production, the server does
@@ -103,16 +105,6 @@ const originList = checkOriginList(process.env, EnvVars.NodeEnv);
 for (const warning of originList.warnings) logger.warn(`[CONFIG] ${warning}`);
 if (originList.errors.length > 0) {
   for (const error of originList.errors) {
-    logger.err(`[CONFIG] ${error}, the server does not start`);
-  }
-  process.exit(1);
-}
-
-// Temporary sign-in of local interfaces on production (2026-11-17)
-const localDev = checkLocalDevOrigins(process.env);
-for (const warning of localDev.warnings) logger.warn(`[CONFIG] ${warning}`);
-if (localDev.errors.length > 0) {
-  for (const error of localDev.errors) {
     logger.err(`[CONFIG] ${error}, the server does not start`);
   }
   process.exit(1);
@@ -175,8 +167,12 @@ try {
     } else if (automaticWrites.note) {
       logger.info(`[DATABASE] ${automaticWrites.note}`);
     }
-    const applied = await runMigrations(VARIAMOS_ORM, DB_SCHEMA);
-    logger.info(`[MIGRATION] ${applied.length} migration(s) applied`);
+    const migrated = await migrateAtStart(
+      VARIAMOS_ORM,
+      createMigrationOrm(),
+      DB_SCHEMA,
+    );
+    logger.info(`[MIGRATION] ${migrated}`);
     // Retention of the journals (T-24), on tables the migrations made
     void startJournalPurge(
       [

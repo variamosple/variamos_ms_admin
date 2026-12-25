@@ -32,6 +32,10 @@ export default {
     PORT: envNumber("DB_PORT", 5432),
     SSL: process.env.DB_SSL === "true",
     SCHEMA: process.env.DB_SCHEMA ?? "variamos",
+    // The account that applies the migrations; without it, the account of
+    // the service does (EV-69)
+    MIGRATION_USER: process.env.DB_MIGRATION_USER?.trim() ?? "",
+    MIGRATION_PASSWORD: process.env.DB_MIGRATION_PASSWORD ?? "",
   },
   CORS: {
     // Exact origins (EV-75)
@@ -39,16 +43,6 @@ export default {
       .split(",")
       .map((origin) => origin.trim())
       .filter((origin) => origin !== ""),
-  },
-  // Temporary sign-in of a local interface on production (2026-11-17): read
-  // on each access, so that the end date applies without a restart
-  LocalDev: {
-    get Origins(): string {
-      return process.env.AUTH_LOCAL_DEV_ORIGINS ?? "";
-    },
-    get Until(): string {
-      return process.env.AUTH_LOCAL_DEV_UNTIL ?? "";
-    },
   },
   CookieProps: {
     Secret: process.env.COOKIE_SECRET ?? "",

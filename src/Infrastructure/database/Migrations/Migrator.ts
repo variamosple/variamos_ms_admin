@@ -232,3 +232,25 @@ export async function runMigrations(
   );
   return applied.map((migration) => migration.name);
 }
+
+/**
+ * Applies the migrations at start, on the connection of the migration
+ * account, closed before the server listens; on the one of the service when
+ * there is none (EV-69). Returns the line for the log.
+ */
+export async function migrateAtStart(
+  service: Sequelize,
+  migration: Sequelize | null,
+  schema: string,
+): Promise<string> {
+  if (!migration) {
+    const applied = await runMigrations(service, schema);
+    return `${applied.length} migration(s) applied`;
+  }
+  try {
+    const applied = await runMigrations(migration, schema);
+    return `${applied.length} migration(s) applied by the migration account`;
+  } finally {
+    await migration.close();
+  }
+}
