@@ -19,6 +19,10 @@ import { RoleModel } from "../Role/Role.js";
 // without it, this file worked only when another one had loaded it
 import "../Role/RolePermission.js";
 import { listedRole } from "../Role/roleRows.js";
+import {
+  transactionOf,
+  withNestedTransactionIfActive,
+} from "../transactionOf.js";
 import { UserModel } from "./User.js";
 import { UserRoleModel } from "./UserRole.js";
 
@@ -162,9 +166,12 @@ export class UserRoleRepositoryImpl
 
       // ON CONFLICT DO NOTHING: a role held already, or given meanwhile by a
       // simultaneous request, is a success, never a second row nor a 500
-      await UserRoleModel.bulkCreate([{ userId, roleId }], {
-        ignoreDuplicates: true,
-      });
+      await withNestedTransactionIfActive(VARIAMOS_ORM, (transaction) =>
+        UserRoleModel.bulkCreate([{ userId, roleId }], {
+          ignoreDuplicates: true,
+          ...(transaction ? { transaction } : {}),
+        }),
+      );
       response.data = new UserRole(userId, roleId);
     } catch (error) {
       if (error instanceof ForeignKeyConstraintError) {
@@ -207,8 +214,10 @@ export class UserRoleRepositoryImpl
         );
       }
 
+      const transaction = transactionOf(undefined, VARIAMOS_ORM);
       await UserRoleModel.destroy({
         where: { userId, roleId },
+        ...(transaction ? { transaction } : {}),
       });
     } catch (error) {
       logger.err("Error in deleteUserRole:");

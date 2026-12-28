@@ -23,7 +23,7 @@ import { scheduledChangeBody } from "./adminRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import { readBody } from "./requestBody.js";
-import { type AccessGuard, requireAccess } from "./requireAccess.js";
+import { type AccessGuard, withAccess } from "./requireAccess.js";
 import { toId } from "./routeIds.js";
 
 export const SCHEDULED_CHANGES_V1_ROUTE =
@@ -97,36 +97,106 @@ const badId = (res: Response, transactionId: string) =>
       ),
     );
 
-// A security setting is planned by the top only, and a planned change is
-// checked by the key it changes (EV-144 lot 2, AUTH-22)
-const settingGuards = (accessGuard: AccessGuard) => ({
-  guardNewChange: requireAccess(accessGuard, (req) => ({
-    kind: "change-setting",
-    key: String(req.body?.key ?? ""),
-  })),
-  // The id is refused as before, then checked by the hierarchy
-  guardPlannedChange: (transactionId: string) => [
-    (req: Request, res: Response, next: NextFunction) => {
-      if (toId(req.params.id) === null) badId(res, transactionId);
-      else next();
-    },
-    requireAccess(accessGuard, (req) => {
-      const changeId = toId(req.params.id);
-      return changeId ? { kind: "change-scheduled-setting", changeId } : null;
-    }),
-  ],
-});
+const guardPlannedId =
+  (transactionId: string) =>
+  (req: Request, res: Response, next: NextFunction) => {
+    if (toId(req.params.id) === null) badId(res, transactionId);
+    else next();
+  };
+
+const plannedChangeCheck = (req: Request<{ id: string }>) => {
+  const changeId = toId(req.params.id);
+  return changeId
+    ? ({ kind: "change-scheduled-setting", changeId } as const)
+    : null;
+};
+
+const scheduleChangeHandler =
+  (useCase: ScheduledConfigurationChangeUseCase) =>
+  async (req: Request, res: Response): Promise<(() => void) | undefined> => {
+    const transactionId = "scheduleConfigurationChange";
+    const body = readBody(scheduledChangeBody, req, res, transactionId);
+    if (!body) return undefined;
+    try {
+      const response = await useCase.schedule(
+        new RequestModel(transactionId, {
+          key: body.key ?? "",
+          value: body.value,
+          dueAt: body.dueAt ?? "",
+          operatorId: operatorOf(req),
+        }),
+      );
+      return () => send(res, response, planned);
+    } catch (error) {
+      return () => sendError(res, error, transactionId);
+    }
+  };
+
+const rescheduleChangeHandler =
+  (useCase: ScheduledConfigurationChangeUseCase) =>
+  async (
+    req: Request<{ id: string }>,
+    res: Response,
+  ): Promise<(() => void) | undefined> => {
+    const transactionId = "rescheduleConfigurationChange";
+    const id = toId(req.params.id);
+    if (id === null) {
+      return () => badId(res, transactionId);
+    }
+    const body = readBody(scheduledChangeBody, req, res, transactionId);
+    if (!body) return undefined;
+    try {
+      const response = await useCase.reschedule(
+        new RequestModel(transactionId, {
+          id,
+          value: body.value,
+          dueAt: body.dueAt ?? "",
+          operatorId: operatorOf(req),
+        }),
+      );
+      return () => send(res, response, planned);
+    } catch (error) {
+      return () => sendError(res, error, transactionId);
+    }
+  };
+
+const cancelChangeHandler =
+  (useCase: ScheduledConfigurationChangeUseCase) =>
+  async (
+    req: Request<{ id: string }>,
+    res: Response,
+  ): Promise<(() => void) | undefined> => {
+    const transactionId = "cancelConfigurationChange";
+    const id = toId(req.params.id);
+    if (id === null) {
+      return () => badId(res, transactionId);
+    }
+    try {
+      const response = await useCase.cancel(
+        new RequestModel(transactionId, {
+          id,
+          operatorId: operatorOf(req),
+        }),
+      );
+      // The correction of an announcement users may have received
+      return () =>
+        send(res, response, (change) =>
+          toResponse(change, cancellationOf(change.key, change.dueAt)),
+        );
+    } catch (error) {
+      return () => sendError(res, error, transactionId);
+    }
+  };
 
 /**
- * Changes of the settings users notice planned for a later date (EV-115
- * lot B). Planning is a change of the setting: same permission.
+ * Changes of the settings users notice planned for a later date.
+ * Planning is a change of the setting: same permission.
  */
 export function createScheduledConfigurationChangeRouter(
   useCase: ScheduledConfigurationChangeUseCase,
   accessGuard: AccessGuard,
 ): Router {
   const router = Router();
-  const { guardNewChange, guardPlannedChange } = settingGuards(accessGuard);
 
   router.get(
     "/",
@@ -148,82 +218,36 @@ export function createScheduledConfigurationChangeRouter(
   router.post(
     "/",
     hasPermissions(["configurations::update"]),
-    guardNewChange,
-    async (req: Request, res) => {
-      const transactionId = "scheduleConfigurationChange";
-      const body = readBody(scheduledChangeBody, req, res, transactionId);
-      if (!body) return;
-      try {
-        const response = await useCase.schedule(
-          new RequestModel(transactionId, {
-            key: body.key ?? "",
-            value: body.value,
-            dueAt: body.dueAt ?? "",
-            operatorId: operatorOf(req),
-          }),
-        );
-        send(res, response, planned);
-      } catch (error) {
-        sendError(res, error, transactionId);
-      }
-    },
+    withAccess(
+      accessGuard,
+      (req) => ({
+        kind: "change-setting",
+        key: String(req.body?.key ?? ""),
+      }),
+      scheduleChangeHandler(useCase),
+    ),
   );
 
   router.put(
     "/:id",
     hasPermissions(["configurations::update"]),
-    guardPlannedChange("rescheduleConfigurationChange"),
-    async (req: Request<{ id: string }>, res: Response) => {
-      const transactionId = "rescheduleConfigurationChange";
-      const id = toId(req.params.id);
-      if (id === null) {
-        badId(res, transactionId);
-        return;
-      }
-      const body = readBody(scheduledChangeBody, req, res, transactionId);
-      if (!body) return;
-      try {
-        const response = await useCase.reschedule(
-          new RequestModel(transactionId, {
-            id,
-            value: body.value,
-            dueAt: body.dueAt ?? "",
-            operatorId: operatorOf(req),
-          }),
-        );
-        send(res, response, planned);
-      } catch (error) {
-        sendError(res, error, transactionId);
-      }
-    },
+    guardPlannedId("rescheduleConfigurationChange"),
+    withAccess<{ id: string }>(
+      accessGuard,
+      plannedChangeCheck,
+      rescheduleChangeHandler(useCase),
+    ),
   );
 
   router.post(
     "/:id/cancel",
     hasPermissions(["configurations::update"]),
-    guardPlannedChange("cancelConfigurationChange"),
-    async (req: Request<{ id: string }>, res: Response) => {
-      const transactionId = "cancelConfigurationChange";
-      const id = toId(req.params.id);
-      if (id === null) {
-        badId(res, transactionId);
-        return;
-      }
-      try {
-        const response = await useCase.cancel(
-          new RequestModel(transactionId, {
-            id,
-            operatorId: operatorOf(req),
-          }),
-        );
-        // The correction of an announcement users may have received
-        send(res, response, (change) =>
-          toResponse(change, cancellationOf(change.key, change.dueAt)),
-        );
-      } catch (error) {
-        sendError(res, error, transactionId);
-      }
-    },
+    guardPlannedId("cancelConfigurationChange"),
+    withAccess<{ id: string }>(
+      accessGuard,
+      plannedChangeCheck,
+      cancelChangeHandler(useCase),
+    ),
   );
 
   return router;

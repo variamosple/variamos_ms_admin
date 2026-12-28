@@ -17,7 +17,7 @@ import { sendError } from "./errorResponse.js";
 import { pageOf, sendInvalidPage } from "./pagination.js";
 import { queryText } from "./queryText.js";
 import { checkedBody, validBody } from "./requestBody.js";
-import { type AccessGuard, requireAccess } from "./requireAccess.js";
+import { type AccessGuard, withAccess } from "./requireAccess.js";
 import { refuseId, refuseInput, toId } from "./routeIds.js";
 
 export const PERMISSIONS_V1_ROUTE = "/v1/permissions";
@@ -95,13 +95,16 @@ const createPermission =
   };
 
 const deletePermission =
-  (
-    permissionUseCase: PermissionUseCase,
-  ): RequestHandler<{ permissionId: string }> =>
-  async (req: Request<{ permissionId: string }>, res) => {
+  (permissionUseCase: PermissionUseCase) =>
+  async (
+    req: Request<{ permissionId: string }>,
+    res: Response,
+  ): Promise<(() => void) | undefined> => {
     const transactionId = "deletePermission";
-    const permissionId = permissionIdOf(req, res, transactionId);
-    if (permissionId === null) return;
+    const permissionId = toId(req.params.permissionId);
+    if (permissionId === null) {
+      return () => refuseId(res, transactionId, "permissionId");
+    }
     try {
       const request = new RequestModel<number>(
         transactionId,
@@ -111,9 +114,11 @@ const deletePermission =
       const response = await permissionUseCase.deletePermission(request);
 
       const status = mapDomainErrorToHttpStatus(response.errorCode);
-      res.status(status).json(response);
+      return () => {
+        res.status(status).json(response);
+      };
     } catch (error) {
-      sendError(res, error, transactionId);
+      return () => sendError(res, error, transactionId);
     }
   };
 
@@ -137,26 +142,27 @@ const queryPermissionById =
   };
 
 const updatePermission =
-  (
-    permissionUseCase: PermissionUseCase,
-  ): RequestHandler<{ permissionId: string }> =>
-  async (req: Request<{ permissionId: string }>, res) => {
+  (permissionUseCase: PermissionUseCase) =>
+  async (
+    req: Request<{ permissionId: string }>,
+    res: Response,
+  ): Promise<(() => void) | undefined> => {
     const transactionId = "updatePermission";
-    const permissionId = permissionIdOf(req, res, transactionId);
-    if (permissionId === null) return;
+    const permissionId = toId(req.params.permissionId);
+    if (permissionId === null) {
+      return () => refuseId(res, transactionId, "permissionId");
+    }
     const { name } = checkedBody(nameBody, req);
     try {
       if (!name) {
-        refuseInput(res, transactionId, "name is required.");
-        return;
+        return () => refuseInput(res, transactionId, "name is required.");
       }
 
       let permission: Permission;
       try {
         permission = new Permission(permissionId, name);
       } catch (error) {
-        refuseInput(res, transactionId, errorMessage(error));
-        return;
+        return () => refuseInput(res, transactionId, errorMessage(error));
       }
 
       const request = new RequestModel<Permission>(
@@ -167,9 +173,11 @@ const updatePermission =
       const response = await permissionUseCase.updatePermission(request);
 
       const status = mapDomainErrorToHttpStatus(response.errorCode);
-      res.status(status).json(response);
+      return () => {
+        res.status(status).json(response);
+      };
     } catch (error) {
-      sendError(res, error, transactionId);
+      return () => sendError(res, error, transactionId);
     }
   };
 
@@ -195,11 +203,16 @@ export function createPermissionsRouter(
   permissionsV1Router.delete(
     "/:permissionId",
     hasPermissions(["permissions::delete"]),
-    requireAccess(accessGuard, (req) => {
-      const permissionId = toId(req.params.permissionId);
-      return permissionId ? { kind: "delete-permission", permissionId } : null;
-    }),
-    deletePermission(permissionUseCase),
+    withAccess<{ permissionId: string }>(
+      accessGuard,
+      (req) => {
+        const permissionId = toId(req.params.permissionId);
+        return permissionId
+          ? { kind: "delete-permission", permissionId }
+          : null;
+      },
+      deletePermission(permissionUseCase),
+    ),
   );
 
   permissionsV1Router.get(
@@ -212,11 +225,16 @@ export function createPermissionsRouter(
     "/:permissionId",
     hasPermissions(["permissions::update"]),
     validBody(nameBody, "updatePermission"),
-    requireAccess(accessGuard, (req) => {
-      const permissionId = toId(req.params.permissionId);
-      return permissionId ? { kind: "update-permission", permissionId } : null;
-    }),
-    updatePermission(permissionUseCase),
+    withAccess<{ permissionId: string }>(
+      accessGuard,
+      (req) => {
+        const permissionId = toId(req.params.permissionId);
+        return permissionId
+          ? { kind: "update-permission", permissionId }
+          : null;
+      },
+      updatePermission(permissionUseCase),
+    ),
   );
 
   return permissionsV1Router;

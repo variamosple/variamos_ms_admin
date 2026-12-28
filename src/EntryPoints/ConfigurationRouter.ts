@@ -26,7 +26,7 @@ import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import { queryText } from "./queryText.js";
 import { checkedBody, validBody } from "./requestBody.js";
-import { type AccessGuard, requireAccess } from "./requireAccess.js";
+import { type AccessGuard, withAccess } from "./requireAccess.js";
 
 export const CONFIGURATION_V1_ROUTE = "/v1/configurations";
 
@@ -87,7 +87,7 @@ const toConfigurationResponse = (
 /** POST /v1/configurations: a new setting, 201 with it (EV-18 lot C.3). */
 const createConfigurationHandler =
   (configurationUseCase: ConfigurationUseCase) =>
-  async (req: Request, res: Response): Promise<void> => {
+  async (req: Request, res: Response): Promise<(() => void) | undefined> => {
     const transactionId = "createConfiguration";
     const body = checkedBody(configurationCreateBody, req);
 
@@ -120,15 +120,61 @@ const createConfigurationHandler =
         response.data = toConfigurationResponse(useCaseResponse.data);
       }
 
-      res
-        .status(
-          response.errorCode
-            ? mapDomainErrorToHttpStatus(response.errorCode)
-            : HttpStatusCodes.CREATED,
-        )
-        .json(response);
+      const status = response.errorCode
+        ? mapDomainErrorToHttpStatus(response.errorCode)
+        : HttpStatusCodes.CREATED;
+      return () => {
+        res.status(status).json(response);
+      };
     } catch (error) {
-      sendError(res, error, transactionId);
+      return () => sendError(res, error, transactionId);
+    }
+  };
+
+/** PUT /v1/configurations/:key: updates a configuration value. */
+const updateConfigurationHandler =
+  (configurationUseCase: ConfigurationUseCase) =>
+  async (
+    req: Request<{ key: string }>,
+    res: Response,
+  ): Promise<(() => void) | undefined> => {
+    const transactionId = "updateConfiguration";
+    const key = req.params.key;
+    // A client-sent MFA flag is ignored: the proof must come from the
+    // server; until it exists, MFA-protected keys stay locked.
+    const { value } = checkedBody(configurationUpdateBody, req);
+
+    try {
+      const operatorId = req.user?.id || "system";
+
+      const request = new RequestModel(transactionId, {
+        key,
+        value,
+        operatorId,
+      });
+
+      const useCaseResponse =
+        await configurationUseCase.updateConfiguration(request);
+
+      const response = new ResponseModel<ConfigurationResponseDto>(
+        useCaseResponse.transactionId,
+        {
+          errorCode: useCaseResponse.errorCode,
+          message: useCaseResponse.message,
+          totalCount: useCaseResponse.totalCount,
+        },
+      );
+
+      if (useCaseResponse.data) {
+        response.data = toConfigurationResponse(useCaseResponse.data);
+      }
+
+      const status = mapDomainErrorToHttpStatus(response.errorCode);
+      return () => {
+        res.status(status).json(response);
+      };
+    } catch (error) {
+      return () => sendError(res, error, transactionId);
     }
   };
 
@@ -379,8 +425,11 @@ export function createConfigurationRouter(
     "/",
     hasPermissions(["configurations::create"]),
     validBody(configurationCreateBody, "createConfiguration"),
-    requireAccess(accessGuard, (req) => settingCheck(req.body?.key)),
-    createConfigurationHandler(configurationUseCase),
+    withAccess(
+      accessGuard,
+      (req) => settingCheck(req.body?.key),
+      createConfigurationHandler(configurationUseCase),
+    ),
   );
 
   // Update a configuration option
@@ -388,45 +437,11 @@ export function createConfigurationRouter(
     "/:key",
     hasPermissions(["configurations::update"]),
     validBody(configurationUpdateBody, "updateConfiguration"),
-    requireAccess(accessGuard, (req) => settingCheck(req.params.key)),
-    async (req: Request<{ key: string }>, res) => {
-      const transactionId = "updateConfiguration";
-      const key = req.params.key;
-      // A client-sent MFA flag is ignored: the proof must come from the
-      // server (T-10); until it exists, MFA-protected keys stay locked.
-      const { value } = checkedBody(configurationUpdateBody, req);
-
-      try {
-        const operatorId = req.user?.id || "system";
-
-        const request = new RequestModel(transactionId, {
-          key,
-          value,
-          operatorId,
-        });
-
-        const useCaseResponse =
-          await configurationUseCase.updateConfiguration(request);
-
-        const response = new ResponseModel<ConfigurationResponseDto>(
-          useCaseResponse.transactionId,
-          {
-            errorCode: useCaseResponse.errorCode,
-            message: useCaseResponse.message,
-            totalCount: useCaseResponse.totalCount,
-          },
-        );
-
-        if (useCaseResponse.data) {
-          response.data = toConfigurationResponse(useCaseResponse.data);
-        }
-
-        const status = mapDomainErrorToHttpStatus(response.errorCode);
-        res.status(status).json(response);
-      } catch (error) {
-        sendError(res, error, transactionId);
-      }
-    },
+    withAccess<{ key: string }>(
+      accessGuard,
+      (req) => settingCheck(req.params.key),
+      updateConfigurationHandler(configurationUseCase),
+    ),
   );
 
   return configurationV1Router;

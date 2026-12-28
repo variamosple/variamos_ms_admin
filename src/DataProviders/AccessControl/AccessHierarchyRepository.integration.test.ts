@@ -1,4 +1,7 @@
 import { Sequelize } from "sequelize";
+import { AccessHierarchyUseCase } from "#src/Domain/AccessControl/AccessHierarchyUseCase.js";
+import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
+import { transactionOf } from "../transactionOf.js";
 import { AccessHierarchyRepositoryImpl } from "./AccessHierarchyRepository.js";
 
 // Needs a disposable PostgreSQL, as the migration tests do:
@@ -100,6 +103,56 @@ describe.skipIf(!url).each(["text", "uuid"])(
       expect(await repository.listActiveHolders("permissions::create")).toEqual(
         [{ userId: TOP, roleId: 1 }],
       );
+    });
+
+    it("serializes concurrent mutual-disable attempts so at least one top account remains active", async () => {
+      const SECOND_TOP = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+      await sequelize.query(`
+        INSERT INTO "${SCHEMA}"."user" VALUES ('${SECOND_TOP}', true, false);
+        INSERT INTO "${SCHEMA}"."user_role" VALUES ('${SECOND_TOP}', 1);
+      `);
+      try {
+        const guard = new AccessHierarchyUseCase(repository);
+        const disableAccount = (operatorId: string, targetId: string) =>
+          guard.runSerialized(async () => {
+            const decision = await guard.authorize(operatorId, {
+              kind: "disable-account",
+              userId: targetId,
+            });
+            if (decision.errorCode) return decision.errorCode;
+            // Delay slightly to widen the concurrency window if locking were absent
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, 40);
+            });
+            const transaction = transactionOf(undefined, sequelize);
+            await sequelize.query(
+              `UPDATE "${SCHEMA}"."user" SET "is_enabled" = false WHERE "id"::text = :targetId`,
+              { replacements: { targetId }, transaction },
+            );
+            return "disabled" as const;
+          });
+
+        const outcomes = await Promise.all([
+          disableAccount(TOP, SECOND_TOP),
+          disableAccount(SECOND_TOP, TOP),
+        ]);
+
+        const byText = (a: unknown, b: unknown) =>
+          String(a).localeCompare(String(b));
+        expect([...outcomes].sort(byText)).toEqual(
+          ["disabled", DomainErrorCodes.FORBIDDEN].sort(byText),
+        );
+        const remaining = await repository.listActiveHolders(
+          "permissions::create",
+        );
+        expect(remaining).toHaveLength(1);
+      } finally {
+        await sequelize.query(`
+          UPDATE "${SCHEMA}"."user" SET "is_enabled" = true WHERE "id"::text = '${TOP}';
+          DELETE FROM "${SCHEMA}"."user_role" WHERE "user_id" = '${SECOND_TOP}';
+          DELETE FROM "${SCHEMA}"."user" WHERE "id"::text = '${SECOND_TOP}';
+        `);
+      }
     });
   },
 );
