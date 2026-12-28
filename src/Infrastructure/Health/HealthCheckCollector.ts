@@ -1,4 +1,5 @@
 import axios from "axios";
+import { describeError } from "#src/common/describeError.js";
 import logger from "#src/common/logger.js";
 import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import type { MicroServiceHealthInfo } from "#src/Domain/MicroService/Entity/MicroServiceHealth.js";
@@ -19,6 +20,22 @@ export const DEGRADED_LATENCY_MS = 2000;
 
 // Cap response size from health probes to prevent memory exhaustion.
 const MAX_HEALTH_RESPONSE_BYTES = 65_536;
+const MAX_ERROR_MESSAGE_LENGTH = 500;
+
+const unwrapCauses = (failure: unknown): unknown[] =>
+  failure instanceof AggregateError && failure.errors.length > 0
+    ? failure.errors
+    : [failure];
+
+const summarizeCauses = (causes: readonly unknown[]): string => {
+  const unique = Array.from(
+    new Set(causes.map((cause) => errorMessage(cause))),
+  );
+  return unique.join("; ").slice(0, MAX_ERROR_MESSAGE_LENGTH);
+};
+
+const describeCausesForLog = (causes: readonly unknown[]): string =>
+  causes.map((cause) => describeError(cause)).join(" | ");
 
 /** Compose names use hyphens where service names use underscores. */
 const comparableName = (name: string) =>
@@ -134,6 +151,8 @@ export class HealthCheckCollector {
     string,
     Promise<MicroServiceHealthInfo[]>
   >();
+  /** Last observed status per service to log transitions into DOWN once. */
+  private readonly lastStatus = new Map<string, "UP" | "DEGRADED" | "DOWN">();
 
   public constructor(
     private readonly microServiceRepository: Pick<
@@ -328,15 +347,21 @@ export class HealthCheckCollector {
       // All candidate URLs failed
       status = "DOWN";
       responseTimeMs = Date.now() - startTime;
-      const other = (
-        failure instanceof AggregateError ? failure.errors : []
-      ).find((error) => error instanceof OtherServiceAnswer);
-      if (other) {
-        downReason = `Answered as another service: ${other.message}`;
+      const causes = unwrapCauses(failure);
+      const other = causes.find((error) => error instanceof OtherServiceAnswer);
+      downReason = other
+        ? `Answered as another service: ${other.message}`
+        : summarizeCauses(causes);
+      if (this.lastStatus.get(service.name) !== "DOWN") {
+        logger.warn(
+          `[HEALTH] Service ${service.name} is DOWN: ${describeCausesForLog(causes)}`,
+        );
       }
     } finally {
       pendingRequests.abort();
     }
+
+    this.lastStatus.set(service.name, status);
 
     const healthInfo: MicroServiceHealthInfo = {
       serviceName: service.name,
