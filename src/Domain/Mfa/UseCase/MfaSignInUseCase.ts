@@ -5,6 +5,8 @@ import type { ISecretCipher } from "#src/Domain/Core/Secret/ISecretCipher.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { IUserMfaRepository } from "#src/Domain/Mfa/Repository/IUserMfaRepository.js";
 import type { PendingMfaSignIns } from "#src/Domain/Mfa/Service/PendingMfaSignIns.js";
+import type { ISessionCutoffRepository } from "#src/Domain/Session/ISessionCutoffRepository.js";
+import { epochSecondsOf, isCutOff } from "#src/Domain/Session/SessionLimits.js";
 import type {
   TrustedDeviceToken,
   TrustedDeviceUseCase,
@@ -24,6 +26,7 @@ export interface MfaSignInUseCaseDependencies {
   cipher: ISecretCipher;
   pending: PendingMfaSignIns;
   trustedDevices: Pick<TrustedDeviceUseCase, "days" | "isTrusted" | "trust">;
+  sessions?: Pick<ISessionCutoffRepository, "cutoffOf">;
   logger: ILogger;
   now?: () => number;
 }
@@ -43,6 +46,7 @@ export class MfaSignInUseCase {
     TrustedDeviceUseCase,
     "days" | "isTrusted" | "trust"
   >;
+  private readonly sessions?: Pick<ISessionCutoffRepository, "cutoffOf">;
   private readonly logger: ILogger;
   private readonly now: () => number;
 
@@ -53,6 +57,7 @@ export class MfaSignInUseCase {
       cipher,
       pending,
       trustedDevices,
+      sessions,
       logger,
       now = Date.now,
     } = dependencies;
@@ -61,6 +66,7 @@ export class MfaSignInUseCase {
     this.cipher = cipher;
     this.pending = pending;
     this.trustedDevices = trustedDevices;
+    this.sessions = sessions;
     this.logger = logger;
     this.now = now;
   }
@@ -110,10 +116,20 @@ export class MfaSignInUseCase {
     }
   }
 
-  /** Checks the code of a pending sign-in; gives the user id when right. */
-  /** The account of a pending sign-in, for the access journal (T-24). */
+  /** The account of a pending sign-in, for the access journal. */
   public pendingUser(token: string): string | null {
     return this.pending.find(token);
+  }
+
+  /** Whether the token still refers to a pending sign-in not invalidated by a session cutoff. */
+  public async hasPending(token: string): Promise<boolean> {
+    const entry = token ? this.pending.entryOf(token) : null;
+    if (!entry) return false;
+    if (await this.isRevoked(entry.userId, entry.createdAt)) {
+      this.pending.remove(token);
+      return false;
+    }
+    return true;
   }
 
   public async complete(
@@ -122,8 +138,16 @@ export class MfaSignInUseCase {
     code: string,
   ): Promise<ResponseModel<string>> {
     const response = new ResponseModel<string>(transactionId);
-    const userId = token ? this.pending.find(token) : null;
-    if (!userId) {
+    const entry = token ? this.pending.entryOf(token) : null;
+    if (!entry) {
+      return response.withError(
+        DomainErrorCodes.UNAUTHORIZED_ACCESS,
+        "Your sign-in has expired, please sign in again.",
+      );
+    }
+    const { userId, createdAt } = entry;
+    if (await this.isRevoked(userId, createdAt)) {
+      this.pending.remove(token);
       return response.withError(
         DomainErrorCodes.UNAUTHORIZED_ACCESS,
         "Your sign-in has expired, please sign in again.",
@@ -169,6 +193,15 @@ export class MfaSignInUseCase {
           "The code is incorrect.",
         );
       }
+      // Recheck cutoff after verifying the code in case sessions were revoked concurrently
+      if (await this.isRevoked(userId, createdAt)) {
+        this.pending.remove(token);
+        this.failures.delete(userId);
+        return response.withError(
+          DomainErrorCodes.UNAUTHORIZED_ACCESS,
+          "Your sign-in has expired, please sign in again.",
+        );
+      }
       this.pending.remove(token);
       this.failures.delete(userId);
       return response.withResponse(userId);
@@ -180,6 +213,12 @@ export class MfaSignInUseCase {
         "Internal server error",
       );
     }
+  }
+
+  private async isRevoked(userId: string, createdAt: number): Promise<boolean> {
+    if (!this.sessions) return false;
+    const cutoff = await this.sessions.cutoffOf(userId);
+    return isCutOff(epochSecondsOf(createdAt), cutoff);
   }
 
   private recentFailures(userId: string): number {

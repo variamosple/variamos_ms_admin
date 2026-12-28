@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IConfigurationRepository } from "#src/Domain/Configuration/Repository/IConfigurationRepository.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
+import type { TransactionScope } from "#src/Domain/Core/Entity/TransactionScope.js";
 import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { ITrustedDeviceRepository } from "#src/Domain/Mfa/Repository/ITrustedDeviceRepository.js";
@@ -91,7 +92,9 @@ export class TrustedDeviceUseCase {
     }
   }
 
-  public forgetAll(userId: string): Promise<number> {
-    return this.repository.removeAll(userId);
+  public forgetAll(userId: string, scope?: TransactionScope): Promise<number> {
+    return scope
+      ? this.repository.removeAll(userId, scope)
+      : this.repository.removeAll(userId);
   }
 }

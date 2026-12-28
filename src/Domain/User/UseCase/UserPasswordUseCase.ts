@@ -41,6 +41,7 @@ export interface UserPasswordUseCaseDependencies {
   journal: IActivityJournal;
   logger: ILogger;
   passwordPolicy?: IPasswordPolicyProvider;
+  revokePendingMfa?: (userId: string) => void;
 }
 
 export class UserPasswordUseCase {
@@ -55,6 +56,7 @@ export class UserPasswordUseCase {
   private readonly journal: IActivityJournal;
   private readonly logger: ILogger;
   private readonly passwordPolicy: IPasswordPolicyProvider;
+  private readonly revokePendingMfa?: (userId: string) => void;
 
   public constructor(dependencies: UserPasswordUseCaseDependencies) {
     const {
@@ -64,6 +66,7 @@ export class UserPasswordUseCase {
       journal,
       logger,
       passwordPolicy = DEFAULT_PASSWORD_POLICY_PROVIDER,
+      revokePendingMfa,
     } = dependencies;
     this.repositories = repositories;
     this.mailService = mailService;
@@ -71,6 +74,7 @@ export class UserPasswordUseCase {
     this.journal = journal;
     this.logger = logger;
     this.passwordPolicy = passwordPolicy;
+    this.revokePendingMfa = revokePendingMfa;
     this.tokenService = new PasswordResetTokenService(
       repositories.passwords,
       logger,
@@ -162,6 +166,21 @@ export class UserPasswordUseCase {
     }
   }
 
+  private refuseResetToken(
+    dbToken: {
+      usedAt?: Date | null;
+      expiresAt: Date;
+      isUserActive: boolean;
+    } | null,
+  ): string | null {
+    if (!dbToken) return "Invalid token.";
+    if (dbToken.usedAt) return "Token already used.";
+    if (new Date() > new Date(dbToken.expiresAt)) return "Token expired.";
+    // A link sent before the account was disabled or deleted is refused
+    if (!dbToken.isUserActive) return "Invalid token.";
+    return null;
+  }
+
   public async verifyToken(
     request: RequestModel<string>,
   ): Promise<ResponseModel<void>> {
@@ -178,34 +197,9 @@ export class UserPasswordUseCase {
       const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
       const dbToken =
         await this.repositories.passwords.getPasswordResetToken(tokenHash);
-
-      if (!dbToken) {
-        return response.withError(
-          DomainErrorCodes.INVALID_INPUT,
-          "Invalid token.",
-        );
-      }
-
-      if (dbToken.usedAt) {
-        return response.withError(
-          DomainErrorCodes.INVALID_INPUT,
-          "Token already used.",
-        );
-      }
-
-      if (new Date() > new Date(dbToken.expiresAt)) {
-        return response.withError(
-          DomainErrorCodes.INVALID_INPUT,
-          "Token expired.",
-        );
-      }
-
-      // A link sent before the account was disabled or deleted is refused
-      if (!dbToken.isUserActive) {
-        return response.withError(
-          DomainErrorCodes.INVALID_INPUT,
-          "Invalid token.",
-        );
+      const refusal = this.refuseResetToken(dbToken);
+      if (refusal) {
+        return response.withError(DomainErrorCodes.INVALID_INPUT, refusal);
       }
 
       return response;
@@ -248,17 +242,14 @@ export class UserPasswordUseCase {
 
       // Precise message for an unknown, used or expired token; the
       // repository checks again atomically when it consumes the token.
-      const verifyRes = await this.verifyToken(
-        new RequestModel<string>(request.transactionId, token),
-      );
-      if (verifyRes.errorCode) {
-        return response.withError(
-          verifyRes.errorCode,
-          verifyRes.message || "Invalid token.",
-        );
+      const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+      const dbToken =
+        await this.repositories.passwords.getPasswordResetToken(tokenHash);
+      const tokenRefusal = this.refuseResetToken(dbToken);
+      if (tokenRefusal) {
+        return response.withError(DomainErrorCodes.INVALID_INPUT, tokenRefusal);
       }
 
-      const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
       const outcome = await this.repositories.passwords.resetPasswordWithToken(
         tokenHash,
         password,
@@ -272,6 +263,9 @@ export class UserPasswordUseCase {
         );
       }
 
+      if (dbToken?.userId) {
+        this.revokePendingMfa?.(dbToken.userId);
+      }
       return response;
     } catch (error) {
       this.logger.err("Error resetting password:");

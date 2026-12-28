@@ -258,7 +258,7 @@ describe("Sign-in and own-account routes keep the shape VariaMosAdmin reads", ()
   });
 
   it("GET /auth/sign-in/mfa", async () => {
-    mfaSignIn.pendingUser.mockReturnValue("user-1");
+    mfaSignIn.hasPending.mockResolvedValue(true);
     mfaSignIn.trustedDeviceDays.mockResolvedValue(14);
 
     const res = await request(app)
