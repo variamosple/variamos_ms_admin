@@ -11,6 +11,8 @@ vi.mock("@variamosple/variamos-security", () => ({
 import express from "express";
 import request from "supertest";
 import { z } from "zod";
+import { UserModel } from "#src/DataProviders/User/User.js";
+import { UserRepositoryImpl } from "#src/DataProviders/User/UserRepository.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type {
@@ -32,7 +34,7 @@ import {
 import { UserRole } from "#src/Domain/User/Entity/UserRole.js";
 import type { UserManagementUseCase } from "#src/Domain/User/UseCase/UserManagementUseCase.js";
 import type { UserPasswordUseCase } from "#src/Domain/User/UseCase/UserPasswordUseCase.js";
-import type { UserQueryUseCase } from "#src/Domain/User/UseCase/UserQueryUseCase.js";
+import { UserQueryUseCase } from "#src/Domain/User/UseCase/UserQueryUseCase.js";
 import type { UserRoleUseCase } from "#src/Domain/User/UseCase/UserRoleUseCase.js";
 import type { AccessGuard } from "../requireAccess.js";
 import { createUserMfaRouter, USER_MFA_V1_ROUTE } from "../UserMfaV1Router.js";
@@ -302,22 +304,34 @@ describe("Account routes keep the shape VariaMosAdmin reads", () => {
     expectContract(envelope(userRoleSchema), res.body);
   });
 
-  it("an error keeps its code and message", async () => {
-    queries.queryById.mockResolvedValue(
-      new ResponseModel<User>("tx").withError(
-        DomainErrorCodes.ENTITY_NOT_FOUND,
-        "User not found.",
-      ),
+  it("returns real 404 ENTITY_NOT_FOUND from GET /v1/users/:id when no account matches", async () => {
+    const findOne = vi.spyOn(UserModel, "findOne").mockResolvedValue(null);
+    const guard = mock<AccessGuard>();
+    const realApp = express();
+    realApp.use(express.json());
+    realApp.use(
+      USERS_V1_ROUTE,
+      createUsersRouter({
+        userQueryUseCase: new UserQueryUseCase(new UserRepositoryImpl()),
+        userPasswordUseCase: mock<UserPasswordUseCase>(),
+        userManagementUseCase: mock<UserManagementUseCase>(),
+        userRolesRouter: createUserRolesRouter(mock<UserRoleUseCase>(), guard),
+        accessGuard: guard,
+      }),
     );
 
-    const res = await request(app).get(
-      "/v1/users/5d7f9b1c-3e5a-4c7d-8f0b-2a4c6e8d0f13",
-    );
+    try {
+      const res = await request(realApp).get(
+        "/v1/users/5d7f9b1c-3e5a-4c7d-8f0b-2a4c6e8d0f13",
+      );
 
-    expect(res.status).toBe(404);
-    expect(res.body).toMatchObject({
-      errorCode: DomainErrorCodes.ENTITY_NOT_FOUND,
-      message: "User not found.",
-    });
+      expect(res.status).toBe(404);
+      expect(res.body).toMatchObject({
+        errorCode: DomainErrorCodes.ENTITY_NOT_FOUND,
+        message: "User not found.",
+      });
+    } finally {
+      findOne.mockRestore();
+    }
   });
 });

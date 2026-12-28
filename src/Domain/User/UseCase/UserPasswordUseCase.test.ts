@@ -416,7 +416,10 @@ describe("UserPasswordUseCase", () => {
 
     it("should return empty response if target user is not found", async () => {
       mockUserRepository.queryById.mockResolvedValue(
-        new ResponseModel<User>("tx-1").withResponse(null),
+        new ResponseModel<User>("tx-1").withError(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          "User not found.",
+        ),
       );
       const createTokenSpy = vi.spyOn(
         PasswordResetTokenService.prototype,

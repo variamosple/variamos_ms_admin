@@ -667,3 +667,59 @@ describe("HealthCheckCollector.checkService redirect and response size limits", 
     expect(info.status).toBe("DOWN");
   });
 });
+
+describe("HealthCheckCollector.checkService failure cause and UP to DOWN logging", () => {
+  const service = {
+    name: "variamos_ms_languages",
+    displayName: "Languages",
+    defaultPort: 4000,
+    healthPath: "/health",
+    containerIps: ["10.0.0.1"],
+  } as ServiceDefinition;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("records errorMessage and logs the underlying cause via describeError once on UP to DOWN transition", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const get = vi.spyOn(axios, "get");
+    const repo = {
+      recordHealthCheck: vi.fn().mockResolvedValue(undefined),
+    } as unknown as IMicroServiceRepository;
+    const collector = new HealthCheckCollector(repo, noArchive);
+
+    get.mockResolvedValueOnce({ status: 200, data: { status: "UP" } });
+    const up = await collector.checkService(service);
+    expect(up.status).toBe("UP");
+    expect(warn).not.toHaveBeenCalled();
+
+    const networkError = Object.assign(new Error("connect ECONNREFUSED"), {
+      code: "ECONNREFUSED",
+      config: { headers: { Authorization: "Bearer secret-token" } },
+    });
+    get.mockRejectedValue(networkError);
+
+    const firstDown = await collector.checkService(service);
+    expect(firstDown.status).toBe("DOWN");
+    expect(firstDown.errorMessage).toContain("connect ECONNREFUSED");
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("variamos_ms_languages"),
+    );
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("ECONNREFUSED"));
+    expect(warn.mock.calls[0]?.[0]).not.toContain("secret-token");
+
+    // Repeated DOWN checks do not spam warnings.
+    await collector.checkService(service);
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    // Recovering and failing again logs the new transition.
+    get.mockResolvedValueOnce({ status: 200, data: { status: "UP" } });
+    await collector.checkService(service);
+    get.mockRejectedValueOnce(new Error("HTTP status 502"));
+    const secondDown = await collector.checkService(service);
+    expect(secondDown.errorMessage).toContain("HTTP status 502");
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+});

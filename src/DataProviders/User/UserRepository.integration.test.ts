@@ -394,5 +394,15 @@ describe.skipIf(!url)("UserRepositoryImpl on PostgreSQL", () => {
       expect(await users.hasPassword("u-google")).toBe(false);
       expect(await users.hasPassword("u-none")).toBe(false);
     });
+
+    it("returns ENTITY_NOT_FOUND from queryById when the account does not exist", async () => {
+      const response = await users.queryById(
+        new RequestModel("tx", "u-missing"),
+      );
+
+      expect(response.errorCode).toBe(DomainErrorCodes.ENTITY_NOT_FOUND);
+      expect(response.message).toBe("User not found.");
+      expect(response.data).toBeUndefined();
+    });
   });
 });

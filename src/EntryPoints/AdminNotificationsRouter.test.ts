@@ -6,6 +6,8 @@ import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import { NotificationRecipientDirectory } from "#src/DataProviders/Notification/NotificationRecipientDirectory.js";
 import { RoleModel } from "#src/DataProviders/Role/Role.js";
 import { UserModel } from "#src/DataProviders/User/User.js";
+import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
+import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { INotificationDispatcher } from "#src/Domain/Notification/INotificationDispatcher.js";
 import { NotificationRefusedError } from "#src/Domain/Notification/INotificationDispatcher.js";
 import { NotificationDispatchUseCase } from "#src/Domain/Notification/UseCase/NotificationDispatchUseCase.js";
@@ -829,5 +831,69 @@ describe("AdminNotificationsRouter Integration Tests", () => {
         NotificationClientInstance.dispatchNotification,
       ).toHaveBeenCalledTimes(limit + 1);
     });
+  });
+
+  describe("domain error HTTP status mapping", () => {
+    it.each([
+      [DomainErrorCodes.INVALID_INPUT, HttpStatusCodes.BAD_REQUEST],
+      [DomainErrorCodes.FORBIDDEN, HttpStatusCodes.FORBIDDEN],
+      [DomainErrorCodes.ENTITY_NOT_FOUND, HttpStatusCodes.NOT_FOUND],
+      [DomainErrorCodes.SYSTEM_ERROR, HttpStatusCodes.INTERNAL_SERVER_ERROR],
+      [DomainErrorCodes.UNAVAILABLE, HttpStatusCodes.SERVICE_UNAVAILABLE],
+    ])(
+      "maps %s to HTTP %d on /dispatch and /recipients/count",
+      async (errorCode, expectedStatus) => {
+        const useCase = {
+          dispatch: vi
+            .fn()
+            .mockResolvedValue(
+              new ResponseModel<void>("dispatchNotification").withError(
+                errorCode,
+                "Domain error",
+              ),
+            ),
+          countRecipients: vi
+            .fn()
+            .mockResolvedValue(
+              new ResponseModel<{ count: number }>(
+                "countNotificationRecipients",
+              ).withError(errorCode, "Domain error"),
+            ),
+          searchRecipientUsers: vi.fn(),
+          recipientRoles: vi.fn(),
+        } as unknown as NotificationDispatchUseCase;
+        const mappedApp = express();
+        mappedApp.use(express.json());
+        mappedApp.use((req, _res, next) => {
+          req.user = {
+            id: "admin-user-id",
+            name: "Admin",
+            user: "admin",
+            email: "admin@example.com",
+          };
+          next();
+        });
+        mappedApp.use(
+          "/v1/admin/notifications",
+          createAdminNotificationsRouter(useCase),
+        );
+
+        const dispatchRes = await supertest(mappedApp)
+          .post("/v1/admin/notifications/dispatch")
+          .send({
+            audience: "broadcast",
+            title: "Notice",
+            body: "Body",
+          });
+        const countRes = await supertest(mappedApp)
+          .post("/v1/admin/notifications/recipients/count")
+          .send({ audience: "broadcast" });
+
+        expect(dispatchRes.status).toBe(expectedStatus);
+        expect(dispatchRes.body).toMatchObject({ errorCode });
+        expect(countRes.status).toBe(expectedStatus);
+        expect(countRes.body).toMatchObject({ errorCode });
+      },
+    );
   });
 });

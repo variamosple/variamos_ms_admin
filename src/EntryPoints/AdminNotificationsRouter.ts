@@ -1,6 +1,5 @@
 import { hasPermissions } from "@variamosple/variamos-security";
 import { type Request, type RequestHandler, Router } from "express";
-import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import type {
   RecipientPage,
@@ -16,6 +15,7 @@ import {
   notificationAudienceBody,
   notificationDispatchBody,
 } from "./adminRequestBodies.js";
+import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import { pageOf, sendInvalidPage, sendInvalidQuery } from "./pagination.js";
 import { queryText } from "./queryText.js";
@@ -55,7 +55,7 @@ const searchRecipientUsers =
           ...page,
         }),
       );
-      res.status(HttpStatusCodes.OK).json(response);
+      res.status(mapDomainErrorToHttpStatus(response.errorCode)).json(response);
     } catch (error: unknown) {
       sendError(res, error, USERS_TRANSACTION_ID);
     }
@@ -71,7 +71,7 @@ const queryRecipientRoles =
       const response = await notifications.recipientRoles(
         new RequestModel<RecipientPage>(ROLES_TRANSACTION_ID, page),
       );
-      res.status(HttpStatusCodes.OK).json(response);
+      res.status(mapDomainErrorToHttpStatus(response.errorCode)).json(response);
     } catch (error: unknown) {
       sendError(res, error, ROLES_TRANSACTION_ID);
     }
@@ -100,11 +100,7 @@ export function createAdminNotificationsRouter(
           ),
         );
         return res
-          .status(
-            response.errorCode
-              ? HttpStatusCodes.BAD_REQUEST
-              : HttpStatusCodes.OK,
-          )
+          .status(mapDomainErrorToHttpStatus(response.errorCode))
           .json(response);
       } catch (error: unknown) {
         return sendError(res, error, COUNT_TRANSACTION_ID);
@@ -141,11 +137,7 @@ export function createAdminNotificationsRouter(
           }),
         );
         return res
-          .status(
-            response.errorCode
-              ? HttpStatusCodes.BAD_REQUEST
-              : HttpStatusCodes.OK,
-          )
+          .status(mapDomainErrorToHttpStatus(response.errorCode))
           .json(response);
       } catch (error: unknown) {
         return sendError(res, error, TRANSACTION_ID);
