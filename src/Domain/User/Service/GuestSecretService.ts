@@ -62,6 +62,11 @@ export class GuestSecretService {
     return kept ? { id: guestId, secret: issued } : null;
   }
 
+  /** Records a guest session renewal so active guests are not purged. */
+  public async touch(guestId: string): Promise<void> {
+    await this.secrets.markUsed(guestId);
+  }
+
   /** A new guest, with its secret kept. */
   public async newGuest(isRegistered: IsRegistered): Promise<GuestCredentials> {
     for (let attempt = 0; attempt < NEW_GUEST_ATTEMPTS; attempt++) {

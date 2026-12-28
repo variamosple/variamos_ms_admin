@@ -33,6 +33,7 @@ export const RATE_LIMITS = {
   // Bounds the notices mailed to the owner of a taken address (UX-33)
   signUpPerEmail: { windowMs: HOUR_MS, limit: 5 },
   resetPasswordPerAddress: { windowMs: HOUR_MS, limit: 20 },
+  verifyTokenPerAddress: { windowMs: HOUR_MS, limit: 30 },
   guestSignInPerAddress: { windowMs: HOUR_MS, limit: 300 },
   // Each call asks Google for its keys when they are not cached (AUTH-18)
   googleCallbackPerAddress: { windowMs: HOUR_MS, limit: 300 },
@@ -287,6 +288,10 @@ export function applyRateLimits(
   router.post(
     `${AUTH_ROUTE}/reset-password`,
     limiter("resetPassword", RATE_LIMITS.resetPasswordPerAddress),
+  );
+  router.post(
+    `${AUTH_ROUTE}/verify-token`,
+    limiter("verifyToken", RATE_LIMITS.verifyTokenPerAddress),
   );
   router.post(
     `${AUTH_ROUTE}/guest/sign-in`,

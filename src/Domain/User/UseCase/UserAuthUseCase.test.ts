@@ -568,6 +568,7 @@ describe("UserAuthUseCase", () => {
       expect(res.data?.id).toBe("guest-user");
       expect(res.data?.roles).toEqual([]);
       expect(res.data?.permissions).toEqual([]);
+      expect(guestSecrets.markUsed).toHaveBeenCalledWith("guest-user");
     });
 
     it("should return error if userExists check returns an error response", async () => {

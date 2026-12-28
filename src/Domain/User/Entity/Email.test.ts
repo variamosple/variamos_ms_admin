@@ -105,3 +105,13 @@ describe("Email, spaces inside (TST-BACK-07)", () => {
     },
   );
 });
+
+describe("Email, NUL bytes", () => {
+  it.each(["jane\0@example.org", "jane@exam\0ple.org"])(
+    "refuses %j containing a NUL byte",
+    (address) => {
+      expect(Email.isValid(address)).toBe(false);
+      expect(() => new Email(address)).toThrow("Invalid email format.");
+    },
+  );
+});

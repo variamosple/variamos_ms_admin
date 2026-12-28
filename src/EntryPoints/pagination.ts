@@ -3,8 +3,10 @@ import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 
-/** The largest page a list route answers (INF-01). */
+/** The largest page a list route answers. */
 const MAX_PAGE_SIZE = 100;
+/** Upper bound on page numbers to avoid excessive SQL offsets. */
+const MAX_PAGE_NUMBER = 10_000;
 
 export interface Page {
   pageNumber: number;
@@ -38,7 +40,7 @@ export function pageOf(
   query: Request["query"],
   defaultSize: number,
 ): Page | null {
-  const pageNumber = wholeNumber(query.pageNumber, 1, Number.MAX_SAFE_INTEGER);
+  const pageNumber = wholeNumber(query.pageNumber, 1, MAX_PAGE_NUMBER);
   const pageSize = wholeNumber(query.pageSize, defaultSize, MAX_PAGE_SIZE);
   return pageNumber === null || pageSize === null
     ? null
@@ -50,7 +52,7 @@ export function sendInvalidPage(res: Response, transactionId: string): void {
   sendInvalidQuery(
     res,
     transactionId,
-    `pageNumber and pageSize are whole numbers from 1, pageSize at most ${MAX_PAGE_SIZE}.`,
+    `pageNumber and pageSize are whole numbers from 1, pageNumber at most ${MAX_PAGE_NUMBER}, pageSize at most ${MAX_PAGE_SIZE}.`,
   );
 }
 

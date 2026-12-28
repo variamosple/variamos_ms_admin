@@ -11,19 +11,22 @@ import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
  * id in capitals found by the database but not by the guard).
  */
 
+/** Largest signed 32-bit PostgreSQL integer (`int4`). */
+export const MAX_INT4 = 2_147_483_647;
+
 // Digits only, as numericId for the bodies: no sign, decimal, exponent or hex
 const DIGITS = /^\d{1,15}$/;
 
 // The canonical form of a uuid, in any case: no braces, no missing dashes
 const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 
-/** A positive integer, given as a number or as digits, or null. */
+/** A positive 32-bit integer, given as a number or as digits, or null. */
 export const toId = (value: unknown): number | null => {
   let id: number;
   if (typeof value === "number") id = value;
   else if (typeof value === "string" && DIGITS.test(value)) id = Number(value);
   else return null;
-  return Number.isSafeInteger(id) && id > 0 ? id : null;
+  return Number.isSafeInteger(id) && id > 0 && id <= MAX_INT4 ? id : null;
 };
 
 /** A uuid in lower case, or null. */
