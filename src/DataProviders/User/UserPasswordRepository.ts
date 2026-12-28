@@ -17,6 +17,7 @@ import type {
 } from "#src/Domain/User/IUserPasswordRepository.js";
 import type { IPasswordHasher } from "#src/Domain/User/Service/IPasswordHasher.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { cutSessions } from "../Session/SessionCutoffRepository.js";
 import { UserModel } from "./User.js";
 
@@ -86,7 +87,7 @@ export class UserPasswordRepositoryImpl implements IUserPasswordRepository {
       logger.err(
         `Error trying to update user password with id: ${request.data ? request.data.getId() : ""}`,
       );
-      logger.err(error);
+      logRepositoryError("UserPasswordRepository.updateUserPassword", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",

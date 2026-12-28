@@ -531,7 +531,7 @@ describe("UserPasswordUseCase", () => {
       expect(res.errorCode).toBeUndefined();
       await vi.waitFor(() =>
         expect(logger.err).toHaveBeenCalledWith(
-          "Error sending the password reset link:",
+          "Error sending the password reset link: Error",
         ),
       );
       createTokenSpy.mockRestore();

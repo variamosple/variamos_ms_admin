@@ -6,6 +6,7 @@ import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { Visit } from "#src/Domain/Visit/Entity/Visit.js";
 import type { IVisitRepository } from "#src/Domain/Visit/Repository/IVisitRepository.js";
 import { BaseRepository } from "../BaseRepository.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { VisitModel } from "./Visit.js";
 
 export class VisitRepositoryImpl
@@ -36,8 +37,7 @@ export class VisitRepositoryImpl
 
       response.data = new Visit(newVisit.pageId, newVisit.userId);
     } catch (error) {
-      logger.err("Error in registerVisit:");
-      logger.err(error);
+      logRepositoryError("Error in registerVisit", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",

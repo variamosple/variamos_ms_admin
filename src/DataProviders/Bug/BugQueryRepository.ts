@@ -1,5 +1,4 @@
 import { Op } from "sequelize";
-import logger from "#src/common/logger.js";
 import type { Bug } from "#src/Domain/Bug/Entity/Bug.js";
 import { BugFilter } from "#src/Domain/Bug/Entity/BugFilter.js";
 import { BugStatusLog } from "#src/Domain/Bug/Entity/BugStatusLog.js";
@@ -9,6 +8,7 @@ import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { INTERNAL_ERROR_MESSAGE } from "#src/Domain/Core/Error/InternalErrorMessage.js";
 import { likeOf } from "../likeOf.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { UserModel } from "../User/User.js";
 import { BugModel } from "./Bug.js";
 import { BugAttachmentModel } from "./BugAttachment.js";
@@ -81,7 +81,7 @@ export class BugQueryRepositoryImpl implements IBugQueryRepository {
           .build();
       });
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("BugQueryRepository.queryBugs", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;
@@ -126,7 +126,7 @@ export class BugQueryRepositoryImpl implements IBugQueryRepository {
           .build();
       });
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("BugQueryRepository.queryLocalBugs", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;
@@ -162,7 +162,7 @@ export class BugQueryRepositoryImpl implements IBugQueryRepository {
         .setAssignedAdmins(assignees.get(id) ?? [])
         .build();
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("BugQueryRepository.findById", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;
@@ -194,7 +194,7 @@ export class BugQueryRepositoryImpl implements IBugQueryRepository {
         return bugFromRow(dbBug).build();
       });
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("BugQueryRepository.findExpiredRejectedBugs", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;
@@ -249,7 +249,7 @@ export class BugQueryRepositoryImpl implements IBugQueryRepository {
           .build();
       });
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("BugQueryRepository.queryHistory", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;

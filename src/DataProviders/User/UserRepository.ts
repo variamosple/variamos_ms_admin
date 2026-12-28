@@ -15,6 +15,7 @@ import type { IUserRepository } from "#src/Domain/User/IUserRepository.js";
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { CountryModel } from "../Countries/Country.js";
 import { likeOf } from "../likeOf.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { transactionOf } from "../transactionOf.js";
 import { type UserAttributes, UserModel } from "./User.js";
 import {
@@ -77,8 +78,7 @@ export class UserRepositoryImpl implements IUserRepository {
         }),
       );
     } catch (error) {
-      logger.err("Error in getUsers:");
-      logger.err(error);
+      logRepositoryError("Error in getUsers", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -117,8 +117,7 @@ export class UserRepositoryImpl implements IUserRepository {
       // The state goes with the user: the domain decides (AccountAccess)
       response.data = await withRolesAndPermissions(accountOf(dbUser));
     } catch (error) {
-      logger.err("Error in findSessionUser:");
-      logger.err(error);
+      logRepositoryError("Error in findSessionUser", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -171,8 +170,7 @@ export class UserRepositoryImpl implements IUserRepository {
         .setLastLogin(res.lastLogin)
         .build();
     } catch (error) {
-      logger.err("Error in queryById:");
-      logger.err(error);
+      logRepositoryError("Error in queryById", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -244,8 +242,7 @@ export class UserRepositoryImpl implements IUserRepository {
         );
       }
     } catch (error) {
-      logger.err(`Error in ${operation}:`);
-      logger.err(error);
+      logRepositoryError(`Error in ${operation}`, error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -305,7 +302,7 @@ export class UserRepositoryImpl implements IUserRepository {
       logger.err(
         `Error trying to update user information with id: ${request.data ? request.data.getUserId() : ""}`,
       );
-      logger.err(error);
+      logRepositoryError("UserRepository.updatePersonalInformation", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",

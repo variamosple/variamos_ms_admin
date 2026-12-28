@@ -1,5 +1,4 @@
 import { ForeignKeyConstraintError, QueryTypes } from "sequelize";
-import logger from "#src/common/logger.js";
 import type { BugUserRef } from "#src/Domain/Bug/Entity/Bug.js";
 import type { IBugAssigneeRepository } from "#src/Domain/Bug/Repository/IBugAssigneeRepository.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
@@ -7,6 +6,7 @@ import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { INTERNAL_ERROR_MESSAGE } from "#src/Domain/Core/Error/InternalErrorMessage.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { assigneesOf } from "./bugRows.js";
 
 /** The administrators bugs are assigned to. */
@@ -72,7 +72,7 @@ export class BugAssigneeRepositoryImpl implements IBugAssigneeRepository {
           "This account does not exist.",
         );
       }
-      logger.err(error);
+      logRepositoryError("BugAssigneeRepository.VALUES", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;
@@ -97,7 +97,10 @@ export class BugAssigneeRepositoryImpl implements IBugAssigneeRepository {
         },
       );
     } catch (error) {
-      logger.err(error);
+      logRepositoryError(
+        "BugAssigneeRepository.queryUsersWithPermission",
+        error,
+      );
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;

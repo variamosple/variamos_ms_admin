@@ -7,6 +7,7 @@ import type { BugRepositories } from "#src/Domain/Bug/Repository/BugRepositories
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
+import { safeErrorSummary } from "#src/Domain/Core/Error/errorMessage.js";
 import { INTERNAL_ERROR_MESSAGE } from "#src/Domain/Core/Error/InternalErrorMessage.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 
@@ -58,7 +59,9 @@ export class BugQueryUseCase {
     try {
       response.data = [...this.githubConfig.getGitHubManagedRepos()];
     } catch (error) {
-      this.logger.err(error);
+      this.logger.err(
+        `BugQueryUseCase.queryBugRepos: ${safeErrorSummary(error)}`,
+      );
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return Promise.resolve(response);

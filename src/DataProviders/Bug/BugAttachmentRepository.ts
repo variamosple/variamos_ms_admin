@@ -1,5 +1,4 @@
 import { ForeignKeyConstraintError, QueryTypes } from "sequelize";
-import logger from "#src/common/logger.js";
 import { BugAttachment } from "#src/Domain/Bug/Entity/BugAttachment.js";
 import type { IBugAttachmentRepository } from "#src/Domain/Bug/Repository/IBugAttachmentRepository.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
@@ -7,6 +6,7 @@ import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { INTERNAL_ERROR_MESSAGE } from "#src/Domain/Core/Error/InternalErrorMessage.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { BugAttachmentModel } from "./BugAttachment.js";
 
 /** The files attached to bugs. */
@@ -26,7 +26,7 @@ export class BugAttachmentRepositoryImpl implements IBugAttachmentRepository {
       const { id, filePath } = data;
       await BugAttachmentModel.update({ filePath }, { where: { id } });
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("BugAttachmentRepository.updateAttachmentPath", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;
@@ -95,7 +95,7 @@ export class BugAttachmentRepositoryImpl implements IBugAttachmentRepository {
           "Bug not found.",
         );
       }
-      logger.err(error);
+      logRepositoryError("BugAttachmentRepository.createAttachment", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;
@@ -115,7 +115,7 @@ export class BugAttachmentRepositoryImpl implements IBugAttachmentRepository {
       }
       await BugAttachmentModel.destroy({ where: { id } });
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("BugAttachmentRepository.deleteAttachment", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;
@@ -145,7 +145,7 @@ export class BugAttachmentRepositoryImpl implements IBugAttachmentRepository {
             .build()
         : null;
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("BugAttachmentRepository.findAttachmentById", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;

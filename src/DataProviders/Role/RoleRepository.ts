@@ -1,5 +1,4 @@
 import { Op, UniqueConstraintError, type WhereOptions } from "sequelize";
-import logger from "#src/common/logger.js";
 import type { IAccessHierarchyRepository } from "#src/Domain/AccessControl/IAccessHierarchyRepository.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
@@ -13,6 +12,7 @@ import type { IRoleRepository } from "#src/Domain/Role/Repository/IRoleRepositor
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { AccessHierarchyRepositoryImpl } from "../AccessControl/AccessHierarchyRepository.js";
 import { likeOf } from "../likeOf.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { PermissionModel } from "../Permission/Permission.js";
 import {
   withNestedTransactionIfActive,
@@ -67,8 +67,7 @@ export class RoleRepositoryImpl
         ],
       }).then((res) => res.map(listedRole));
     } catch (error) {
-      logger.err("Error in getRoles:");
-      logger.err(error);
+      logRepositoryError("Error in getRoles", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -101,8 +100,7 @@ export class RoleRepositoryImpl
       if (error instanceof UniqueConstraintError) {
         return response.withError(DomainErrorCodes.DUPLICATE_ENTITY, TAKEN);
       }
-      logger.err("Error in createRole:");
-      logger.err(error);
+      logRepositoryError("Error in createRole", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -151,8 +149,7 @@ export class RoleRepositoryImpl
         );
       }
     } catch (error) {
-      logger.err("Error in deleteRole:");
-      logger.err(error);
+      logRepositoryError("Error in deleteRole", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -183,8 +180,7 @@ export class RoleRepositoryImpl
       // renamed
       response.data = found ? listedRole(found) : null;
     } catch (error) {
-      logger.err("Error in queryById:");
-      logger.err(error);
+      logRepositoryError("Error in queryById", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -232,8 +228,7 @@ export class RoleRepositoryImpl
       if (error instanceof UniqueConstraintError) {
         return response.withError(DomainErrorCodes.DUPLICATE_ENTITY, TAKEN);
       }
-      logger.err("Error in updateRole:");
-      logger.err(error);
+      logRepositoryError("Error in updateRole", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -277,8 +272,7 @@ export class RoleRepositoryImpl
         );
       });
     } catch (error) {
-      logger.err("Error in queryGuestRole:");
-      logger.err(error);
+      logRepositoryError("Error in queryGuestRole", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",

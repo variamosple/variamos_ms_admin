@@ -1,3 +1,4 @@
+import { describeError } from "#src/common/describeError.js";
 import type {
   ISecurityAlertNotifier,
   SecurityAlert,
@@ -31,7 +32,9 @@ export class SecurityAlertNotifier implements ISecurityAlertNotifier {
       try {
         return (await send()) !== "abandoned";
       } catch (error) {
-        this.logger.err(error);
+        this.logger.err(
+          `[SECURITY ALERTS] Delivery channel failed: ${describeError(error)}`,
+        );
         return false;
       }
     };

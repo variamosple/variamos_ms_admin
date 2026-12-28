@@ -1,5 +1,4 @@
 import { QueryTypes } from "sequelize";
-import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
@@ -9,6 +8,7 @@ import type { MetricsPeriod } from "#src/Domain/Metrics/Entity/MetricsPeriod.js"
 import type { IMetricsRepository } from "#src/Domain/Metrics/Repository/IMetricsRepository.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { BaseRepository } from "../BaseRepository.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { RecentResults } from "../RecentResults.js";
 
 /**
@@ -172,8 +172,7 @@ export class MetricsRepositoryImpl
             .build(),
       );
     } catch (error) {
-      logger.err("Error in getMetrics:");
-      logger.err(error);
+      logRepositoryError("Error in getMetrics", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -238,8 +237,7 @@ export class MetricsRepositoryImpl
 
       response.data = result;
     } catch (error) {
-      logger.err("Error in queryMetric:");
-      logger.err(error);
+      logRepositoryError("Error in queryMetric", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",

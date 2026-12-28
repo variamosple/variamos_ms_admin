@@ -1,5 +1,4 @@
 import { ForeignKeyConstraintError, QueryTypes } from "sequelize";
-import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
@@ -13,6 +12,7 @@ import type { UserRoleFilter } from "#src/Domain/User/Entity/UserRoleFilter.js";
 import type { IUserRoleRepository } from "#src/Domain/User/Repository/IUserRoleRepository.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { BaseRepository } from "../BaseRepository.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { PermissionModel } from "../Permission/Permission.js";
 import { RoleModel } from "../Role/Role.js";
 // Declares the "permissions" of a role, which queryUserRolesDetails reads:
@@ -77,8 +77,7 @@ export class UserRoleRepositoryImpl
         },
       ).then((res) => res.map(listedRole));
     } catch (error) {
-      logger.err("Error in queryUserRoles:");
-      logger.err(error);
+      logRepositoryError("Error in queryUserRoles", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -130,8 +129,7 @@ export class UserRoleRepositoryImpl
         })),
       );
     } catch (error) {
-      logger.err("Error in queryUserRolesDetails:");
-      logger.err(error);
+      logRepositoryError("Error in queryUserRolesDetails", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -180,8 +178,7 @@ export class UserRoleRepositoryImpl
           "This account or this role does not exist.",
         );
       }
-      logger.err("Error in createUserRole:");
-      logger.err(error);
+      logRepositoryError("Error in createUserRole", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -220,8 +217,7 @@ export class UserRoleRepositoryImpl
         ...(transaction ? { transaction } : {}),
       });
     } catch (error) {
-      logger.err("Error in deleteUserRole:");
-      logger.err(error);
+      logRepositoryError("Error in deleteUserRole", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",

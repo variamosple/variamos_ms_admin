@@ -1,5 +1,4 @@
 import { ForeignKeyConstraintError } from "sequelize";
-import logger from "#src/common/logger.js";
 import { BugNote } from "#src/Domain/Bug/Entity/BugNote.js";
 import type {
   IBugNoteRepository,
@@ -9,6 +8,7 @@ import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { INTERNAL_ERROR_MESSAGE } from "#src/Domain/Core/Error/InternalErrorMessage.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { UserModel } from "../User/User.js";
 import { BugNoteModel } from "./BugNote.js";
 import { resolveOperatorId } from "./bugRows.js";
@@ -64,7 +64,7 @@ export class BugNoteRepositoryImpl implements IBugNoteRepository {
           "Bug not found.",
         );
       }
-      logger.err(error);
+      logRepositoryError("BugNoteRepository.createNote", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;
@@ -104,7 +104,7 @@ export class BugNoteRepositoryImpl implements IBugNoteRepository {
           .build();
       });
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("BugNoteRepository.queryNotes", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;

@@ -19,6 +19,7 @@ import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import { SECRET_MASK } from "#src/Domain/Core/Secret/SecretMask.js";
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { BaseRepository } from "../BaseRepository.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import {
   transactionOf,
   withNestedTransactionIfActive,
@@ -59,8 +60,7 @@ export class ConfigurationRepositoryImpl
 
       response.data = models.flatMap((model) => this.listedOf(model));
     } catch (error) {
-      logger.err("Error in queryConfigurations:");
-      logger.err(error);
+      logRepositoryError("Error in queryConfigurations", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -97,8 +97,7 @@ export class ConfigurationRepositoryImpl
 
       response.data = this.mapToDomain(model);
     } catch (error) {
-      logger.err("Error in queryByKey:");
-      logger.err(error);
+      logRepositoryError("Error in queryByKey", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -164,8 +163,7 @@ export class ConfigurationRepositoryImpl
         response.data = this.mapToDomain(updatedModel);
       }
     } catch (error) {
-      logger.err("Error in updateConfiguration:");
-      logger.err(error);
+      logRepositoryError("Error in updateConfiguration", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -232,8 +230,7 @@ export class ConfigurationRepositoryImpl
           `Configuration with key '${request.data?.key.getValue()}' already exists.`,
         );
       }
-      logger.err("Error in createConfiguration:");
-      logger.err(error);
+      logRepositoryError("Error in createConfiguration", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
