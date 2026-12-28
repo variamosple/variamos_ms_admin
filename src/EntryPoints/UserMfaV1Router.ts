@@ -69,21 +69,21 @@ export function createUserMfaRouter(
   router.delete(
     "/",
     requirePermissions([RESET_MFA_PERMISSION]),
-    withAccess<{ userId: string }>(
+    withAccess(
       accessGuard,
+      "resetAccountMfa",
       resetCheck,
-      async (req, res) => {
-        const transactionId = "resetAccountMfa";
-        const userId = toUserId(req.params.userId);
-        if (userId === null)
-          return () => refuseId(res, transactionId, "userId");
+      async (req, check) => {
         const adminId = signedInUser(req).id;
-        try {
-          const result = await useCase.reset(transactionId, userId, adminId);
-          return () => send(res, result);
-        } catch (error) {
-          return () => fail(res, transactionId, error);
-        }
+        const result = await useCase.reset(
+          "resetAccountMfa",
+          check.userId,
+          adminId,
+        );
+        return {
+          status: mapDomainErrorToHttpStatus(result.errorCode),
+          body: result,
+        };
       },
     ),
   );

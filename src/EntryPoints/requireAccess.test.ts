@@ -111,24 +111,27 @@ describe("withAccess", () => {
     };
 
     const app = express();
-    app.use((req, _res, next) => {
+    app.use((req, res, next) => {
       req.user = { id: "operator-1" } as never;
+      const originalJson = res.json.bind(res);
+      res.json = ((body: unknown) => {
+        events.push("respond");
+        return originalJson(body);
+      }) as typeof res.json;
       next();
     });
     app.put(
       "/users/:userId/disable",
-      withAccess<{ userId: string }>(
+      withAccess(
         guard,
-        (req) => {
+        "disableUser",
+        (req: express.Request<{ userId: string }>) => {
           const userId = toUserId(req.params.userId);
-          return userId ? { kind: "disable-account", userId } : null;
+          return userId ? { kind: "disable-account" as const, userId } : null;
         },
-        async (_req, res) => {
-          events.push("mutate");
-          return () => {
-            events.push("respond");
-            res.status(200).json({ ok: true });
-          };
+        async (_req, check) => {
+          events.push(`mutate:${check.userId}`);
+          return { status: 200, body: { ok: true } };
         },
       ),
     );
@@ -140,9 +143,43 @@ describe("withAccess", () => {
     expect(events).toEqual([
       "lock:start",
       "authorize",
-      "mutate",
+      `mutate:${TARGET}`,
       "lock:commit",
       "respond",
     ]);
+  });
+
+  it("answers 500 with the route transactionId when the handler throws inside the lock", async () => {
+    vi.spyOn(logger, "err").mockImplementation(() => {});
+    const guard: AccessGuard = {
+      authorize: vi.fn(async () => new ResponseModel<void>("a")),
+      runSerialized: vi.fn(async (work) => await work()),
+    };
+
+    const app = express();
+    app.use((req, _res, next) => {
+      req.user = { id: "operator-1" } as never;
+      next();
+    });
+    app.put(
+      "/users/:userId/disable",
+      withAccess(
+        guard,
+        "disableUser",
+        (req: express.Request<{ userId: string }>) => {
+          const userId = toUserId(req.params.userId);
+          return userId ? { kind: "disable-account" as const, userId } : null;
+        },
+        async () => {
+          throw new Error("db down");
+        },
+      ),
+    );
+
+    const response = await supertest(app).put(`/users/${TARGET}/disable`);
+
+    expect(response.status).toBe(500);
+    expect(response.body).toMatchObject({ transactionId: "disableUser" });
+    vi.restoreAllMocks();
   });
 });

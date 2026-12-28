@@ -1,10 +1,5 @@
 import { hasPermissions } from "@variamosple/variamos-security";
-import {
-  type Request,
-  type RequestHandler,
-  type Response,
-  Router,
-} from "express";
+import { type Request, type RequestHandler, Router } from "express";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { UserFilter } from "#src/Domain/User/Entity/UserFilter.js";
 import type { UserManagementUseCase } from "#src/Domain/User/UseCase/UserManagementUseCase.js";
@@ -16,7 +11,11 @@ import { sendError } from "./errorResponse.js";
 import { pageOf, sendInvalidPage } from "./pagination.js";
 import { queryText } from "./queryText.js";
 import { accountLimiter } from "./RateLimits.js";
-import { type AccessGuard, withAccess } from "./requireAccess.js";
+import {
+  type AccessGuard,
+  type AccessResult,
+  withAccess,
+} from "./requireAccess.js";
 import { refuseId, toUserId } from "./routeIds.js";
 import { USER_ROLES_V1_ROUTE } from "./UserRolesV1Router.js";
 
@@ -82,119 +81,84 @@ const generateRecoveryLink =
   (userPasswordUseCase: UserPasswordUseCase) =>
   async (
     req: Request<{ userId: string }>,
-    res: Response,
-  ): Promise<(() => void) | undefined> => {
+    check: { kind: "recovery-link"; userId: string },
+  ): Promise<AccessResult> => {
     const transactionId = "generateRecoveryLink";
-    const userId = toUserId(req.params.userId);
-    if (userId === null) {
-      return () => refuseId(res, transactionId, "userId");
-    }
     const adminId = signedInUser(req).id;
 
-    try {
-      const request = new RequestModel<{ userId: string; adminId: string }>(
-        transactionId,
-        {
-          userId,
-          adminId,
-        },
-      );
-      const response = await userPasswordUseCase.generateLink(request);
+    const request = new RequestModel<{ userId: string; adminId: string }>(
+      transactionId,
+      {
+        userId: check.userId,
+        adminId,
+      },
+    );
+    const response = await userPasswordUseCase.generateLink(request);
 
-      const status = mapDomainErrorToHttpStatus(response.errorCode);
-      return () => {
-        res.status(status).json(response);
-      };
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
-    }
+    return {
+      status: mapDomainErrorToHttpStatus(response.errorCode),
+      body: response,
+    };
   };
 
 const disableUser =
   (userManagementUseCase: UserManagementUseCase) =>
   async (
     req: Request<{ userId: string }>,
-    res: Response,
-  ): Promise<(() => void) | undefined> => {
+    check: { kind: "disable-account"; userId: string },
+  ): Promise<AccessResult> => {
     const transactionId = "disableUser";
-    const userId = toUserId(req.params.userId);
-    if (userId === null) {
-      return () => refuseId(res, transactionId, "userId");
-    }
+    const request = new RequestModel<string>(
+      transactionId,
+      check.userId,
+      actorOf(req),
+    );
+    const response = await userManagementUseCase.disable(request);
 
-    try {
-      const request = new RequestModel<string>(
-        transactionId,
-        userId,
-        actorOf(req),
-      );
-      const response = await userManagementUseCase.disable(request);
-
-      const status = mapDomainErrorToHttpStatus(response.errorCode);
-      return () => {
-        res.status(status).json(response);
-      };
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
-    }
+    return {
+      status: mapDomainErrorToHttpStatus(response.errorCode),
+      body: response,
+    };
   };
 
 const enableUser =
   (userManagementUseCase: UserManagementUseCase) =>
   async (
     req: Request<{ userId: string }>,
-    res: Response,
-  ): Promise<(() => void) | undefined> => {
+    check: { kind: "enable-account"; userId: string },
+  ): Promise<AccessResult> => {
     const transactionId = "enableUser";
-    const userId = toUserId(req.params.userId);
-    if (userId === null) {
-      return () => refuseId(res, transactionId, "userId");
-    }
+    const request = new RequestModel<string>(
+      transactionId,
+      check.userId,
+      actorOf(req),
+    );
+    const response = await userManagementUseCase.enable(request);
 
-    try {
-      const request = new RequestModel<string>(
-        transactionId,
-        userId,
-        actorOf(req),
-      );
-      const response = await userManagementUseCase.enable(request);
-
-      const status = mapDomainErrorToHttpStatus(response.errorCode);
-      return () => {
-        res.status(status).json(response);
-      };
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
-    }
+    return {
+      status: mapDomainErrorToHttpStatus(response.errorCode),
+      body: response,
+    };
   };
 
 const deleteUser =
   (userManagementUseCase: UserManagementUseCase) =>
   async (
     req: Request<{ userId: string }>,
-    res: Response,
-  ): Promise<(() => void) | undefined> => {
+    check: { kind: "delete-account"; userId: string },
+  ): Promise<AccessResult> => {
     const transactionId = "deleteUser";
-    const userId = toUserId(req.params.userId);
-    if (userId === null) {
-      return () => refuseId(res, transactionId, "userId");
-    }
+    const request = new RequestModel<string>(
+      transactionId,
+      check.userId,
+      actorOf(req),
+    );
+    const response = await userManagementUseCase.delete(request);
 
-    try {
-      const request = new RequestModel<string>(
-        transactionId,
-        userId,
-        actorOf(req),
-      );
-      const response = await userManagementUseCase.delete(request);
-
-      const status = mapDomainErrorToHttpStatus(response.errorCode);
-      return () => {
-        res.status(status).json(response);
-      };
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
-    }
+    return {
+      status: mapDomainErrorToHttpStatus(response.errorCode),
+      body: response,
+    };
   };
 
 export function createUsersRouter(
@@ -225,11 +189,12 @@ export function createUsersRouter(
     "/:userId/recovery-link",
     hasPermissions(["users::update"]),
     accountLimiter("generateRecoveryLink", "recoveryLinkPerAccount"),
-    withAccess<{ userId: string }>(
+    withAccess(
       accessGuard,
-      (req) => {
+      "generateRecoveryLink",
+      (req: Request<{ userId: string }>) => {
         const userId = toUserId(req.params.userId);
-        return userId ? { kind: "recovery-link", userId } : null;
+        return userId ? { kind: "recovery-link" as const, userId } : null;
       },
       generateRecoveryLink(userPasswordUseCase),
     ),
@@ -238,11 +203,12 @@ export function createUsersRouter(
   router.put(
     "/:userId/disable",
     hasPermissions(["users::update"]),
-    withAccess<{ userId: string }>(
+    withAccess(
       accessGuard,
-      (req) => {
+      "disableUser",
+      (req: Request<{ userId: string }>) => {
         const userId = toUserId(req.params.userId);
-        return userId ? { kind: "disable-account", userId } : null;
+        return userId ? { kind: "disable-account" as const, userId } : null;
       },
       disableUser(userManagementUseCase),
     ),
@@ -251,11 +217,12 @@ export function createUsersRouter(
   router.put(
     "/:userId/enable",
     hasPermissions(["users::update"]),
-    withAccess<{ userId: string }>(
+    withAccess(
       accessGuard,
-      (req) => {
+      "enableUser",
+      (req: Request<{ userId: string }>) => {
         const userId = toUserId(req.params.userId);
-        return userId ? { kind: "enable-account", userId } : null;
+        return userId ? { kind: "enable-account" as const, userId } : null;
       },
       enableUser(userManagementUseCase),
     ),
@@ -264,11 +231,12 @@ export function createUsersRouter(
   router.delete(
     "/:userId",
     hasPermissions(["users::delete"]),
-    withAccess<{ userId: string }>(
+    withAccess(
       accessGuard,
-      (req) => {
+      "deleteUser",
+      (req: Request<{ userId: string }>) => {
         const userId = toUserId(req.params.userId);
-        return userId ? { kind: "delete-account", userId } : null;
+        return userId ? { kind: "delete-account" as const, userId } : null;
       },
       deleteUser(userManagementUseCase),
     ),

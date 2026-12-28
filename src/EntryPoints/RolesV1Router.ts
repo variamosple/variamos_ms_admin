@@ -1,10 +1,5 @@
 import { hasPermissions } from "@variamosple/variamos-security";
-import {
-  type Request,
-  type RequestHandler,
-  type Response,
-  Router,
-} from "express";
+import { type Request, type RequestHandler, Router } from "express";
 import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
@@ -22,7 +17,11 @@ import { pageOf, sendInvalidPage } from "./pagination.js";
 import { queryText } from "./queryText.js";
 import { ROLE_PERMISSIONS_V1_ROUTE } from "./RolePermissionsV1Router.js";
 import { checkedBody, validBody } from "./requestBody.js";
-import { type AccessGuard, withAccess } from "./requireAccess.js";
+import {
+  type AccessGuard,
+  type AccessResult,
+  withAccess,
+} from "./requireAccess.js";
 import { refuseId, toId } from "./routeIds.js";
 
 export const ROLES_V1_ROUTE = "/v1/roles";
@@ -104,26 +103,20 @@ const deleteRole =
   (roleManagementUseCase: RoleManagementUseCase) =>
   async (
     req: Request<{ roleId: string }>,
-    res: Response,
-  ): Promise<(() => void) | undefined> => {
+    check: { kind: "delete-role"; roleId: number },
+  ): Promise<AccessResult> => {
     const transactionId = "deleteRole";
-    const roleId = toId(req.params.roleId);
-    if (roleId === null) return () => refuseId(res, transactionId, "roleId");
-    try {
-      const request = new RequestModel<string>(
-        transactionId,
-        String(roleId),
-        actorOf(req),
-      );
-      const response = await roleManagementUseCase.deleteRole(request);
+    const request = new RequestModel<string>(
+      transactionId,
+      String(check.roleId),
+      actorOf(req),
+    );
+    const response = await roleManagementUseCase.deleteRole(request);
 
-      const status = mapDomainErrorToHttpStatus(response.errorCode);
-      return () => {
-        res.status(status).json(response);
-      };
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
-    }
+    return {
+      status: mapDomainErrorToHttpStatus(response.errorCode),
+      body: response,
+    };
   };
 
 const queryRoleById =
@@ -147,56 +140,40 @@ const updateRole =
   (roleManagementUseCase: RoleManagementUseCase) =>
   async (
     req: Request<{ roleId: string }>,
-    res: Response,
-  ): Promise<(() => void) | undefined> => {
+    check: { kind: "update-role"; roleId: number },
+  ): Promise<AccessResult> => {
     const transactionId = "updateRole";
-    const roleId = toId(req.params.roleId);
-    if (roleId === null) return () => refuseId(res, transactionId, "roleId");
     const { name } = checkedBody(nameBody, req);
-    try {
-      if (!name) {
-        return () => {
-          res
-            .status(HttpStatusCodes.BAD_REQUEST)
-            .json(
-              new ResponseModel<void>(transactionId).withError(
-                DomainErrorCodes.INVALID_INPUT,
-                "name is required.",
-              ),
-            );
-        };
-      }
-
-      let permission: Role;
-      try {
-        permission = new Role(roleId, name);
-      } catch (error) {
-        return () => {
-          res
-            .status(HttpStatusCodes.BAD_REQUEST)
-            .json(
-              new ResponseModel<void>(transactionId).withError(
-                DomainErrorCodes.INVALID_INPUT,
-                errorMessage(error),
-              ),
-            );
-        };
-      }
-
-      const request = new RequestModel<Role>(
-        transactionId,
-        permission,
-        actorOf(req),
-      );
-      const response = await roleManagementUseCase.updateRole(request);
-
-      const status = mapDomainErrorToHttpStatus(response.errorCode);
-      return () => {
-        res.status(status).json(response);
+    if (!name) {
+      return {
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: new ResponseModel<void>(transactionId).withError(
+          DomainErrorCodes.INVALID_INPUT,
+          "name is required.",
+        ),
       };
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
     }
+
+    let role: Role;
+    try {
+      role = new Role(check.roleId, name);
+    } catch (error) {
+      return {
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: new ResponseModel<void>(transactionId).withError(
+          DomainErrorCodes.INVALID_INPUT,
+          errorMessage(error),
+        ),
+      };
+    }
+
+    const request = new RequestModel<Role>(transactionId, role, actorOf(req));
+    const response = await roleManagementUseCase.updateRole(request);
+
+    return {
+      status: mapDomainErrorToHttpStatus(response.errorCode),
+      body: response,
+    };
   };
 
 export function createRolesRouter(
@@ -223,11 +200,12 @@ export function createRolesRouter(
   rolesV1Router.delete(
     "/:roleId",
     hasPermissions(["roles::delete"]),
-    withAccess<{ roleId: string }>(
+    withAccess(
       accessGuard,
-      (req) => {
+      "deleteRole",
+      (req: Request<{ roleId: string }>) => {
         const roleId = toId(req.params.roleId);
-        return roleId ? { kind: "delete-role", roleId } : null;
+        return roleId ? { kind: "delete-role" as const, roleId } : null;
       },
       deleteRole(roleManagementUseCase),
     ),
@@ -243,11 +221,12 @@ export function createRolesRouter(
     "/:roleId",
     hasPermissions(["roles::update"]),
     validBody(nameBody, "updateRole"),
-    withAccess<{ roleId: string }>(
+    withAccess(
       accessGuard,
-      (req) => {
+      "updateRole",
+      (req: Request<{ roleId: string }>) => {
         const roleId = toId(req.params.roleId);
-        return roleId ? { kind: "update-role", roleId } : null;
+        return roleId ? { kind: "update-role" as const, roleId } : null;
       },
       updateRole(roleManagementUseCase),
     ),

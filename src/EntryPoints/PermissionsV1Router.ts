@@ -5,7 +5,10 @@ import {
   type Response,
   Router,
 } from "express";
+import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
+import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
+import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import { Permission } from "#src/Domain/Permission/Entity/Permission.js";
 import { PermissionFilter } from "#src/Domain/Permission/Entity/PermissionFilter.js";
@@ -17,7 +20,11 @@ import { sendError } from "./errorResponse.js";
 import { pageOf, sendInvalidPage } from "./pagination.js";
 import { queryText } from "./queryText.js";
 import { checkedBody, validBody } from "./requestBody.js";
-import { type AccessGuard, withAccess } from "./requireAccess.js";
+import {
+  type AccessGuard,
+  type AccessResult,
+  withAccess,
+} from "./requireAccess.js";
 import { refuseId, refuseInput, toId } from "./routeIds.js";
 
 export const PERMISSIONS_V1_ROUTE = "/v1/permissions";
@@ -98,28 +105,20 @@ const deletePermission =
   (permissionUseCase: PermissionUseCase) =>
   async (
     req: Request<{ permissionId: string }>,
-    res: Response,
-  ): Promise<(() => void) | undefined> => {
+    check: { kind: "delete-permission"; permissionId: number },
+  ): Promise<AccessResult> => {
     const transactionId = "deletePermission";
-    const permissionId = toId(req.params.permissionId);
-    if (permissionId === null) {
-      return () => refuseId(res, transactionId, "permissionId");
-    }
-    try {
-      const request = new RequestModel<number>(
-        transactionId,
-        permissionId,
-        actorOf(req),
-      );
-      const response = await permissionUseCase.deletePermission(request);
+    const request = new RequestModel<number>(
+      transactionId,
+      check.permissionId,
+      actorOf(req),
+    );
+    const response = await permissionUseCase.deletePermission(request);
 
-      const status = mapDomainErrorToHttpStatus(response.errorCode);
-      return () => {
-        res.status(status).json(response);
-      };
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
-    }
+    return {
+      status: mapDomainErrorToHttpStatus(response.errorCode),
+      body: response,
+    };
   };
 
 const queryPermissionById =
@@ -145,40 +144,44 @@ const updatePermission =
   (permissionUseCase: PermissionUseCase) =>
   async (
     req: Request<{ permissionId: string }>,
-    res: Response,
-  ): Promise<(() => void) | undefined> => {
+    check: { kind: "update-permission"; permissionId: number },
+  ): Promise<AccessResult> => {
     const transactionId = "updatePermission";
-    const permissionId = toId(req.params.permissionId);
-    if (permissionId === null) {
-      return () => refuseId(res, transactionId, "permissionId");
-    }
     const { name } = checkedBody(nameBody, req);
-    try {
-      if (!name) {
-        return () => refuseInput(res, transactionId, "name is required.");
-      }
-
-      let permission: Permission;
-      try {
-        permission = new Permission(permissionId, name);
-      } catch (error) {
-        return () => refuseInput(res, transactionId, errorMessage(error));
-      }
-
-      const request = new RequestModel<Permission>(
-        transactionId,
-        permission,
-        actorOf(req),
-      );
-      const response = await permissionUseCase.updatePermission(request);
-
-      const status = mapDomainErrorToHttpStatus(response.errorCode);
-      return () => {
-        res.status(status).json(response);
+    if (!name) {
+      return {
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: new ResponseModel<void>(transactionId).withError(
+          DomainErrorCodes.INVALID_INPUT,
+          "name is required.",
+        ),
       };
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
     }
+
+    let permission: Permission;
+    try {
+      permission = new Permission(check.permissionId, name);
+    } catch (error) {
+      return {
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: new ResponseModel<void>(transactionId).withError(
+          DomainErrorCodes.INVALID_INPUT,
+          errorMessage(error),
+        ),
+      };
+    }
+
+    const request = new RequestModel<Permission>(
+      transactionId,
+      permission,
+      actorOf(req),
+    );
+    const response = await permissionUseCase.updatePermission(request);
+
+    return {
+      status: mapDomainErrorToHttpStatus(response.errorCode),
+      body: response,
+    };
   };
 
 export function createPermissionsRouter(
@@ -203,12 +206,13 @@ export function createPermissionsRouter(
   permissionsV1Router.delete(
     "/:permissionId",
     hasPermissions(["permissions::delete"]),
-    withAccess<{ permissionId: string }>(
+    withAccess(
       accessGuard,
-      (req) => {
+      "deletePermission",
+      (req: Request<{ permissionId: string }>) => {
         const permissionId = toId(req.params.permissionId);
         return permissionId
-          ? { kind: "delete-permission", permissionId }
+          ? { kind: "delete-permission" as const, permissionId }
           : null;
       },
       deletePermission(permissionUseCase),
@@ -225,12 +229,13 @@ export function createPermissionsRouter(
     "/:permissionId",
     hasPermissions(["permissions::update"]),
     validBody(nameBody, "updatePermission"),
-    withAccess<{ permissionId: string }>(
+    withAccess(
       accessGuard,
-      (req) => {
+      "updatePermission",
+      (req: Request<{ permissionId: string }>) => {
         const permissionId = toId(req.params.permissionId);
         return permissionId
-          ? { kind: "update-permission", permissionId }
+          ? { kind: "update-permission" as const, permissionId }
           : null;
       },
       updatePermission(permissionUseCase),

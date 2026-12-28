@@ -1,10 +1,5 @@
 import { hasPermissions } from "@variamosple/variamos-security";
-import {
-  type Request,
-  type RequestHandler,
-  type Response,
-  Router,
-} from "express";
+import { type Request, type RequestHandler, Router } from "express";
 import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import type { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
@@ -17,7 +12,11 @@ import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import { pageOf, sendInvalidPage } from "./pagination.js";
 import { checkedBody, validBody } from "./requestBody.js";
-import { type AccessGuard, withAccess } from "./requireAccess.js";
+import {
+  type AccessGuard,
+  type AccessResult,
+  withAccess,
+} from "./requireAccess.js";
 import { refuseId, toId, toUserId } from "./routeIds.js";
 
 export const USER_ROLES_V1_ROUTE = "/:userId/roles";
@@ -74,63 +73,45 @@ const createUserRole =
   (userRoleUseCase: UserRoleUseCase) =>
   async (
     req: Request<{ userId: string }>,
-    res: Response,
-  ): Promise<(() => void) | undefined> => {
+    check: { kind: "assign-role"; userId: string; roleId: number },
+  ): Promise<AccessResult> => {
     const transactionId = "createUserRole";
-    const userId = toUserId(req.params.userId);
-    const roleId = toId(checkedBody(userRoleBody, req).roleId);
-    if (userId === null) return () => refuseId(res, transactionId, "userId");
-    if (roleId === null) return () => refuseId(res, transactionId, "roleId");
-    try {
-      const userRole: UserRole = new UserRole(userId, roleId);
+    const userRole: UserRole = new UserRole(check.userId, check.roleId);
 
-      const request = new RequestModel<UserRole>(
-        transactionId,
-        userRole,
-        actorOf(req),
-      );
-      const response = await userRoleUseCase.createUserRole(request);
+    const request = new RequestModel<UserRole>(
+      transactionId,
+      userRole,
+      actorOf(req),
+    );
+    const response = await userRoleUseCase.createUserRole(request);
 
-      // If success, default status maps to CREATED (201) in errorMapper default config if not error
-      const status = response.errorCode
-        ? mapDomainErrorToHttpStatus(response.errorCode)
-        : HttpStatusCodes.CREATED;
-      return () => {
-        res.status(status).json(response);
-      };
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
-    }
+    // If success, default status maps to CREATED (201) in errorMapper default config if not error
+    const status = response.errorCode
+      ? mapDomainErrorToHttpStatus(response.errorCode)
+      : HttpStatusCodes.CREATED;
+    return { status, body: response };
   };
 
 const deleteUserRole =
   (userRoleUseCase: UserRoleUseCase) =>
   async (
     req: Request<{ userId: string; roleId: string }>,
-    res: Response,
-  ): Promise<(() => void) | undefined> => {
+    check: { kind: "remove-role"; userId: string; roleId: number },
+  ): Promise<AccessResult> => {
     const transactionId = "deleteUserRole";
-    const userId = toUserId(req.params.userId);
-    const roleId = toId(req.params.roleId);
-    if (userId === null) return () => refuseId(res, transactionId, "userId");
-    if (roleId === null) return () => refuseId(res, transactionId, "roleId");
-    try {
-      const userRole: UserRole = new UserRole(userId, roleId);
+    const userRole: UserRole = new UserRole(check.userId, check.roleId);
 
-      const request = new RequestModel<UserRole>(
-        transactionId,
-        userRole,
-        actorOf(req),
-      );
-      const response = await userRoleUseCase.deleteUserRole(request);
+    const request = new RequestModel<UserRole>(
+      transactionId,
+      userRole,
+      actorOf(req),
+    );
+    const response = await userRoleUseCase.deleteUserRole(request);
 
-      const status = mapDomainErrorToHttpStatus(response.errorCode);
-      return () => {
-        res.status(status).json(response);
-      };
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
-    }
+    return {
+      status: mapDomainErrorToHttpStatus(response.errorCode),
+      body: response,
+    };
   };
 
 export function createUserRolesRouter(
@@ -155,13 +136,14 @@ export function createUserRolesRouter(
     "/",
     hasPermissions(["roles::assign"]),
     validBody(userRoleBody, "createUserRole"),
-    withAccess<{ userId: string }>(
+    withAccess(
       accessGuard,
-      (req) => {
+      "createUserRole",
+      (req: Request<{ userId: string }>) => {
         const roleId = toId(checkedBody(userRoleBody, req).roleId);
         const userId = toUserId(req.params.userId);
         return userId && roleId
-          ? { kind: "assign-role", userId, roleId }
+          ? { kind: "assign-role" as const, userId, roleId }
           : null;
       },
       createUserRole(userRoleUseCase),
@@ -171,13 +153,14 @@ export function createUserRolesRouter(
   router.delete(
     "/:roleId",
     hasPermissions(["roles::assign"]),
-    withAccess<{ userId: string; roleId: string }>(
+    withAccess(
       accessGuard,
-      (req) => {
+      "deleteUserRole",
+      (req: Request<{ userId: string; roleId: string }>) => {
         const roleId = toId(req.params.roleId);
         const userId = toUserId(req.params.userId);
         return userId && roleId
-          ? { kind: "remove-role", userId, roleId }
+          ? { kind: "remove-role" as const, userId, roleId }
           : null;
       },
       deleteUserRole(userRoleUseCase),

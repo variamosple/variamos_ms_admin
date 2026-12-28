@@ -1,5 +1,5 @@
 import { hasPermissions } from "@variamosple/variamos-security";
-import { type Request, type Response, Router } from "express";
+import { type Request, Router } from "express";
 import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import {
   announcementOf,
@@ -26,7 +26,11 @@ import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import { queryText } from "./queryText.js";
 import { checkedBody, validBody } from "./requestBody.js";
-import { type AccessGuard, withAccess } from "./requireAccess.js";
+import {
+  type AccessGuard,
+  type AccessResult,
+  withAccess,
+} from "./requireAccess.js";
 
 export const CONFIGURATION_V1_ROUTE = "/v1/configurations";
 
@@ -87,95 +91,82 @@ const toConfigurationResponse = (
 /** POST /v1/configurations: a new setting, 201 with it (EV-18 lot C.3). */
 const createConfigurationHandler =
   (configurationUseCase: ConfigurationUseCase) =>
-  async (req: Request, res: Response): Promise<(() => void) | undefined> => {
+  async (req: Request): Promise<AccessResult> => {
     const transactionId = "createConfiguration";
     const body = checkedBody(configurationCreateBody, req);
 
-    try {
-      const useCaseResponse = await configurationUseCase.createConfiguration(
-        new RequestModel(transactionId, {
-          key: body.key,
-          value: body.value,
-          type: body.type,
-          category: body.category,
-          isSecret: body.isSecret ?? false,
-          environmentScope: body.environmentScope ?? "all",
-          // The service that reads it until another one does
-          targetServices: body.targetServices?.length
-            ? body.targetServices
-            : [DEFAULT_TARGET_SERVICE],
-          description: body.description,
-          operatorId: req.user?.id || "system",
-        }),
-      );
+    const useCaseResponse = await configurationUseCase.createConfiguration(
+      new RequestModel(transactionId, {
+        key: body.key,
+        value: body.value,
+        type: body.type,
+        category: body.category,
+        isSecret: body.isSecret ?? false,
+        environmentScope: body.environmentScope ?? "all",
+        // The service that reads it until another one does
+        targetServices: body.targetServices?.length
+          ? body.targetServices
+          : [DEFAULT_TARGET_SERVICE],
+        description: body.description,
+        operatorId: req.user?.id || "system",
+      }),
+    );
 
-      const response = new ResponseModel<ConfigurationResponseDto>(
-        useCaseResponse.transactionId,
-        {
-          errorCode: useCaseResponse.errorCode,
-          message: useCaseResponse.message,
-        },
-      );
-      if (useCaseResponse.data) {
-        response.data = toConfigurationResponse(useCaseResponse.data);
-      }
-
-      const status = response.errorCode
-        ? mapDomainErrorToHttpStatus(response.errorCode)
-        : HttpStatusCodes.CREATED;
-      return () => {
-        res.status(status).json(response);
-      };
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
+    const response = new ResponseModel<ConfigurationResponseDto>(
+      useCaseResponse.transactionId,
+      {
+        errorCode: useCaseResponse.errorCode,
+        message: useCaseResponse.message,
+      },
+    );
+    if (useCaseResponse.data) {
+      response.data = toConfigurationResponse(useCaseResponse.data);
     }
+
+    const status = response.errorCode
+      ? mapDomainErrorToHttpStatus(response.errorCode)
+      : HttpStatusCodes.CREATED;
+    return { status, body: response };
   };
 
 /** PUT /v1/configurations/:key: updates a configuration value. */
 const updateConfigurationHandler =
   (configurationUseCase: ConfigurationUseCase) =>
-  async (
-    req: Request<{ key: string }>,
-    res: Response,
-  ): Promise<(() => void) | undefined> => {
+  async (req: Request<{ key: string }>): Promise<AccessResult> => {
     const transactionId = "updateConfiguration";
     const key = req.params.key;
     // A client-sent MFA flag is ignored: the proof must come from the
     // server; until it exists, MFA-protected keys stay locked.
     const { value } = checkedBody(configurationUpdateBody, req);
 
-    try {
-      const operatorId = req.user?.id || "system";
+    const operatorId = req.user?.id || "system";
 
-      const request = new RequestModel(transactionId, {
-        key,
-        value,
-        operatorId,
-      });
+    const request = new RequestModel(transactionId, {
+      key,
+      value,
+      operatorId,
+    });
 
-      const useCaseResponse =
-        await configurationUseCase.updateConfiguration(request);
+    const useCaseResponse =
+      await configurationUseCase.updateConfiguration(request);
 
-      const response = new ResponseModel<ConfigurationResponseDto>(
-        useCaseResponse.transactionId,
-        {
-          errorCode: useCaseResponse.errorCode,
-          message: useCaseResponse.message,
-          totalCount: useCaseResponse.totalCount,
-        },
-      );
+    const response = new ResponseModel<ConfigurationResponseDto>(
+      useCaseResponse.transactionId,
+      {
+        errorCode: useCaseResponse.errorCode,
+        message: useCaseResponse.message,
+        totalCount: useCaseResponse.totalCount,
+      },
+    );
 
-      if (useCaseResponse.data) {
-        response.data = toConfigurationResponse(useCaseResponse.data);
-      }
-
-      const status = mapDomainErrorToHttpStatus(response.errorCode);
-      return () => {
-        res.status(status).json(response);
-      };
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
+    if (useCaseResponse.data) {
+      response.data = toConfigurationResponse(useCaseResponse.data);
     }
+
+    return {
+      status: mapDomainErrorToHttpStatus(response.errorCode),
+      body: response,
+    };
   };
 
 /** What every page may know before signing in (EV-87 lot 2). */
@@ -427,6 +418,7 @@ export function createConfigurationRouter(
     validBody(configurationCreateBody, "createConfiguration"),
     withAccess(
       accessGuard,
+      "createConfiguration",
       (req) => settingCheck(req.body?.key),
       createConfigurationHandler(configurationUseCase),
     ),
@@ -437,9 +429,10 @@ export function createConfigurationRouter(
     "/:key",
     hasPermissions(["configurations::update"]),
     validBody(configurationUpdateBody, "updateConfiguration"),
-    withAccess<{ key: string }>(
+    withAccess(
       accessGuard,
-      (req) => settingCheck(req.params.key),
+      "updateConfiguration",
+      (req: Request<{ key: string }>) => settingCheck(req.params.key),
       updateConfigurationHandler(configurationUseCase),
     ),
   );

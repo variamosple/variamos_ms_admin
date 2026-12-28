@@ -50,20 +50,24 @@ export function requireAccess(
   };
 }
 
+export interface AccessResult {
+  status: number;
+  body: unknown;
+}
+
 /**
  * Serializes the role hierarchy check together with the mutating handler in
  * one locked transaction, and sends the HTTP response only after the
  * transaction has committed and released its lock.
  */
 export function withAccess<
+  C extends AccessCheck = AccessCheck,
   P extends Record<string, string> = Record<string, string>,
 >(
   guard: AccessGuard,
-  toCheck: (req: Request<P>) => AccessCheck | null,
-  run: (
-    req: Request<P>,
-    res: Response,
-  ) => Promise<(() => void) | undefined> | (() => void) | undefined,
+  transactionId: string,
+  toCheck: (req: Request<P>) => C | null,
+  run: (req: Request<P>, check: C) => Promise<AccessResult> | AccessResult,
 ): RequestHandler<P> {
   return async (req: Request<P>, res: Response) => {
     const check = toCheck(req);
@@ -71,28 +75,23 @@ export function withAccess<
       refuseInput(res, "authorizeAccess", "An id of the request is not valid.");
       return;
     }
-    const execute = async (): Promise<(() => void) | undefined> => {
+    const execute = async (): Promise<AccessResult> => {
       const decision = await guard.authorize(actorOf(req), check);
       if (decision.errorCode) {
-        return () => {
-          res
-            .status(mapDomainErrorToHttpStatus(decision.errorCode))
-            .json(decision);
+        return {
+          status: mapDomainErrorToHttpStatus(decision.errorCode),
+          body: decision,
         };
       }
-      return await run(req, res);
+      return await run(req, check);
     };
     try {
-      const respond = guard.runSerialized
+      const result = guard.runSerialized
         ? await guard.runSerialized(execute)
         : await execute();
-      if (!res.headersSent) {
-        respond?.();
-      }
+      res.status(result.status).json(result.body);
     } catch (error) {
-      if (!res.headersSent) {
-        sendError(res, error, "authorizeAccess");
-      }
+      sendError(res, error, transactionId);
     }
   };
 }

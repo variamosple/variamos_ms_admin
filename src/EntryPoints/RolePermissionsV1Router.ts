@@ -1,10 +1,5 @@
 import { hasPermissions } from "@variamosple/variamos-security";
-import {
-  type Request,
-  type RequestHandler,
-  type Response,
-  Router,
-} from "express";
+import { type Request, type RequestHandler, Router } from "express";
 import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { RolePermission } from "#src/Domain/Role/Entity/RolePermission.js";
@@ -16,7 +11,11 @@ import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import { pageOf, sendInvalidPage } from "./pagination.js";
 import { checkedBody, validBody } from "./requestBody.js";
-import { type AccessGuard, withAccess } from "./requireAccess.js";
+import {
+  type AccessGuard,
+  type AccessResult,
+  withAccess,
+} from "./requireAccess.js";
 import { refuseId, toId } from "./routeIds.js";
 
 export const ROLE_PERMISSIONS_V1_ROUTE = "/:roleId/permissions";
@@ -61,76 +60,50 @@ const createRolePermission =
   (rolePermissionUseCase: RolePermissionUseCase) =>
   async (
     req: Request<{ roleId: string }>,
-    res: Response,
-  ): Promise<(() => void) | undefined> => {
+    check: { kind: "add-permission"; roleId: number; permissionId: number },
+  ): Promise<AccessResult> => {
     const transactionId = "createRolePermission";
-    const roleId = toId(req.params.roleId);
-    const permissionId = toId(
-      checkedBody(rolePermissionBody, req).permissionId,
+    const rolePermission: RolePermission = new RolePermission(
+      check.roleId,
+      check.permissionId,
     );
-    if (roleId === null) return () => refuseId(res, transactionId, "roleId");
-    if (permissionId === null) {
-      return () => refuseId(res, transactionId, "permissionId");
-    }
-    try {
-      const rolePermission: RolePermission = new RolePermission(
-        roleId,
-        permissionId,
-      );
 
-      const request = new RequestModel<RolePermission>(
-        transactionId,
-        rolePermission,
-        actorOf(req),
-      );
-      const response =
-        await rolePermissionUseCase.createRolePermission(request);
+    const request = new RequestModel<RolePermission>(
+      transactionId,
+      rolePermission,
+      actorOf(req),
+    );
+    const response = await rolePermissionUseCase.createRolePermission(request);
 
-      const status = response.errorCode
-        ? mapDomainErrorToHttpStatus(response.errorCode)
-        : HttpStatusCodes.CREATED;
-      return () => {
-        res.status(status).json(response);
-      };
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
-    }
+    const status = response.errorCode
+      ? mapDomainErrorToHttpStatus(response.errorCode)
+      : HttpStatusCodes.CREATED;
+    return { status, body: response };
   };
 
 const deleteRolePermission =
   (rolePermissionUseCase: RolePermissionUseCase) =>
   async (
     req: Request<{ roleId: string; permissionId: string }>,
-    res: Response,
-  ): Promise<(() => void) | undefined> => {
+    check: { kind: "remove-permission"; roleId: number; permissionId: number },
+  ): Promise<AccessResult> => {
     const transactionId = "deleteRolePermission";
-    const roleId = toId(req.params.roleId);
-    const permissionId = toId(req.params.permissionId);
-    if (roleId === null) return () => refuseId(res, transactionId, "roleId");
-    if (permissionId === null) {
-      return () => refuseId(res, transactionId, "permissionId");
-    }
-    try {
-      const rolePermission: RolePermission = new RolePermission(
-        roleId,
-        permissionId,
-      );
+    const rolePermission: RolePermission = new RolePermission(
+      check.roleId,
+      check.permissionId,
+    );
 
-      const request = new RequestModel<RolePermission>(
-        transactionId,
-        rolePermission,
-        actorOf(req),
-      );
-      const response =
-        await rolePermissionUseCase.deleteRolePermission(request);
+    const request = new RequestModel<RolePermission>(
+      transactionId,
+      rolePermission,
+      actorOf(req),
+    );
+    const response = await rolePermissionUseCase.deleteRolePermission(request);
 
-      const status = mapDomainErrorToHttpStatus(response.errorCode);
-      return () => {
-        res.status(status).json(response);
-      };
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
-    }
+    return {
+      status: mapDomainErrorToHttpStatus(response.errorCode),
+      body: response,
+    };
   };
 
 export function createRolePermissionsRouter(
@@ -149,15 +122,16 @@ export function createRolePermissionsRouter(
     "/",
     hasPermissions(["roles::update"]),
     validBody(rolePermissionBody, "createRolePermission"),
-    withAccess<{ roleId: string }>(
+    withAccess(
       accessGuard,
-      (req) => {
+      "createRolePermission",
+      (req: Request<{ roleId: string }>) => {
         const roleId = toId(req.params.roleId);
         const permissionId = toId(
           checkedBody(rolePermissionBody, req).permissionId,
         );
         return roleId && permissionId
-          ? { kind: "add-permission", roleId, permissionId }
+          ? { kind: "add-permission" as const, roleId, permissionId }
           : null;
       },
       createRolePermission(rolePermissionUseCase),
@@ -167,13 +141,14 @@ export function createRolePermissionsRouter(
   rolePermissionsV1Router.delete(
     "/:permissionId",
     hasPermissions(["roles::update"]),
-    withAccess<{ roleId: string; permissionId: string }>(
+    withAccess(
       accessGuard,
-      (req) => {
+      "deleteRolePermission",
+      (req: Request<{ roleId: string; permissionId: string }>) => {
         const roleId = toId(req.params.roleId);
         const permissionId = toId(req.params.permissionId);
         return roleId && permissionId
-          ? { kind: "remove-permission", roleId, permissionId }
+          ? { kind: "remove-permission" as const, roleId, permissionId }
           : null;
       },
       deleteRolePermission(rolePermissionUseCase),

@@ -22,8 +22,12 @@ import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { scheduledChangeBody } from "./adminRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
-import { readBody } from "./requestBody.js";
-import { type AccessGuard, withAccess } from "./requireAccess.js";
+import { checkedBody, validBody } from "./requestBody.js";
+import {
+  type AccessGuard,
+  type AccessResult,
+  withAccess,
+} from "./requireAccess.js";
 import { toId } from "./routeIds.js";
 
 export const SCHEDULED_CHANGES_V1_ROUTE =
@@ -71,11 +75,10 @@ const planned = (change: ScheduledConfigurationChange) =>
 
 const operatorOf = (req: Request) => req.user?.id || "system";
 
-const send = (
-  res: Response,
+const asResult = (
   response: ResponseModel<ScheduledConfigurationChange>,
   toDto: (change: ScheduledConfigurationChange) => ScheduledChangeResponseDto,
-) => {
+): AccessResult => {
   const answer = new ResponseModel<ScheduledChangeResponseDto>(
     response.transactionId,
     {
@@ -84,7 +87,10 @@ const send = (
     },
   );
   if (response.data) answer.data = toDto(response.data);
-  res.status(mapDomainErrorToHttpStatus(answer.errorCode)).json(answer);
+  return {
+    status: mapDomainErrorToHttpStatus(answer.errorCode),
+    body: answer,
+  };
 };
 
 const badId = (res: Response, transactionId: string) =>
@@ -113,79 +119,56 @@ const plannedChangeCheck = (req: Request<{ id: string }>) => {
 
 const scheduleChangeHandler =
   (useCase: ScheduledConfigurationChangeUseCase) =>
-  async (req: Request, res: Response): Promise<(() => void) | undefined> => {
+  async (req: Request): Promise<AccessResult> => {
     const transactionId = "scheduleConfigurationChange";
-    const body = readBody(scheduledChangeBody, req, res, transactionId);
-    if (!body) return undefined;
-    try {
-      const response = await useCase.schedule(
-        new RequestModel(transactionId, {
-          key: body.key ?? "",
-          value: body.value,
-          dueAt: body.dueAt ?? "",
-          operatorId: operatorOf(req),
-        }),
-      );
-      return () => send(res, response, planned);
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
-    }
+    const body = checkedBody(scheduledChangeBody, req);
+    const response = await useCase.schedule(
+      new RequestModel(transactionId, {
+        key: body.key ?? "",
+        value: body.value,
+        dueAt: body.dueAt ?? "",
+        operatorId: operatorOf(req),
+      }),
+    );
+    return asResult(response, planned);
   };
 
 const rescheduleChangeHandler =
   (useCase: ScheduledConfigurationChangeUseCase) =>
   async (
     req: Request<{ id: string }>,
-    res: Response,
-  ): Promise<(() => void) | undefined> => {
+    check: { kind: "change-scheduled-setting"; changeId: number },
+  ): Promise<AccessResult> => {
     const transactionId = "rescheduleConfigurationChange";
-    const id = toId(req.params.id);
-    if (id === null) {
-      return () => badId(res, transactionId);
-    }
-    const body = readBody(scheduledChangeBody, req, res, transactionId);
-    if (!body) return undefined;
-    try {
-      const response = await useCase.reschedule(
-        new RequestModel(transactionId, {
-          id,
-          value: body.value,
-          dueAt: body.dueAt ?? "",
-          operatorId: operatorOf(req),
-        }),
-      );
-      return () => send(res, response, planned);
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
-    }
+    const body = checkedBody(scheduledChangeBody, req);
+    const response = await useCase.reschedule(
+      new RequestModel(transactionId, {
+        id: check.changeId,
+        value: body.value,
+        dueAt: body.dueAt ?? "",
+        operatorId: operatorOf(req),
+      }),
+    );
+    return asResult(response, planned);
   };
 
 const cancelChangeHandler =
   (useCase: ScheduledConfigurationChangeUseCase) =>
   async (
     req: Request<{ id: string }>,
-    res: Response,
-  ): Promise<(() => void) | undefined> => {
+    check: { kind: "change-scheduled-setting"; changeId: number },
+  ): Promise<AccessResult> => {
     const transactionId = "cancelConfigurationChange";
-    const id = toId(req.params.id);
-    if (id === null) {
-      return () => badId(res, transactionId);
-    }
-    try {
-      const response = await useCase.cancel(
-        new RequestModel(transactionId, {
-          id,
-          operatorId: operatorOf(req),
-        }),
-      );
-      // The correction of an announcement users may have received
-      return () =>
-        send(res, response, (change) =>
-          toResponse(change, cancellationOf(change.key, change.dueAt)),
-        );
-    } catch (error) {
-      return () => sendError(res, error, transactionId);
-    }
+    const response = await useCase.cancel(
+      new RequestModel(transactionId, {
+        id: check.changeId,
+        operatorId: operatorOf(req),
+      }),
+    );
+    // The correction of an announcement users may have received
+    return asResult(response, (change) =>
+      toResponse(change, cancellationOf(change.key, change.dueAt)),
+    );
   };
 
 /**
@@ -218,10 +201,12 @@ export function createScheduledConfigurationChangeRouter(
   router.post(
     "/",
     hasPermissions(["configurations::update"]),
+    validBody(scheduledChangeBody, "scheduleConfigurationChange"),
     withAccess(
       accessGuard,
+      "scheduleConfigurationChange",
       (req) => ({
-        kind: "change-setting",
+        kind: "change-setting" as const,
         key: String(req.body?.key ?? ""),
       }),
       scheduleChangeHandler(useCase),
@@ -232,8 +217,10 @@ export function createScheduledConfigurationChangeRouter(
     "/:id",
     hasPermissions(["configurations::update"]),
     guardPlannedId("rescheduleConfigurationChange"),
-    withAccess<{ id: string }>(
+    validBody(scheduledChangeBody, "rescheduleConfigurationChange"),
+    withAccess(
       accessGuard,
+      "rescheduleConfigurationChange",
       plannedChangeCheck,
       rescheduleChangeHandler(useCase),
     ),
@@ -243,8 +230,9 @@ export function createScheduledConfigurationChangeRouter(
     "/:id/cancel",
     hasPermissions(["configurations::update"]),
     guardPlannedId("cancelConfigurationChange"),
-    withAccess<{ id: string }>(
+    withAccess(
       accessGuard,
+      "cancelConfigurationChange",
       plannedChangeCheck,
       cancelChangeHandler(useCase),
     ),
