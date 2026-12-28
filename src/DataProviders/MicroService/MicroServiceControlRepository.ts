@@ -40,6 +40,8 @@ export class MicroServiceControlRepositoryImpl
   implements IMicroServiceControlRepository
 {
   private dockerConnection: Docker;
+  // Separate client without idle request timeout for long-lived follow streams.
+  private dockerStreamConnection: Docker;
   private healthCollector?: {
     triggerHealthChecks: (
       serviceName?: string,
@@ -48,6 +50,8 @@ export class MicroServiceControlRepositoryImpl
 
   public constructor(config: { docker: Docker.DockerOptions }) {
     this.dockerConnection = new Docker(config.docker);
+    const { timeout: _idleTimeout, ...streamOptions } = config.docker;
+    this.dockerStreamConnection = new Docker(streamOptions);
   }
 
   public setHealthCollector(collector: {
@@ -245,7 +249,10 @@ export class MicroServiceControlRepositoryImpl
           `Container not found for service ${request.data}`,
         );
       }
-      response.data = await container.logs({
+      const streamContainer = this.dockerStreamConnection.getContainer(
+        container.id,
+      );
+      response.data = await streamContainer.logs({
         stdout: true,
         stderr: true,
         follow: true,
