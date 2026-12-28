@@ -65,21 +65,21 @@ describe("microservice configurations and secrets", () => {
   it.each([
     [
       "a read-only configuration",
-      { isReadOnly: true },
+      { isSecret: false, isReadOnly: true },
       "new",
       DomainErrorCodes.INVALID_INPUT,
     ],
     [
       "an MFA-protected configuration",
-      { requiresMfa: true },
+      { isSecret: false, requiresMfa: true },
       "new",
       DomainErrorCodes.MFA_REQUIRED,
     ],
     [
-      "the mask as a secret value",
-      {},
-      "********",
-      DomainErrorCodes.INVALID_INPUT,
+      "a secret configuration",
+      { isSecret: true },
+      "new-smtp-password",
+      DomainErrorCodes.FORBIDDEN,
     ],
     [
       "a value of the wrong type",
@@ -103,47 +103,18 @@ describe("microservice configurations and secrets", () => {
     },
   );
 
-  it("updates a secret encrypted, without writing it to the audit log or the response", async () => {
-    const row = configRow();
-    row.update.mockImplementation(async (changes: { value: string }) => {
-      row.value = changes.value;
-    });
+  it("refuses updating a secret key even with an encryption key configured", async () => {
+    const row = configRow({ isSecret: true });
     vi.spyOn(ConfigurationModel, "findOne").mockResolvedValue(row as never);
 
     const response = await repository.updateConfiguration(
       updateRequest("new-smtp-password"),
     );
 
-    expect(response.errorCode).toBeUndefined();
-    const stored = row.update.mock.calls[0]?.[0]?.value;
-    expect(SecretConfigurationValue.isEncrypted(stored)).toBe(true);
-    expect(JSON.stringify(stored)).not.toContain("new-smtp-password");
-    expect(secrets.decrypt("notification.smtp.password", stored)).toBe(
-      "new-smtp-password",
-    );
-    expect(MicroServiceAuditLogModel.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        details: { key: "notification.smtp.password", newValue: "********" },
-      }),
-      { transaction: TRANSACTION },
-    );
-    expect(JSON.stringify(response)).not.toContain("new-smtp-password");
-  });
-
-  it("refuses to write a secret without an encryption key", async () => {
-    repository = new MicroServiceConfigRepositoryImpl({
-      secrets: new SecretConfigurationValue(new AesGcmSecretCipher(null)),
-    });
-    const row = configRow();
-    vi.spyOn(ConfigurationModel, "findOne").mockResolvedValue(row as never);
-
-    const response = await repository.updateConfiguration(
-      updateRequest("new-smtp-password"),
-    );
-
-    expect(response.errorCode).toBe(DomainErrorCodes.UNAVAILABLE);
+    expect(response.errorCode).toBe(DomainErrorCodes.FORBIDDEN);
     expect(row.update).not.toHaveBeenCalled();
     expect(MicroServiceAuditLogModel.create).not.toHaveBeenCalled();
+    expect(JSON.stringify(response)).not.toContain("new-smtp-password");
   });
 
   it("still writes a plain configuration without an encryption key", async () => {
@@ -262,50 +233,22 @@ describe("microservice configurations and secrets", () => {
     expect(MicroServiceAuditLogModel.create).not.toHaveBeenCalled();
   });
 
-  it("refuses, without creating it, a new key the list of settings could not read", async () => {
+  it("refuses creating an unknown key without writing anything", async () => {
     vi.spyOn(ConfigurationModel, "findOne").mockResolvedValue(null);
     const create = vi.spyOn(ConfigurationModel, "create");
 
     const response = await repository.updateConfiguration(
       new RequestModel("tx", {
         serviceName: "vms_projects",
-        key: "LOG_LEVEL",
+        key: "app.log_level",
         value: "debug",
         operatorId: "operator@example.com",
       }),
     );
 
-    expect(response.errorCode).toBe(DomainErrorCodes.INVALID_INPUT);
+    expect(response.errorCode).toBe(DomainErrorCodes.ENTITY_NOT_FOUND);
     expect(create).not.toHaveBeenCalled();
     expect(MicroServiceAuditLogModel.create).not.toHaveBeenCalled();
-  });
-
-  it("creates a new key of the service in the transaction", async () => {
-    vi.spyOn(ConfigurationModel, "findOne").mockResolvedValue(null);
-    const create = vi
-      .spyOn(ConfigurationModel, "create")
-      .mockResolvedValue(
-        configRow({ key: "app.log_level", isSecret: false }) as never,
-      );
-
-    const response = await repository.updateConfiguration(
-      new RequestModel("tx", {
-        serviceName: "vms_projects",
-        key: "app.log_level",
-        value: "debug",
-        operatorId: "operator@example.com",
-      }),
-    );
-
-    expect(response.errorCode).toBeUndefined();
-    expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        key: "app.log_level",
-        category: "env",
-        targetServices: ["vms_projects"],
-      }),
-      { transaction: TRANSACTION },
-    );
   });
 
   it("answers a system error when the transaction fails", async () => {

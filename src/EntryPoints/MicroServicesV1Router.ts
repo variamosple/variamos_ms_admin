@@ -387,6 +387,7 @@ export function createMicroServicesRouter(
   microServicesV1Router.put(
     "/:name/configurations/:key",
     hasPermissions(["micro-services::update"]),
+    hasPermissions(["configurations::update"]),
     validBody(microServiceConfigurationBody, "updateMicroServiceConfiguration"),
     updateMicroServiceConfiguration(microServiceManagementUseCase),
   );

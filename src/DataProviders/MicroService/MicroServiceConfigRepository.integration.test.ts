@@ -127,22 +127,6 @@ describe.skipIf(!url)("MicroServiceConfigRepositoryImpl on PostgreSQL", () => {
          FROM "${SCHEMA}".microservice_audit_logs ORDER BY id`,
     );
 
-  // Sessions of the test database waiting for a lock on the test schema
-  const waiting = async () =>
-    (
-      await select<{ n: number }>(
-        `SELECT count(*)::int AS n FROM pg_stat_activity
-          WHERE wait_event_type = 'Lock' AND query LIKE :schema`,
-        { schema: `%${SCHEMA}%` },
-      )
-    )[0]?.n ?? 0;
-
-  const untilWaiting = async (count: number) => {
-    for (let i = 0; i < 100 && (await waiting()) < count; i++) {
-      await sleep(20);
-    }
-  };
-
   beforeAll(async () => {
     setup = new Sequelize(url as string, { logging: false });
     await setup.query(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
@@ -271,21 +255,15 @@ describe.skipIf(!url)("MicroServiceConfigRepositoryImpl on PostgreSQL", () => {
       ]);
     });
 
-    it("of a new key creates it for this service alone, with the type of its value", async () => {
+    it("refuses creating an unknown key from the microservice route", async () => {
       const response = await update("languages.features", '["a","b"]');
 
-      expect(response.errorCode).toBeUndefined();
-      expect(await stored("languages.features")).toMatchObject({
-        value: ["a", "b"],
-        type: "array",
-        category: "env",
-        target_services: [SERVICE],
-        updated_by: "u-ana",
-      });
-      expect(await auditLines()).toHaveLength(1);
+      expect(response.errorCode).toBe(DomainErrorCodes.ENTITY_NOT_FOUND);
+      expect(await stored("languages.features")).toBeUndefined();
+      expect(await auditLines()).toEqual([]);
     });
 
-    it("is refused, with nothing written, when the key does not apply, is read-only, asks for MFA or does not match its type", async () => {
+    it("is refused, with nothing written, when the key does not apply, is read-only, asks for MFA, is secret or does not match its type", async () => {
       await store({ key: "admin.only", targets: ["variamos_ms_admin"] });
       await store({ key: "languages.fixed", isReadOnly: true });
       await store({ key: "languages.guarded", requiresMfa: true });
@@ -306,39 +284,30 @@ describe.skipIf(!url)("MicroServiceConfigRepositoryImpl on PostgreSQL", () => {
         DomainErrorCodes.MFA_REQUIRED,
         DomainErrorCodes.INVALID_INPUT,
         DomainErrorCodes.FORBIDDEN,
-        DomainErrorCodes.INVALID_INPUT,
+        DomainErrorCodes.ENTITY_NOT_FOUND,
       ]);
       expect(await stored("languages.timeout_ms")).toMatchObject({ value: 10 });
       expect(await stored("security.jwt_ttl")).toBeUndefined();
       expect(await auditLines()).toEqual([]);
     });
 
-    it("of a secret is stored encrypted, never written in clear to the audit log, and refused without a key", async () => {
+    it("refuses updating a secret configuration from the microservice route", async () => {
+      const encrypted = cipher.encrypt("languages.api_key", "old");
       await store({
         key: "languages.api_key",
         type: "string",
         isSecret: true,
-        value: cipher.encrypt("languages.api_key", "old"),
+        value: encrypted,
       });
 
-      const refused = await update(
-        "languages.api_key",
-        "k-456",
-        SERVICE,
-        withoutKey,
-      );
-      const written = await update("languages.api_key", "k-456");
+      const refused = await update("languages.api_key", "k-456");
       const row = await stored("languages.api_key");
 
-      expect(refused.errorCode).toBe(DomainErrorCodes.UNAVAILABLE);
-      expect(written.data?.value).toBe("k-456");
-      expect(JSON.stringify(row?.value)).not.toContain("k-456");
+      expect(refused.errorCode).toBe(DomainErrorCodes.FORBIDDEN);
       expect(cipher.decrypt("languages.api_key", row?.value as never)).toBe(
-        "k-456",
+        "old",
       );
-      expect(await auditLines()).toMatchObject([
-        { details: { key: "languages.api_key", newValue: SECRET_MASK } },
-      ]);
+      expect(await auditLines()).toEqual([]);
     });
 
     it("waits for a change of the same key in progress, then applies after it", async () => {
@@ -370,54 +339,6 @@ describe.skipIf(!url)("MicroServiceConfigRepositoryImpl on PostgreSQL", () => {
 
       expect(response.errorCode).toBeUndefined();
       expect(await stored("languages.timeout_ms")).toMatchObject({ value: 30 });
-    });
-
-    it("of a new key created meanwhile by another change applies to it, without failing", async () => {
-      // Another change creates the key and has not committed yet: the three
-      // changes find no row, then meet the row of the other one
-      let release = () => {};
-      const held = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let created = () => {};
-      const isCreated = new Promise<void>((resolve) => {
-        created = resolve;
-      });
-      const holder = setup.transaction(async (transaction: Transaction) => {
-        await setup.query(
-          `INSERT INTO "${SCHEMA}".configurations
-             (key, value, type, category, target_services, created_at,
-              updated_at)
-           VALUES ('languages.retries', '0', 'number', 'env',
-                   '{${SERVICE}}', now(), now())`,
-          { transaction },
-        );
-        created();
-        await held;
-      });
-      await isCreated;
-      const changes = Promise.all([
-        update("languages.retries", "1"),
-        update("languages.retries", "2"),
-        update("languages.retries", "3"),
-      ]);
-      await untilWaiting(3);
-      release();
-      await holder;
-      const answers = await changes;
-
-      expect(answers.map(({ errorCode }) => errorCode)).toEqual([
-        undefined,
-        undefined,
-        undefined,
-      ]);
-      const rows = await select<{ value: number }>(
-        `SELECT value FROM "${SCHEMA}".configurations
-          WHERE key = 'languages.retries'`,
-      );
-      expect(rows).toHaveLength(1);
-      expect([1, 2, 3]).toContain(rows[0]?.value);
-      expect(await auditLines()).toHaveLength(3);
     });
 
     it("is refused without a service name or a key", async () => {

@@ -42,7 +42,7 @@ const EXPECTED_TYPE_TEXT: Record<
 export type EnvironmentScope = "all" | "production" | "development" | "test";
 
 /** True for a key made of dot-separated lowercase words (category.name). */
-export const isConfigurationKey = (value: string): boolean =>
+const isConfigurationKey = (value: string): boolean =>
   /^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/.test(value);
 
 // Value Object for enforcing configuration key patterns

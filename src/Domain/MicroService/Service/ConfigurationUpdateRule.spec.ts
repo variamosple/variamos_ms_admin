@@ -26,8 +26,12 @@ const update = (key: string, value: string) => ({
 });
 
 describe("refuseConfigurationUpdate", () => {
-  it("allows a new key", () => {
-    expect(refuseConfigurationUpdate(update("a.b", "1"), null)).toBeNull();
+  it("refuses creating an unknown key from a service page", () => {
+    expect(refuseConfigurationUpdate(update("a.b", "1"), null)).toEqual({
+      errorCode: DomainErrorCodes.ENTITY_NOT_FOUND,
+      message:
+        "Configuration 'a.b' does not exist: create new keys on the configuration page.",
+    });
   });
 
   it("allows an ordinary update", () => {
@@ -57,19 +61,17 @@ describe("refuseConfigurationUpdate", () => {
     ).toBe(DomainErrorCodes.MFA_REQUIRED);
   });
 
-  it("refuses the mask as the new value of a secret", () => {
-    expect(
-      refuseConfigurationUpdate(
-        update("a.b", "********"),
-        existing({ isSecret: true }),
-      )?.errorCode,
-    ).toBe(DomainErrorCodes.INVALID_INPUT);
+  it("refuses updating a secret key from a service page", () => {
     expect(
       refuseConfigurationUpdate(
         update("a.b", "new"),
         existing({ isSecret: true }),
       ),
-    ).toBeNull();
+    ).toEqual({
+      errorCode: DomainErrorCodes.FORBIDDEN,
+      message:
+        "Secret configuration 'a.b' can only be changed on the configuration page.",
+    });
   });
 
   it("refuses a value that does not match the key's type", () => {
@@ -153,18 +155,18 @@ describe("refuseConfigurationUpdate keeps a service page to its keys (MET-07)", 
   );
 
   it.each(["LOG_LEVEL", "log_level", "a..b", "a.b."])(
-    "refuses the new key %j, which the list of settings could not read",
+    "refuses the unknown key %j without creating it",
     (key) => {
       expect(refuseConfigurationUpdate(update(key, "debug"), null)).toEqual({
-        errorCode: DomainErrorCodes.INVALID_INPUT,
-        message: `Invalid configuration key '${key}': dot-separated lowercase words (e.g. category.name).`,
+        errorCode: DomainErrorCodes.ENTITY_NOT_FOUND,
+        message: `Configuration '${key}' does not exist: create new keys on the configuration page.`,
       });
     },
   );
 });
 
 describe("refuseConfigurationUpdate on a key the code reads", () => {
-  it("refuses a value the code would not use, existing key or not", () => {
+  it("refuses a value the code would not use on an existing key", () => {
     const key = "monitoring.alerts.failures_before_alert";
     const number = existing({ type: "number", targetServices: ["all"] });
 
@@ -172,9 +174,7 @@ describe("refuseConfigurationUpdate on a key the code reads", () => {
       errorCode: DomainErrorCodes.INVALID_INPUT,
       message: `Configuration '${key}' expects a whole number of failed checks from 2 to 20.`,
     });
-    expect(refuseConfigurationUpdate(update(key, "1"), null)).not.toBeNull();
     expect(refuseConfigurationUpdate(update(key, "3"), number)).toBeNull();
-    expect(refuseConfigurationUpdate(update(key, "3"), null)).toBeNull();
   });
 });
 
