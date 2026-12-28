@@ -140,7 +140,7 @@ export class UserRepositoryImpl implements IUserRepository {
         );
       }
 
-      response.data = await UserModel.findOne({
+      const res = await UserModel.findOne({
         where: { id: data },
         include: [
           {
@@ -148,22 +148,26 @@ export class UserRepositoryImpl implements IUserRepository {
             as: "country",
           },
         ],
-      }).then((res) => {
-        if (!res) return undefined;
-        const state = storedAccountState(res);
-        return User.builder()
-          .setId(res.id)
-          .setUser(res.user)
-          .setName(res.name)
-          .setEmail(res.email)
-          .setCountryCode(res.countryCode)
-          .setCountryName(res.country?.name)
-          .setIsEnabled(state.isEnabled)
-          .setIsDeleted(state.isDeleted)
-          .setCreatedAt(res.createdAt ?? new Date())
-          .setLastLogin(res.lastLogin)
-          .build();
       });
+      if (!res) {
+        return response.withError(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          "User not found.",
+        );
+      }
+      const state = storedAccountState(res);
+      response.data = User.builder()
+        .setId(res.id)
+        .setUser(res.user)
+        .setName(res.name)
+        .setEmail(res.email)
+        .setCountryCode(res.countryCode)
+        .setCountryName(res.country?.name)
+        .setIsEnabled(state.isEnabled)
+        .setIsDeleted(state.isDeleted)
+        .setCreatedAt(res.createdAt ?? new Date())
+        .setLastLogin(res.lastLogin)
+        .build();
     } catch (error) {
       logger.err("Error in queryById:");
       logger.err(error);

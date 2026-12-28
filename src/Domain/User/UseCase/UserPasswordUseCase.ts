@@ -322,7 +322,10 @@ export class UserPasswordUseCase {
         new RequestModel<string>(request.transactionId, userId),
       );
 
-      if (targetUserResponse.errorCode) {
+      if (
+        targetUserResponse.errorCode &&
+        targetUserResponse.errorCode !== DomainErrorCodes.ENTITY_NOT_FOUND
+      ) {
         return response.copyErrorWithPromise(targetUserResponse);
       }
 
