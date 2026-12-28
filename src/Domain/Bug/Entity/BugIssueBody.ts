@@ -16,13 +16,96 @@ const ZERO_WIDTH_SPACE = String.fromCodePoint(0x200b);
 // Code is shown as written and GitHub makes nothing of it: it is kept as is
 const CODE = /```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g;
 
-// [text](address) and ![text](address), read as the text and the address
-const INLINE_LINK = /!?\[([^\]\n]*)\]\(([^)\n]*)\)/g;
+const plainRunEnd = (line: string, start: number): number => {
+  let end = start + 1;
+  while (end < line.length) {
+    const ch = line[end];
+    if (ch === "[" || ch === "]" || ch === "!") return end;
+    end += 1;
+  }
+  return end;
+};
 
-/** One pass over text that is not code; repeated until nothing changes. */
-const neutralizeOnce = (text: string): string =>
-  text
-    .replaceAll(INLINE_LINK, "$1 ($2)")
+interface LineScanState {
+  out: string[];
+  stack: number[];
+  noCloseParen: boolean;
+}
+
+const closeInlineLink = (
+  line: string,
+  index: number,
+  state: LineScanState,
+): number | null => {
+  if (
+    state.stack.length === 0 ||
+    line[index + 1] !== "(" ||
+    state.noCloseParen
+  ) {
+    return null;
+  }
+  const closeParen = line.indexOf(")", index + 2);
+  if (closeParen === -1) {
+    state.noCloseParen = true;
+    return null;
+  }
+  const openIndex = state.stack.pop();
+  if (openIndex !== undefined) {
+    state.out[openIndex] = "";
+  }
+  const target = line.slice(index + 2, closeParen);
+  state.out.push(" (", target, ")");
+  // A literal `]` inside the link target breaks enclosing brackets.
+  if (target.includes("]")) {
+    state.stack.length = 0;
+  }
+  return closeParen + 1;
+};
+
+const unwrapInlineLinksInLine = (line: string): string => {
+  if (!line.includes("[") || !line.includes("](")) return line;
+  const state: LineScanState = { out: [], stack: [], noCloseParen: false };
+  let i = 0;
+
+  while (i < line.length) {
+    const ch = line[i];
+    if (ch === "!" && line[i + 1] === "[") {
+      state.stack.push(state.out.length);
+      state.out.push("![");
+      i += 2;
+    } else if (ch === "[") {
+      state.stack.push(state.out.length);
+      state.out.push("[");
+      i += 1;
+    } else if (ch === "]") {
+      const next = closeInlineLink(line, i, state);
+      if (next !== null) {
+        i = next;
+      } else {
+        state.stack.length = 0;
+        state.out.push("]");
+        i += 1;
+      }
+    } else {
+      const end = plainRunEnd(line, i);
+      state.out.push(line.slice(i, end));
+      i = end;
+    }
+  }
+
+  return state.out.join("");
+};
+
+/**
+ * Rewrites inline Markdown links and images (`[text](url)`, `![alt](url)`)
+ * into `text (url)` in a single linear pass, including deeply nested links.
+ */
+const unwrapInlineLinks = (text: string): string =>
+  text.split("\n").map(unwrapInlineLinksInLine).join("\n");
+
+/** Neutralizes non-code text in linear time and a single idempotent pass. */
+const neutralized = (text: string): string =>
+  unwrapInlineLinks(text)
     // A link definition, [name]: address, is shown as text
     .replaceAll(/^( {0,3})\[(?=[^\]\n]+\]:)/gm, String.raw`$1\[`)
     // @name and @org/team: no notification from the project's account
@@ -34,16 +117,6 @@ const neutralizeOnce = (text: string): string =>
     )
     // <a href>, <img src> and the other tags GitHub renders
     .replaceAll(/<(?=[a-zA-Z/!?])/g, `<${ZERO_WIDTH_SPACE}`);
-
-const neutralized = (text: string): string => {
-  let previous: string;
-  let current = text;
-  do {
-    previous = current;
-    current = neutralizeOnce(previous);
-  } while (current !== previous);
-  return current;
-};
 
 /**
  * The text of a bug as a public issue shows it (EV-145, FEA-20): no mention
@@ -101,6 +174,7 @@ export const isReworded = (bug: ReportTexts): boolean | undefined => {
     originalTitle.trim() !== (bug.title ?? "").trim();
   const textChanged =
     originalDescription !== undefined &&
+    originalDescription !== bug.description &&
     publicTextOf(reportTextOf(originalDescription)) !==
       publicTextOf(reportTextOf(bug.description ?? ""));
   return titleChanged || textChanged;

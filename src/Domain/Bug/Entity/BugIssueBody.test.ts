@@ -252,3 +252,46 @@ describe("publicTextOf, link definitions (TST-BACK-07)", () => {
     );
   });
 });
+
+describe("publicTextOf and isReworded linear performance", () => {
+  it("neutralizes 65 KB of deeply nested inline links in under 50 ms", () => {
+    const depth = 13_000;
+    const payload = `${"[".repeat(depth)}x${"](y)".repeat(depth)}`;
+    expect(payload.length).toBeGreaterThanOrEqual(65_000);
+
+    const start = performance.now();
+    const result = publicTextOf(payload);
+    const elapsedMs = performance.now() - start;
+
+    expect(result).toBe(`x${" (y)".repeat(depth)}`);
+    expect(elapsedMs).toBeLessThan(50);
+  });
+
+  it("handles 65 KB of unclosed link openers without quadratic scanning", () => {
+    const payload = "[a](".repeat(16_250);
+    expect(payload.length).toBeGreaterThanOrEqual(65_000);
+
+    const start = performance.now();
+    const result = publicTextOf(payload);
+    const elapsedMs = performance.now() - start;
+
+    expect(result).toBe(payload);
+    expect(elapsedMs).toBeLessThan(50);
+  });
+
+  it("short-circuits isReworded when originalDescription equals description", () => {
+    const payload = `${"[".repeat(13_000)}x${"](y)".repeat(13_000)}`;
+
+    const start = performance.now();
+    const changed = isReworded({
+      title: "Same",
+      description: payload,
+      originalTitle: "Same",
+      originalDescription: payload,
+    });
+    const elapsedMs = performance.now() - start;
+
+    expect(changed).toBe(false);
+    expect(elapsedMs).toBeLessThan(50);
+  });
+});

@@ -17,6 +17,9 @@ const HEALTH_CHECK_CONCURRENCY = 4;
 // one that does not answer within the 5 s timeout is DOWN
 export const DEGRADED_LATENCY_MS = 2000;
 
+// Cap response size from health probes to prevent memory exhaustion.
+const MAX_HEALTH_RESPONSE_BYTES = 65_536;
+
 /** Compose names use hyphens where service names use underscores. */
 const comparableName = (name: string) =>
   name.trim().toLowerCase().replaceAll("-", "_");
@@ -286,6 +289,9 @@ export class HealthCheckCollector {
           const reqStart = Date.now();
           const response = await axios.get(url, {
             timeout: 5000,
+            maxRedirects: 0,
+            maxContentLength: MAX_HEALTH_RESPONSE_BYTES,
+            maxBodyLength: MAX_HEALTH_RESPONSE_BYTES,
             validateStatus: () => true,
             signal: pendingRequests.signal,
             // A name that does not resolve holds no thread of the libuv pool
@@ -294,10 +300,13 @@ export class HealthCheckCollector {
           });
 
           // A service that declares itself DEGRADED often answers 503 with
-          // it (semantic_translator does): it answered, so it is not DOWN
+          // it (semantic_translator does): it answered, so it is not DOWN.
+          // Redirects (3xx) are never accepted as degraded or healthy.
+          const isDegradedReply =
+            response.status === 503 && response.data?.status === "DEGRADED";
           if (
             !(response.status >= 200 && response.status < 300) &&
-            response.data?.status !== "DEGRADED"
+            !isDegradedReply
           ) {
             throw new Error(`HTTP status ${response.status}`);
           }

@@ -12,7 +12,6 @@ import {
 } from "./adminRequestBodies.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
-import { watchMicroServiceLogs } from "./microServiceLogsWatch.js";
 import {
   pageOf,
   sendInvalidPage,
@@ -425,13 +424,6 @@ export function createMicroServicesRouter(
     "/:microserviceId/stop",
     hasPermissions(["micro-services::update"]),
     stopMicroService(microServiceManagementUseCase),
-  );
-
-  // GET /v1/micro-services/:microserviceId/logs/watch
-  microServicesV1Router.get(
-    "/:microserviceId/logs/watch",
-    hasPermissions(["micro-services::query"]),
-    watchMicroServiceLogs(microServiceQueryUseCase),
   );
 
   return microServicesV1Router;

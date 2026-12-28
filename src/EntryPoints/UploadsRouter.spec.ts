@@ -9,7 +9,15 @@ import {
 } from "@variamosple/variamos-security";
 import cookieParser from "cookie-parser";
 import express from "express";
+import multer from "multer";
 import request from "supertest";
+import { mock, mockDeep } from "vitest-mock-extended";
+import type { IAccessJournal } from "#src/Domain/Activity/IAccessJournal.js";
+import { AccountLockoutPolicy } from "#src/Domain/User/Entity/AccountLockoutPolicy.js";
+import { AccountLockout } from "#src/Domain/User/Service/AccountLockoutService.js";
+import { createServer } from "#src/server.js";
+import { webSettingsFromEnv } from "#src/webSettings.js";
+import { createBaseRouter } from "./index.js";
 import { createUploadsRouter } from "./UploadsRouter.js";
 
 const PNG_BYTES = Buffer.from([
@@ -227,5 +235,63 @@ describe("UploadsRouter", () => {
 
     expect(res.status).toBe(404);
     expect(res.text).not.toContain("outside uploads");
+  });
+
+  it("refuses a revoked session through createServer and records the refusal", async () => {
+    const name = "4b0c1a52-1111-4222-8333-944455556666.png";
+    // Before mounting inside createBaseRouter, createServer reads src/public/uploads;
+    // once mounted inside createBaseRouter, it reads the injected uploadsDir.
+    store(name, PNG_BYTES);
+    const accessJournal = mock<IAccessJournal>();
+    accessJournal.record.mockResolvedValue(undefined);
+    const futureCutoff = Math.floor(Date.now() / 1000) + 3600;
+    const baseRouter = createBaseRouter({
+      users: mockDeep(),
+      bugs: mockDeep(),
+      microServices: mockDeep(),
+      roles: mockDeep(),
+      mfa: mockDeep(),
+      notifications: mockDeep(),
+      metrics: mock(),
+      permissions: mock(),
+      visits: mock(),
+      countries: mock(),
+      configuration: mock(),
+      scheduledConfiguration: mock(),
+      upload: multer(),
+      uploadsDir,
+      accessGuard: mock(),
+      accountLockout: new AccountLockout({
+        getPolicy: async () => AccountLockoutPolicy.DEFAULT,
+      }),
+      accessJournal,
+      journalQuery: mock(),
+      health: {
+        database: mock(),
+        sessionSigning: mock(),
+        mail: mock(),
+        backgroundTasks: mock(),
+      },
+      backups: mock(),
+      backgroundTasks: mock(),
+      sessionCutoffs: {
+        cutoffOf: vi.fn().mockResolvedValue(futureCutoff),
+      },
+      settings: webSettingsFromEnv(),
+    });
+    const fullApp = createServer(baseRouter);
+
+    const res = await request(fullApp)
+      .get(`/uploads/${name}`)
+      .set("Cookie", operatorCookie);
+
+    expect(res.status).toBe(401);
+    expect(accessJournal.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: `/uploads/${name}`,
+        statusCode: 401,
+        outcome: "failed",
+      }),
+    );
   });
 });

@@ -56,4 +56,16 @@ describe("MicroServiceControlRepositoryImpl container resolution", () => {
     await expect(resolve("postgres")).resolves.toBeNull();
     await expect(resolve(unmonitored.Id)).resolves.toBeNull();
   });
+
+  it("keeps the configured timeout for control calls but omits idle timeout on the log stream client", () => {
+    const repository = new MicroServiceControlRepositoryImpl({
+      docker: { socketPath: "/nonexistent/docker.sock", timeout: 10_000 },
+    }) as unknown as {
+      dockerConnection: { modem: { timeout?: number } };
+      dockerStreamConnection: { modem: { timeout?: number } };
+    };
+
+    expect(repository.dockerConnection.modem.timeout).toBe(10_000);
+    expect(repository.dockerStreamConnection.modem.timeout).toBeUndefined();
+  });
 });

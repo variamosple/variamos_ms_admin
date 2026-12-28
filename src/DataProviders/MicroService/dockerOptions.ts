@@ -1,5 +1,8 @@
 import type Docker from "dockerode";
 
+/** Explicit timeout for non-streaming Docker API calls (10 s). */
+export const DOCKER_TIMEOUT_MS = 10_000;
+
 /**
  * How the admin reaches Docker (EV-71 lot 2). DOCKER_HOST names the socket
  * proxy, which lets through only the calls the monitoring makes: listing and
@@ -11,9 +14,11 @@ export const dockerOptionsOf = (env: {
   socketPath: string;
 }): Docker.DockerOptions => {
   const host = env.host.trim();
-  if (!host) return { socketPath: env.socketPath };
+  if (!host) return { socketPath: env.socketPath, timeout: DOCKER_TIMEOUT_MS };
   const url = new URL(host);
-  if (url.protocol === "unix:") return { socketPath: url.pathname };
+  if (url.protocol === "unix:") {
+    return { socketPath: url.pathname, timeout: DOCKER_TIMEOUT_MS };
+  }
   if (url.protocol !== "tcp:" && url.protocol !== "http:") {
     throw new Error(
       `DOCKER_HOST must be tcp://<host>:<port> or unix://<path>, not ${url.protocol}`,
@@ -23,5 +28,6 @@ export const dockerOptionsOf = (env: {
     protocol: "http",
     host: url.hostname,
     port: Number(url.port || 2375),
+    timeout: DOCKER_TIMEOUT_MS,
   };
 };

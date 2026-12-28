@@ -106,6 +106,7 @@ import {
   SCHEDULED_CHANGES_V1_ROUTE,
 } from "./ScheduledConfigurationChangeRouter.js";
 import { sessionCutoff } from "./sessionCutoff.js";
+import { createUploadsRouter, UPLOADS_ROUTE } from "./UploadsRouter.js";
 import { createUserMfaRouter, USER_MFA_V1_ROUTE } from "./UserMfaV1Router.js";
 import { createUserRolesRouter } from "./UserRolesV1Router.js";
 import { createUsersRouter, USERS_V1_ROUTE } from "./UsersV1Router.js";
@@ -171,6 +172,7 @@ export interface BaseRouterDependencies {
   configuration: ConfigurationUseCase;
   scheduledConfiguration: ScheduledConfigurationChangeUseCase;
   upload: MulterUpload;
+  uploadsDir: string;
   accessGuard: AccessGuard;
   accountLockout: AccountLockout;
   accessJournal: IAccessJournal;
@@ -302,6 +304,7 @@ export function createBaseRouter({
   configuration: configurationUseCase,
   scheduledConfiguration,
   upload,
+  uploadsDir,
   accessGuard,
   accountLockout,
   accessJournal,
@@ -387,6 +390,7 @@ export function createBaseRouter({
   baseRouter.use(METRICS_V1_ROUTE, metricsV1Router);
   baseRouter.use(COUNTRIES_V1_ROUTE, countriesV1Router);
   baseRouter.use(BUG_V1_ROUTE, bugV1Router);
+  baseRouter.use(UPLOADS_ROUTE, createUploadsRouter(uploadsDir));
   baseRouter.use(ADMIN_NOTIFICATIONS_V1_ROUTE, adminNotificationsV1Router);
   baseRouter.use(NOTIFICATION_ACCESS_V1_ROUTE, notificationAccessV1Router);
   baseRouter.use(

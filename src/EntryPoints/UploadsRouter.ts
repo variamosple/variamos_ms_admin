@@ -94,6 +94,8 @@ function serveUpload(uploadsDir: string) {
  * written in public GitHub issues. Same session and permission as the bug
  * list; the interface sends the session cookie, being on the same origin.
  */
+export const UPLOADS_ROUTE = "/uploads";
+
 export function createUploadsRouter(uploadsDir: string): Router {
   const router = Router();
   router.get(

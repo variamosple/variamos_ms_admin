@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import axios from "axios";
 import logger from "#src/common/logger.js";
 import type { MicroServiceHealthInfo } from "#src/Domain/MicroService/Entity/MicroServiceHealth.js";
@@ -570,5 +572,98 @@ describe("HealthCheckCollector runs one after the other (INF-13)", () => {
     // Once done, a new click checks again
     await collector.triggerHealthChecks("a");
     expect(checked).toEqual(["a", "a"]);
+  });
+});
+
+describe("HealthCheckCollector.checkService redirect and response size limits", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("sets maxRedirects: 0 and caps response body sizes to 64 KiB", async () => {
+    const get = vi
+      .spyOn(axios, "get")
+      .mockResolvedValue({ status: 200, data: { status: "UP" } });
+    const repo = {
+      recordHealthCheck: vi.fn().mockResolvedValue(undefined),
+    } as unknown as IMicroServiceRepository;
+
+    await new HealthCheckCollector(repo, noArchive).checkService({
+      name: "variamos_ms_languages",
+      displayName: "Languages",
+      defaultPort: 4000,
+      healthPath: "/health",
+      containerIps: ["10.0.0.1"],
+    } as ServiceDefinition);
+
+    expect(get).toHaveBeenCalledWith(
+      "http://10.0.0.1:4000/health",
+      expect.objectContaining({
+        maxRedirects: 0,
+        maxContentLength: 65_536,
+        maxBodyLength: 65_536,
+      }),
+    );
+  });
+
+  it("refuses a 302 redirect without following it to the redirect target", async () => {
+    let targetHit = false;
+    const server = createServer((req, res) => {
+      if (req.url === "/target") {
+        targetHit = true;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: "UP" }));
+        return;
+      }
+      res.writeHead(302, { Location: "/target" });
+      res.end();
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      const repo = {
+        recordHealthCheck: vi.fn().mockResolvedValue(undefined),
+      } as unknown as IMicroServiceRepository;
+
+      const info = await new HealthCheckCollector(repo, noArchive).checkService(
+        {
+          name: "variamos_ms_languages",
+          displayName: "Languages",
+          defaultPort: port,
+          healthPath: "/health",
+          containerIps: ["127.0.0.1"],
+        } as ServiceDefinition,
+      );
+
+      expect(info.status).toBe("DOWN");
+      expect(targetHit).toBe(false);
+    } finally {
+      await new Promise((resolve) => {
+        server.close(resolve);
+      });
+    }
+  });
+
+  it("refuses a 302 redirect even when its body declares DEGRADED", async () => {
+    vi.spyOn(axios, "get").mockResolvedValue({
+      status: 302,
+      data: { status: "DEGRADED" },
+    });
+    const repo = {
+      recordHealthCheck: vi.fn().mockResolvedValue(undefined),
+    } as unknown as IMicroServiceRepository;
+
+    const info = await new HealthCheckCollector(repo, noArchive).checkService({
+      name: "variamos_ms_languages",
+      displayName: "Languages",
+      defaultPort: 4000,
+      healthPath: "/health",
+      containerIps: ["10.0.0.1"],
+    } as ServiceDefinition);
+
+    expect(info.status).toBe("DOWN");
   });
 });
