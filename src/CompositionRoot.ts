@@ -1,3 +1,5 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import multer from "multer";
 import EnvVars from "#src/common/EnvVars.js";
 import { MAX_ATTACHMENT_SIZE_BYTES } from "#src/Domain/Core/File/AllowedFileType.js";
@@ -399,6 +401,10 @@ export const productionRouterDependencies: BaseRouterDependencies = {
   scheduledConfiguration: productionScheduledConfigurationChangeUseCase,
   sessionCutoffs: UserRepositoriesInstance.sessions,
   upload: productionUpload,
+  uploadsDir: path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "public/uploads",
+  ),
   accessGuard: productionAccessHierarchyUseCase,
   accountLockout: AccountLockoutInstance,
   accessJournal: WatchedAccessJournal,

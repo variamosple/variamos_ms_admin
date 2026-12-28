@@ -274,27 +274,124 @@ describe("container logs WebSocket", () => {
     ws.close();
   });
 
-  it("closes the socket of a session without the logs permission", async () => {
+  it("refuses the upgrade with 403 for a session without the logs permission", async () => {
     await start({
       checkAccess: vi.fn().mockResolvedValue({ errorCode: 403 }),
     });
-    const ws = open();
-    ws.on("open", () => ws.send(JSON.stringify({ microserviceId: "svc" })));
 
-    // FEA-10: the screen is told why, not only by the close reason
-    await expect(messagesUntilClosed(ws)).resolves.toEqual({
-      messages: [
-        {
-          type: "error",
-          code: "access-denied",
-          message: "Your account may not read the logs of the services.",
-        },
-      ],
-      code: 1008,
-      reason: "Access denied",
-    });
+    await expect(refused(open())).resolves.toContain("403");
     expect(deps.checkAccess).toHaveBeenCalledWith("session-token");
     expect(deps.watchLogs).not.toHaveBeenCalled();
+  });
+
+  it("refuses the upgrade with 401 for an invalid or revoked session token", async () => {
+    await start({
+      checkAccess: vi.fn().mockResolvedValue({ errorCode: 401 }),
+    });
+
+    await expect(refused(open())).resolves.toContain("401");
+    expect(deps.checkAccess).toHaveBeenCalledWith("session-token");
+    expect(deps.watchLogs).not.toHaveBeenCalled();
+  });
+
+  it("refuses the upgrade with 503 when access verification throws", async () => {
+    await start({
+      checkAccess: vi.fn().mockRejectedValue(new Error("cutoff store down")),
+    });
+
+    await expect(refused(open())).resolves.toContain("503");
+    expect(logger.err).toHaveBeenCalledWith(
+      expect.stringContaining("cutoff store down"),
+    );
+    expect(deps.watchLogs).not.toHaveBeenCalled();
+  });
+
+  it("reconstructs multi-byte UTF-8 characters split across log chunks", async () => {
+    await start();
+    const ws = open();
+    ws.on("open", () => ws.send(JSON.stringify({ microserviceId: "svc" })));
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+
+    const euroBytes = Buffer.from("cost: €\n", "utf8");
+    const splitAt = euroBytes.indexOf(0xe2) + 1;
+    const messages: unknown[] = [];
+    ws.on("message", (data) => {
+      messages.push(JSON.parse(data.toString()));
+    });
+
+    streams[0]?.write(euroBytes.subarray(0, splitAt));
+    streams[0]?.write(euroBytes.subarray(splitAt));
+    streams[0]?.end();
+
+    await vi.waitFor(() => expect(messages).toContainEqual({ type: "end" }));
+    const combined = messages
+      .filter(
+        (m): m is { type: "line"; text: string } =>
+          typeof m === "object" &&
+          m !== null &&
+          (m as { type?: string }).type === "line",
+      )
+      .map((m) => m.text)
+      .join("");
+    expect(combined).toBe("cost: €\n");
+    ws.close();
+  });
+
+  it("absorbs stream errors emitted when discarding an orphaned log stream", async () => {
+    let resolveLogs: (res: ResponseModel<NodeJS.ReadableStream>) => void =
+      () => {};
+    let requested = false;
+    const stream = new PassThrough();
+    stream.destroy = () => {
+      stream.emit("error", new Error("ECONNRESET"));
+      return stream;
+    };
+    await start({
+      watchLogs: vi.fn().mockImplementation(
+        () =>
+          new Promise<ResponseModel<NodeJS.ReadableStream>>((resolve) => {
+            requested = true;
+            resolveLogs = resolve;
+          }),
+      ),
+    });
+    const ws = open();
+    await opened(ws);
+    ws.send(JSON.stringify({ microserviceId: "svc" }));
+    await vi.waitFor(() => expect(requested).toBe(true));
+
+    ws.close();
+    await closed(ws);
+    resolveLogs(
+      new ResponseModel<NodeJS.ReadableStream>("tx").withResponse(stream),
+    );
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+    expect(server.listening).toBe(true);
+  });
+
+  it("closes a slow consumer when outbound buffer exceeds maxBufferedBytes", async () => {
+    await start({ maxBufferedBytes: 32 });
+    const ws = open();
+    await opened(ws);
+    ws.send(JSON.stringify({ microserviceId: "svc" }));
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+
+    const serverClient = [...sockets.clients][0];
+    expect(serverClient).toBeDefined();
+    if (serverClient) {
+      vi.spyOn(serverClient, "bufferedAmount", "get").mockReturnValue(64);
+    }
+
+    const done = closed(ws);
+    streams[0]?.write("burst line\n");
+
+    await expect(done).resolves.toEqual({
+      code: 1008,
+      reason: "Slow consumer",
+    });
+    await vi.waitFor(() => expect(streams[0]?.destroyed).toBe(true));
   });
 
   it("streams the logs asked for right after opening", async () => {
@@ -539,11 +636,12 @@ describe("container logs WebSocket", () => {
     },
   );
 
-  it("does not watch the session of a socket closed during the access check", async () => {
+  it("does not watch the session or leak a slot when upgrade is aborted during access check", async () => {
     type Access = Awaited<ReturnType<ContainerLogsDependencies["checkAccess"]>>;
     let grant: (value: Access) => void = () => {};
     await start({
       ...expiringSession(async () => "allowed"),
+      maxSockets: 1,
       checkAccess: vi.fn(
         () =>
           new Promise<Access>((resolve) => {
@@ -552,14 +650,13 @@ describe("container logs WebSocket", () => {
       ),
     });
     const ws = open();
-    await opened(ws);
-    const done = closed(ws);
-    ws.close();
-    await done;
+    ws.on("error", () => {});
+    await vi.waitFor(() => expect(deps.checkAccess).toHaveBeenCalledTimes(1));
+    ws.terminate();
     grant({ data: { sub: "admin-1", iat: EXP - 1, exp: EXP } });
 
     await new Promise((resolve) => {
-      setTimeout(resolve, 300);
+      setTimeout(resolve, 200);
     });
     expect(deps.checkSessionAgain).not.toHaveBeenCalled();
   });

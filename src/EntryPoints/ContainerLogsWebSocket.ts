@@ -1,5 +1,4 @@
 import type { IncomingMessage, Server } from "node:http";
-import { Readable } from "node:stream";
 import { parseCookie } from "cookie";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import { describeError } from "#src/common/describeError.js";
@@ -16,6 +15,15 @@ import {
   type SessionTimes,
   sessionStartOf,
 } from "#src/Domain/Session/SessionLimits.js";
+import {
+  discardLogStream,
+  forwardLogStream,
+  type LogsErrorCode,
+  logsErrorMessage,
+  MAX_LOGS_BUFFERED_BYTES,
+  openLogStream,
+  sendLogsMessage,
+} from "./containerLogsStream.js";
 
 /** Same permission as GET /v1/micro-services/:id/logs. */
 export const CONTAINER_LOGS_PERMISSION = "micro-services::query";
@@ -43,24 +51,6 @@ export const MAX_LOGS_MESSAGE_BYTES = 4096;
  * (SRV-21).
  */
 const LOGS_HEARTBEAT_MS = 30_000;
-
-/** Why the logs cannot be shown, read by the screen (FEA-10). */
-type LogsErrorCode =
-  | "invalid-request"
-  | "not-found"
-  | "read-failed"
-  | "stream-failed"
-  | "access-denied"
-  | "session-expired";
-
-/**
- * A frame of the logs socket. Every frame is one JSON message, so that a
- * refusal or an error is never shown as a line of the logs (FEA-10).
- */
-type LogsMessage =
-  | { type: "line"; text: string }
-  | { type: "end" }
-  | { type: "error"; code: LogsErrorCode; message: string };
 
 interface ContainerLogsAccess {
   errorCode?: unknown;
@@ -152,6 +142,8 @@ export interface ContainerLogsDependencies {
   maxSockets?: number;
   /** Ping interval (LOGS_HEARTBEAT_MS by default). */
   heartbeatMs?: number;
+  /** Outbound buffer ceiling before closing a slow consumer (1 MiB default). */
+  maxBufferedBytes?: number;
 }
 
 interface UpgradeRequest {
@@ -212,20 +204,9 @@ function serviceIdOf(message: RawData): string | null {
   }
 }
 
-// Sends a message while the socket is open; a closing socket gets nothing
-const sendMessage = (ws: WebSocket, message: LogsMessage) => {
-  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
-};
-
-const errorMessageOf = (code: LogsErrorCode, message: string): LogsMessage => ({
-  type: "error",
-  code,
-  message,
-});
-
 // Tells the client why, then closes: the close reason alone is not shown
 const closeWith = (ws: WebSocket, code: LogsErrorCode, message: string) => {
-  sendMessage(ws, errorMessageOf(code, message));
+  sendLogsMessage(ws, logsErrorMessage(code, message));
   ws.close(
     POLICY_VIOLATION,
     code === "session-expired" ? "Session expired" : "Access denied",
@@ -235,84 +216,9 @@ const closeWith = (ws: WebSocket, code: LogsErrorCode, message: string) => {
 // The account could not be read again: the screen offers to reconnect, which
 // checks the session from the start
 const closeUnchecked = (ws: WebSocket) => {
-  sendMessage(ws, errorMessageOf("read-failed", SESSION_UNCHECKED));
+  sendLogsMessage(ws, logsErrorMessage("read-failed", SESSION_UNCHECKED));
   ws.close(INTERNAL_ERROR, "Session not checked");
 };
-
-// The error of a failed log request, or "not found" when it found no logs
-const logsFailure = (
-  response: ResponseModel<NodeJS.ReadableStream>,
-  microserviceId: string,
-): LogsMessage =>
-  !response.errorCode ||
-  response.errorCode === DomainErrorCodes.ENTITY_NOT_FOUND
-    ? errorMessageOf(
-        "not-found",
-        response.message || `No logs found for the service ${microserviceId}.`,
-      )
-    : errorMessageOf(
-        "read-failed",
-        response.message || "Could not read the logs.",
-      );
-
-// Docker gives a Readable, destroyed to close its connection; another stream
-// only stops being listened to
-const discard = (logStream: NodeJS.ReadableStream | null | undefined) => {
-  if (logStream instanceof Readable) logStream.destroy();
-  else logStream?.removeAllListeners();
-};
-
-// Sends each chunk of the log stream, then its end, while the socket is open.
-// A failed stream (Docker connection lost) is logged and reported to the
-// client: an "error" event without a listener would stop the process.
-const forward = (
-  logStream: NodeJS.ReadableStream,
-  ws: WebSocket,
-  onFailure: () => void,
-) => {
-  logStream.on("data", (chunk: Buffer) => {
-    sendMessage(ws, { type: "line", text: chunk.toString("utf8") });
-  });
-  logStream.on("end", () => {
-    sendMessage(ws, { type: "end" });
-  });
-  logStream.on("error", (error: unknown) => {
-    logger.warn(`[LOGS] Log stream failed: ${describeError(error)}`);
-    onFailure();
-    sendMessage(ws, errorMessageOf("stream-failed", "The log stream stopped."));
-  });
-};
-
-/**
- * The log stream of a service, or null when there is none to follow: the
- * failure is told to the client, and a stream that arrives once another one
- * was asked for, or after the socket closed, is destroyed (MET-08).
- */
-async function openLogStream(
-  deps: Pick<ContainerLogsDependencies, "watchLogs">,
-  ws: WebSocket,
-  microserviceId: string,
-  isCurrent: () => boolean,
-): Promise<NodeJS.ReadableStream | null> {
-  try {
-    const response = await deps.watchLogs(
-      new RequestModel("watchMicroServiceLogs", microserviceId),
-    );
-    if (!isCurrent() || ws.readyState !== WebSocket.OPEN) {
-      discard(response.data);
-      return null;
-    }
-    if (response.errorCode || !response.data) {
-      sendMessage(ws, logsFailure(response, microserviceId));
-      return null;
-    }
-    return response.data;
-  } catch (error) {
-    logger.err(describeError(error));
-    sendMessage(ws, errorMessageOf("read-failed", "Could not read the logs."));
-    return null;
-  }
-}
 
 /**
  * Pings every open socket each `intervalMs`, and ends the ones that did not
@@ -404,121 +310,174 @@ function watchSession(
  * session lives, and a connection follows one log stream at a time. Every
  * frame is a LogsMessage (FEA-10), and the sockets are pinged (SRV-21).
  */
+const accessRefusal = (errorCode: unknown): UpgradeRefusal => {
+  if (errorCode === 403 || errorCode === DomainErrorCodes.FORBIDDEN) {
+    return { status: 403, message: "Forbidden" };
+  }
+  return { status: 401, message: "Unauthorized" };
+};
+
+interface UpgradeContext {
+  deps: ContainerLogsDependencies;
+  maxSockets: number;
+  verifiedSessions: WeakMap<IncomingMessage, ContainerLogsAccess["data"]>;
+  openCount: () => number;
+}
+
+const createVerifyClient = (context: UpgradeContext) => {
+  let pendingUpgrades = 0;
+  return (
+    info: { origin: string; req: IncomingMessage },
+    accept: (result: boolean, code?: number, name?: string) => void,
+  ) => {
+    const refusal = upgradeRefusal(
+      {
+        url: info.req.url,
+        origin: info.origin,
+        cookie: info.req.headers.cookie,
+      },
+      context.deps.isAllowedOrigin,
+      context.openCount() + pendingUpgrades,
+      context.maxSockets,
+    );
+    if (refusal) {
+      accept(false, refusal.status, refusal.message);
+      return;
+    }
+    const token = sessionTokenOf(info.req.headers.cookie);
+    pendingUpgrades += 1;
+    context.deps
+      .checkAccess(token)
+      .then((access) => {
+        pendingUpgrades -= 1;
+        if (access.errorCode) {
+          const denied = accessRefusal(access.errorCode);
+          accept(false, denied.status, denied.message);
+          return;
+        }
+        if (context.openCount() >= context.maxSockets) {
+          accept(false, 503, "Service Unavailable");
+          return;
+        }
+        context.verifiedSessions.set(info.req, access.data);
+        accept(true);
+      })
+      .catch((error: unknown) => {
+        pendingUpgrades -= 1;
+        logger.err(describeError(error));
+        accept(false, 503, "Service Unavailable");
+      });
+  };
+};
+
+interface LogsConnectionContext {
+  deps: ContainerLogsDependencies;
+  now: () => number;
+  maxBufferedBytes: number;
+  session: ContainerLogsAccess["data"];
+}
+
+const wireLogsConnection = (ws: WebSocket, context: LogsConnectionContext) => {
+  let stream: NodeJS.ReadableStream | null = null;
+  let generation = 0;
+  const stopStream = () => {
+    generation += 1;
+    discardLogStream(stream);
+    stream = null;
+  };
+
+  const exp = context.session?.exp;
+  const stopWatchingSession =
+    typeof exp === "number" && ws.readyState === WebSocket.OPEN
+      ? watchSession(
+          ws,
+          {
+            sub: context.session?.sub,
+            iat: context.session?.iat,
+            exp,
+            auth_time: context.session?.auth_time,
+          },
+          context.deps,
+          context.now,
+        )
+      : null;
+
+  const onMessage = async (message: RawData) => {
+    const microserviceId = serviceIdOf(message);
+    if (!microserviceId) {
+      sendLogsMessage(
+        ws,
+        logsErrorMessage(
+          "invalid-request",
+          "A valid microserviceId is required.",
+        ),
+      );
+      return;
+    }
+    stopStream();
+    const requested = generation;
+    const logStream = await openLogStream(
+      context.deps.watchLogs,
+      ws,
+      microserviceId,
+      () => requested === generation,
+    );
+    if (!logStream) return;
+    stream = logStream;
+    forwardLogStream(
+      logStream,
+      ws,
+      () => {
+        if (stream === logStream) stopStream();
+      },
+      context.maxBufferedBytes,
+    );
+  };
+
+  ws.on("message", (message) => {
+    onMessage(message).catch((error: unknown) => {
+      logger.err(describeError(error));
+    });
+  });
+  ws.on("error", (error) => {
+    logger.warn(`[LOGS] WebSocket error: ${errorMessage(error)}`);
+    stopStream();
+  });
+  ws.on("close", () => {
+    stopStream();
+    stopWatchingSession?.();
+  });
+};
+
 export function attachContainerLogsWebSocket(
   server: Server,
   deps: ContainerLogsDependencies,
 ): WebSocketServer {
   const now = deps.now ?? Date.now;
+  const maxSockets = deps.maxSockets ?? MAX_LOGS_SOCKETS;
+  const maxBufferedBytes = deps.maxBufferedBytes ?? MAX_LOGS_BUFFERED_BYTES;
+  const verifiedSessions = new WeakMap<
+    IncomingMessage,
+    ContainerLogsAccess["data"]
+  >();
+
   const webSocketServer: WebSocketServer = new WebSocketServer({
     server,
     maxPayload: MAX_LOGS_MESSAGE_BYTES,
-    verifyClient: (info, accept) => {
-      const refusal = upgradeRefusal(
-        {
-          url: info.req.url,
-          origin: info.origin,
-          cookie: info.req.headers.cookie,
-        },
-        deps.isAllowedOrigin,
-        webSocketServer.clients.size,
-        deps.maxSockets,
-      );
-      if (refusal) accept(false, refusal.status, refusal.message);
-      else accept(true);
-    },
+    verifyClient: createVerifyClient({
+      deps,
+      maxSockets,
+      verifiedSessions,
+      openCount: () => webSocketServer.clients.size,
+    }),
   });
 
   keepSocketsAlive(webSocketServer, deps.heartbeatMs ?? LOGS_HEARTBEAT_MS);
 
   webSocketServer.on("connection", (ws: WebSocket, req: IncomingMessage) => {
-    let stream: NodeJS.ReadableStream | null = null;
-    let stopWatchingSession: (() => void) | null = null;
-    // Each request for logs takes a new number; a stream that arrives for an
-    // older one, or after the socket closed, is destroyed at once (MET-08)
-    let generation = 0;
-    const stopStream = () => {
-      generation += 1;
-      discard(stream);
-      stream = null;
-    };
-
-    // Messages sent right after opening wait for the access check
-    const authorized = (async () => {
-      const token = sessionTokenOf(req.headers.cookie);
-      const access = await deps.checkAccess(token);
-      if (access.errorCode) {
-        closeWith(ws, "access-denied", ACCESS_DENIED);
-        return false;
-      }
-      const exp = access.data?.exp;
-      // A socket closed during the check needs no watch: its close is past
-      if (typeof exp === "number" && ws.readyState === WebSocket.OPEN) {
-        stopWatchingSession = watchSession(
-          ws,
-          {
-            sub: access.data?.sub,
-            iat: access.data?.iat,
-            exp,
-            auth_time: access.data?.auth_time,
-          },
-          deps,
-          now,
-        );
-      }
-      return true;
-    })().catch((error) => {
-      logger.err(describeError(error));
-      closeWith(ws, "access-denied", ACCESS_DENIED);
-      return false;
-    });
-
-    const onMessage = async (message: RawData) => {
-      if (!(await authorized)) return;
-      const microserviceId = serviceIdOf(message);
-      if (!microserviceId) {
-        sendMessage(
-          ws,
-          errorMessageOf(
-            "invalid-request",
-            "A valid microserviceId is required.",
-          ),
-        );
-        return;
-      }
-      stopStream();
-      const requested = generation;
-      const logStream = await openLogStream(
-        deps,
-        ws,
-        microserviceId,
-        () => requested === generation,
-      );
-      if (!logStream) return;
-      stream = logStream;
-      forward(logStream, ws, () => {
-        if (stream === logStream) stopStream();
-      });
-    };
-    // A failure while streaming is logged, never left unhandled
-    ws.on("message", (message) => {
-      onMessage(message).catch((error: unknown) => {
-        logger.err(describeError(error));
-      });
-    });
-
-    // An invalid frame (reserved opcode, unmasked, bad UTF-8, too large)
-    // emits "error" before ws closes the socket: without this listener the
-    // process stops (AUTH-19). ws closes the socket itself afterwards. The
-    // client caused it: one line, without the stack, so it cannot flood the log.
-    ws.on("error", (error) => {
-      logger.warn(`[LOGS] WebSocket error: ${errorMessage(error)}`);
-      stopStream();
-    });
-
-    ws.on("close", () => {
-      stopStream();
-      stopWatchingSession?.();
-    });
+    const session = verifiedSessions.get(req);
+    verifiedSessions.delete(req);
+    wireLogsConnection(ws, { deps, now, maxBufferedBytes, session });
   });
 
   return webSocketServer;

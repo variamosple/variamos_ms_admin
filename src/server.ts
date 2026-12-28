@@ -34,7 +34,6 @@ import {
   nullOriginOnlyOnGoogleCallback,
 } from "#src/EntryPoints/formAndNullOrigin.js";
 import { requestLog } from "#src/EntryPoints/requestLog.js";
-import { createUploadsRouter } from "#src/EntryPoints/UploadsRouter.js";
 
 export function createServer(baseRouter: Router) {
   const app = express();
@@ -95,11 +94,7 @@ export function createServer(baseRouter: Router) {
   // tests run with what production sends (EV-75 lot 4)
   app.use(helmet());
 
-  // Uploaded files are served by a dedicated route, never as static content
-  const uploadsDir = path.join(__dirname, "public/uploads");
-  app.use("/uploads", createUploadsRouter(uploadsDir));
-
-  // Add APIs, must be after middleware
+  // Add APIs and uploads router, must be after middleware
   app.use("/", baseRouter);
 
   // An address no route answers gets a JSON error like the others, not the

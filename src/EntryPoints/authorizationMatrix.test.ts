@@ -93,7 +93,6 @@ const GUARDED: Record<string, string> = {
   "PUT /v1/micro-services/:microserviceId/start": "micro-services::update",
   "PUT /v1/micro-services/:microserviceId/restart": "micro-services::update",
   "PUT /v1/micro-services/:microserviceId/stop": "micro-services::update",
-  "GET /v1/micro-services/:microserviceId/logs/watch": "micro-services::query",
   "GET /v1/metrics": "metrics::query",
   "GET /v1/metrics/:metricId": "metrics::query",
   "GET /bugs": "bugs::query",
@@ -110,6 +109,7 @@ const GUARDED: Record<string, string> = {
   "GET /bugs/:id/notes": "bugs::query",
   "GET /bugs/assignable-users": "bugs::update",
   "PUT /bugs/:id/assignees": "bugs::update",
+  "GET /uploads/:name": "bugs::query",
   "POST /v1/admin/notifications/dispatch": "admin::notifications::dispatch",
   "POST /v1/admin/notifications/recipients/count":
     "admin::notifications::dispatch",
@@ -270,6 +270,7 @@ function buildRouter(accessGuard: AccessGuard) {
       configuration: mock(),
       scheduledConfiguration: mock(),
       upload: multer(),
+      uploadsDir: join(tmpdir(), "variamos-auth-matrix-uploads"),
       accessGuard,
       accountLockout: new AccountLockout({
         getPolicy: async () => AccountLockoutPolicy.DEFAULT,
