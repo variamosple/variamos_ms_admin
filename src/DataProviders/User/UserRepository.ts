@@ -12,8 +12,10 @@ import {
   userListItemOf,
 } from "#src/Domain/User/Entity/UserListItem.js";
 import type { IUserRepository } from "#src/Domain/User/IUserRepository.js";
+import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { CountryModel } from "../Countries/Country.js";
 import { likeOf } from "../likeOf.js";
+import { transactionOf } from "../transactionOf.js";
 import { type UserAttributes, UserModel } from "./User.js";
 import {
   accountOf,
@@ -230,8 +232,10 @@ export class UserRepositoryImpl implements IUserRepository {
         );
       }
 
+      const transaction = transactionOf(undefined, VARIAMOS_ORM);
       const [changed] = await UserModel.update(state, {
         where: { id: data },
+        ...(transaction ? { transaction } : {}),
       });
       if (changed === 0) {
         return response.withError(

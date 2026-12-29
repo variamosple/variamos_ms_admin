@@ -29,7 +29,7 @@ export class ActivityJournalRepositoryImpl
     entry: ActivityEntry,
     scope?: TransactionScope,
   ): Promise<void> {
-    const parent = transactionOf(scope);
+    const parent = transactionOf(scope, this.sequelize);
     try {
       // Within a transaction, in a nested one: a failed insert would
       // otherwise abort the whole transaction (INF-06)

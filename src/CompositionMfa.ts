@@ -35,21 +35,32 @@ const mfaEncryptionKey = parseEncryptionKey(
 );
 const userMfaRepository = new UserMfaRepositoryImpl(VARIAMOS_ORM, DB_SCHEMA);
 const mfaSecretCipher = new AesGcmSecretCipher(mfaEncryptionKey);
+const pendingMfaSignIns = new PendingMfaSignIns();
+const mfaEmailCodes = new MfaEmailCodes();
+
+/** Drops every in-memory MFA challenge and email proof code for an account. */
+export const revokePendingMfaForUser = (userId: string): void => {
+  pendingMfaSignIns.removeForUser(userId);
+  mfaEmailCodes.withdraw(userId);
+};
+
 const productionUserMfaUseCase = new UserMfaUseCase({
   mfaRepository: userMfaRepository,
-  // The password, or a mailed code for an account without one (AUTH-06)
+  // The password, or a mailed code for an account without one
   proof: new MfaProofService({
     accounts: UserRepositoriesInstance.signIn,
     passwordCheck: AccountPasswordServiceInstance,
-    codes: new MfaEmailCodes(),
+    codes: mfaEmailCodes,
     mailService: MailServiceInstance,
+    sessions: UserRepositoriesInstance.sessions,
     logger: JetLogger,
   }),
   cipher: mfaSecretCipher,
   sessions: UserRepositoriesInstance.sessions,
+  revokePendingMfa: revokePendingMfaForUser,
   logger: JetLogger,
 });
-// Browsers where the user chose not to be asked the code (lot 6)
+// Browsers where the user chose not to be asked the code
 const productionTrustedDeviceUseCase = new TrustedDeviceUseCase(
   new TrustedDeviceRepositoryImpl(VARIAMOS_ORM, DB_SCHEMA),
   ConfigurationRepositoryInstance,
@@ -60,8 +71,9 @@ const productionMfaSignInUseCase = new MfaSignInUseCase({
   mfaRepository: userMfaRepository,
   mfaUseCase: productionUserMfaUseCase,
   cipher: mfaSecretCipher,
-  pending: new PendingMfaSignIns(),
+  pending: pendingMfaSignIns,
   trustedDevices: productionTrustedDeviceUseCase,
+  sessions: UserRepositoriesInstance.sessions,
   logger: JetLogger,
 });
 // An administrator turns off the second factor of an account that lost it
@@ -70,6 +82,7 @@ const productionMfaResetUseCase = new MfaResetUseCase({
   userRepository: UserRepositoriesInstance.accounts,
   mailService: MailServiceInstance,
   sessions: UserRepositoriesInstance.sessions,
+  revokePendingMfa: revokePendingMfaForUser,
   journal: WatchedActivityJournal,
   logger: JetLogger,
 });

@@ -1,5 +1,7 @@
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { IMailService } from "#src/Domain/Mail/IMailService.js";
+import type { ISessionCutoffRepository } from "#src/Domain/Session/ISessionCutoffRepository.js";
+import { epochSecondsOf, isCutOff } from "#src/Domain/Session/SessionLimits.js";
 import { accountRefusalOf } from "#src/Domain/User/Entity/AccountAccess.js";
 import type { IUserSignInRepository } from "#src/Domain/User/IUserSignInRepository.js";
 import type { IAccountPasswordCheck } from "#src/Domain/User/Service/AccountPasswordService.js";
@@ -37,6 +39,7 @@ export interface MfaProofServiceDependencies {
   passwordCheck: IAccountPasswordCheck;
   codes: MfaEmailCodes;
   mailService: Pick<IMailService, "sendMfaEmailCodeMail">;
+  sessions?: Pick<ISessionCutoffRepository, "cutoffOf">;
   logger: ILogger;
 }
 
@@ -117,6 +120,15 @@ export class MfaProofService {
         : "wrong-password";
     }
     if (!("emailCode" in proof)) return "no-password";
+    const createdAt = this.deps.codes.createdAtOf(userId);
+    if (createdAt === null) return "wrong-code";
+    if (this.deps.sessions) {
+      const cutoff = await this.deps.sessions.cutoffOf(userId);
+      if (isCutOff(epochSecondsOf(createdAt), cutoff)) {
+        this.deps.codes.withdraw(userId);
+        return "wrong-code";
+      }
+    }
     return this.deps.codes.verify(userId, purpose, proof.emailCode)
       ? null
       : "wrong-code";

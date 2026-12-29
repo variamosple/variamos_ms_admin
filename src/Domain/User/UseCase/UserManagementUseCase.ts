@@ -2,8 +2,10 @@ import type { IActivityJournal } from "#src/Domain/Activity/IActivityJournal.js"
 import { withJournal } from "#src/Domain/Activity/withJournal.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
+import type { TransactionScope } from "#src/Domain/Core/Entity/TransactionScope.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
+import type { TrustedDeviceUseCase } from "#src/Domain/Mfa/UseCase/TrustedDeviceUseCase.js";
 import { epochSecondsOf } from "#src/Domain/Session/SessionLimits.js";
 import {
   type PasswordUpdate,
@@ -17,12 +19,18 @@ import {
 } from "#src/Domain/User/Service/PasswordPolicyService.js";
 import type { UserRepositories } from "#src/Domain/User/UserRepositories.js";
 
+export interface UserManagementRevocationHooks {
+  trustedDevices?: Pick<TrustedDeviceUseCase, "forgetAll">;
+  revokePendingMfa?: (userId: string) => void;
+}
+
 export class UserManagementUseCase {
   public constructor(
     private readonly repositories: Pick<
       UserRepositories,
       "accounts" | "passwords" | "sessions"
-    >,
+    > &
+      UserManagementRevocationHooks,
     private readonly journal: IActivityJournal,
     private readonly logger: ILogger,
     private readonly passwordPolicy: IPasswordPolicyProvider = DEFAULT_PASSWORD_POLICY_PROVIDER,
@@ -90,12 +98,17 @@ export class UserManagementUseCase {
   private async endingSessions(
     request: RequestModel<string>,
     action: () => Promise<ResponseModel<void>>,
+    scope?: TransactionScope,
   ): Promise<ResponseModel<void>> {
     if (request.data) {
-      await this.repositories.sessions.cutAll(
-        request.data,
-        epochSecondsOf(Date.now()),
-      );
+      const atSeconds = epochSecondsOf(Date.now());
+      await (scope
+        ? this.repositories.sessions.cutAll(request.data, atSeconds, scope)
+        : this.repositories.sessions.cutAll(request.data, atSeconds));
+      await (scope
+        ? this.repositories.trustedDevices?.forgetAll(request.data, scope)
+        : this.repositories.trustedDevices?.forgetAll(request.data));
+      this.repositories.revokePendingMfa?.(request.data);
     }
     return await action();
   }
@@ -169,6 +182,11 @@ export class UserManagementUseCase {
       return response.withErrorPromise(DomainErrorCodes.INVALID_INPUT, refusal);
     }
 
-    return this.repositories.passwords.updateUserPassword(request);
+    const result =
+      await this.repositories.passwords.updateUserPassword(request);
+    if (!result.errorCode) {
+      this.repositories.revokePendingMfa?.(data.getId());
+    }
+    return result;
   }
 }

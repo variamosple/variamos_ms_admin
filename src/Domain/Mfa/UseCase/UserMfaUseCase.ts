@@ -74,6 +74,7 @@ export interface UserMfaUseCaseDependencies {
    * (EV-163); the browser that did it gets a new token from its route.
    */
   sessions: Pick<ISessionCutoffRepository, "cutAll">;
+  revokePendingMfa?: (userId: string) => void;
   logger: ILogger;
   now?: () => number;
 }
@@ -87,6 +88,7 @@ export class UserMfaUseCase {
   private readonly proof: UserMfaUseCaseDependencies["proof"];
   private readonly cipher: ISecretCipher;
   private readonly sessions: UserMfaUseCaseDependencies["sessions"];
+  private readonly revokePendingMfa?: (userId: string) => void;
   private readonly logger: ILogger;
   private readonly now: () => number;
 
@@ -96,6 +98,7 @@ export class UserMfaUseCase {
       proof,
       cipher,
       sessions,
+      revokePendingMfa,
       logger,
       now = Date.now,
     } = dependencies;
@@ -103,6 +106,7 @@ export class UserMfaUseCase {
     this.proof = proof;
     this.cipher = cipher;
     this.sessions = sessions;
+    this.revokePendingMfa = revokePendingMfa;
     this.logger = logger;
     this.now = now;
   }
@@ -286,6 +290,7 @@ export class UserMfaUseCase {
       }
       // First, so that the factor is never removed with the sessions open
       await this.sessions.cutAll(userId, epochSecondsOf(this.now()));
+      this.revokePendingMfa?.(userId);
       await this.mfaRepository.remove(userId);
       this.proof.settle(userId);
       this.logger.info(

@@ -14,6 +14,10 @@ import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { AccessHierarchyRepositoryImpl } from "../AccessControl/AccessHierarchyRepository.js";
 import { likeOf } from "../likeOf.js";
 import { PermissionModel } from "../Permission/Permission.js";
+import {
+  withNestedTransactionIfActive,
+  withTransaction,
+} from "../transactionOf.js";
 import { UserRoleModel } from "../User/UserRole.js";
 import { type RoleAttributes, RoleModel } from "./Role.js";
 import { RolePermissionModel } from "./RolePermission.js";
@@ -126,17 +130,20 @@ export class RoleRepositoryImpl
 
       // AUTH-13: all or nothing, so that a failure never leaves a role
       // without its accounts and permissions
-      const deleted = await VARIAMOS_ORM.transaction(async (transaction) => {
-        await UserRoleModel.destroy({
-          where: { roleId: numericId },
-          transaction,
-        });
-        await RolePermissionModel.destroy({
-          where: { roleId: numericId },
-          transaction,
-        });
-        return RoleModel.destroy({ where: { id: numericId }, transaction });
-      });
+      const deleted = await withTransaction(
+        VARIAMOS_ORM,
+        async (transaction) => {
+          await UserRoleModel.destroy({
+            where: { roleId: numericId },
+            transaction,
+          });
+          await RolePermissionModel.destroy({
+            where: { roleId: numericId },
+            transaction,
+          });
+          return RoleModel.destroy({ where: { id: numericId }, transaction });
+        },
+      );
       if (deleted === 0) {
         return response.withError(
           DomainErrorCodes.ENTITY_NOT_FOUND,
@@ -201,11 +208,16 @@ export class RoleRepositoryImpl
         );
       }
 
-      const [changed] = await RoleModel.update(
-        {
-          name: data.name,
-        },
-        { where: { id: data.id } },
+      const id = data.id;
+      const [changed] = await withNestedTransactionIfActive(
+        VARIAMOS_ORM,
+        (transaction) =>
+          RoleModel.update(
+            {
+              name: data.name,
+            },
+            { where: { id }, ...(transaction ? { transaction } : {}) },
+          ),
       );
       // A role that no row matches is not found, never a success to journal
       if (changed === 0) {

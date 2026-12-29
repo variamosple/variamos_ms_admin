@@ -12,7 +12,7 @@ import type {
 } from "#src/Domain/Configuration/Repository/IScheduledConfigurationChangeRepository.js";
 import type { TransactionScope } from "#src/Domain/Core/Entity/TransactionScope.js";
 import { errorName } from "#src/Domain/Core/Error/errorMessage.js";
-import { scopeOf } from "../transactionOf.js";
+import { scopeOf, transactionOf } from "../transactionOf.js";
 
 type Resolver = (
   change: ScheduledConfigurationChange,
@@ -81,9 +81,14 @@ export class ScheduledConfigurationChangeRepositoryImpl
     replacements: Record<string, unknown>,
     transaction?: Transaction,
   ): Promise<ScheduledConfigurationChange[]> {
+    const active = transaction ?? transactionOf(undefined, this.sequelize);
     const rows = await this.sequelize.query<ChangeRow>(
       `SELECT ${COLUMNS} FROM ${this.table} ${where}`,
-      { replacements, type: QueryTypes.SELECT, transaction },
+      {
+        replacements,
+        type: QueryTypes.SELECT,
+        ...(active ? { transaction: active } : {}),
+      },
     );
     return rows.map(toChange);
   }
@@ -93,10 +98,15 @@ export class ScheduledConfigurationChangeRepositoryImpl
     replacements: Record<string, unknown>,
     transaction?: Transaction,
   ): Promise<ScheduledConfigurationChange | null> {
+    const active = transaction ?? transactionOf(undefined, this.sequelize);
     // As a SELECT: the rows that RETURNING gives back
     const rows = await this.sequelize.query<ChangeRow>(
       `${sql} RETURNING ${COLUMNS}`,
-      { replacements, type: QueryTypes.SELECT, transaction },
+      {
+        replacements,
+        type: QueryTypes.SELECT,
+        ...(active ? { transaction: active } : {}),
+      },
     );
     return rows[0] ? toChange(rows[0]) : null;
   }

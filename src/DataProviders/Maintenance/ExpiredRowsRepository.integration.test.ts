@@ -109,5 +109,17 @@ describe.skipIf(!url)(
         "new",
       ]);
     });
+
+    it("deletes guest secrets unused for more than 90 days", async () => {
+      await sequelize.query(
+        `INSERT INTO "${SCHEMA}"."guest_secret"
+         ("guest_id", "secret_hash", "created_at", "last_used_at") VALUES
+         ('guest-old', repeat('a', 64), now() - interval '120 days', now() - interval '91 days'),
+         ('guest-active', repeat('b', 64), now() - interval '120 days', now() - interval '10 days')`,
+      );
+
+      expect(await purge("guest-secrets")).toBe(1);
+      expect(await left("guest_secret", "guest_id")).toEqual(["guest-active"]);
+    });
   },
 );

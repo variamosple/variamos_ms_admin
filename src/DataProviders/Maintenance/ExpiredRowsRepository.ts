@@ -42,6 +42,12 @@ export const EXPIRY_RULES: readonly ExpiryRule[] = [
     table: "microservice_daily_stats",
     expired: `"stat_date" < current_date - interval '2 years'`,
   },
+  // Guest secrets not used for 90 days are purged to bound table growth
+  {
+    journal: "guest-secrets",
+    table: "guest_secret",
+    expired: `"last_used_at" < now() - interval '90 days'`,
+  },
 ];
 
 /** Deletes the rows of one table that its rule says are expired. */

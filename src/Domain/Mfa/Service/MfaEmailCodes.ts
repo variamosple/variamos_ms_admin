@@ -19,6 +19,7 @@ interface SentCode {
   purpose: MfaEmailCodePurpose;
   salt: Buffer;
   hash: Buffer;
+  createdAt: number;
   expiresAt: number;
   attempts: number;
 }
@@ -44,6 +45,7 @@ export class MfaEmailCodes {
   /** Draws a code for this step; it replaces the one sent before. */
   public issue(userId: string, purpose: MfaEmailCodePurpose): string {
     this.prune();
+    const now = this.now();
     const code = randomInt(0, 10 ** MFA_EMAIL_CODE_DIGITS)
       .toString()
       .padStart(MFA_EMAIL_CODE_DIGITS, "0");
@@ -52,10 +54,22 @@ export class MfaEmailCodes {
       purpose,
       salt,
       hash: hashOf(salt, code),
-      expiresAt: this.now() + MFA_EMAIL_CODE_TTL_MS,
+      createdAt: now,
+      expiresAt: now + MFA_EMAIL_CODE_TTL_MS,
       attempts: 0,
     });
     return code;
+  }
+
+  /** Issuance time of the live code of the account, or null when absent/expired. */
+  public createdAtOf(userId: string): number | null {
+    const entry = this.codes.get(userId);
+    if (!entry) return null;
+    if (this.now() >= entry.expiresAt) {
+      this.codes.delete(userId);
+      return null;
+    }
+    return entry.createdAt;
   }
 
   /** Drops the code: its mail could not leave, or its step is done. */

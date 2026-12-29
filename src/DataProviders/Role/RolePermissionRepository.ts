@@ -11,6 +11,10 @@ import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { BaseRepository } from "../BaseRepository.js";
 import { likeOf } from "../likeOf.js";
 import type { PermissionModel } from "../Permission/Permission.js";
+import {
+  transactionOf,
+  withNestedTransactionIfActive,
+} from "../transactionOf.js";
 import { RolePermissionModel } from "./RolePermission.js";
 
 // A permission matches the search by a part of its name or by its exact id
@@ -110,9 +114,12 @@ export class RolePermissionRepositoryImpl
 
       // ON CONFLICT DO NOTHING: a permission held already, or given meanwhile
       // by a simultaneous request, is a success, never a second row nor a 500
-      await RolePermissionModel.bulkCreate([{ roleId, permissionId }], {
-        ignoreDuplicates: true,
-      });
+      await withNestedTransactionIfActive(VARIAMOS_ORM, (transaction) =>
+        RolePermissionModel.bulkCreate([{ roleId, permissionId }], {
+          ignoreDuplicates: true,
+          ...(transaction ? { transaction } : {}),
+        }),
+      );
       response.data = new RolePermission(roleId, permissionId);
     } catch (error) {
       if (error instanceof ForeignKeyConstraintError) {
@@ -157,8 +164,10 @@ export class RolePermissionRepositoryImpl
         );
       }
 
+      const transaction = transactionOf(undefined, VARIAMOS_ORM);
       await RolePermissionModel.destroy({
         where: { roleId, permissionId },
+        ...(transaction ? { transaction } : {}),
       });
     } catch (error) {
       logger.err("Error in deleteRolePermission:");

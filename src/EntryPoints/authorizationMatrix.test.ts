@@ -30,8 +30,8 @@ import type { AccessGuard } from "./requireAccess.js";
 /** Any signed-in account, whatever its permissions. */
 const SIGNED_IN = "signed-in";
 
-/** Routes as declared ("METHOD /path"), with the permission they require. */
-const GUARDED: Record<string, string> = {
+/** Routes as declared ("METHOD /path"), with the permission(s) they require. */
+const GUARDED: Record<string, string | readonly string[]> = {
   "GET /auth/my-account": "my-account::query",
   "PUT /auth/my-account/information": "my-account::update",
   "GET /auth/my-account/preferences": "my-account::query",
@@ -87,7 +87,10 @@ const GUARDED: Record<string, string> = {
   "POST /v1/micro-services/:name/check": "micro-services::query",
   "GET /v1/micro-services/:name/history": "micro-services::query",
   "GET /v1/micro-services/:name/configurations": "micro-services::query",
-  "PUT /v1/micro-services/:name/configurations/:key": "micro-services::update",
+  "PUT /v1/micro-services/:name/configurations/:key": [
+    "micro-services::update",
+    "configurations::update",
+  ],
   "GET /v1/micro-services/:name/audit-logs": "micro-services::query",
   "PUT /v1/micro-services/:name/scale": "micro-services::update",
   "PUT /v1/micro-services/:microserviceId/start": "micro-services::update",
@@ -219,7 +222,11 @@ const HIERARCHY: Record<
 const SAMPLE_USER_ID = "3f6c2a1e-8b4d-4e7a-9c5f-1d2e3a4b5c6d";
 
 const PERMISSIONS = [
-  ...new Set(Object.values(GUARDED).filter((p) => p !== SIGNED_IN)),
+  ...new Set(
+    Object.values(GUARDED)
+      .flat()
+      .filter((p) => p !== SIGNED_IN),
+  ),
 ];
 
 type Layer = {
@@ -364,6 +371,7 @@ describe("authorization of every route (T-17 lot 2)", () => {
   const keyDir = mkdtempSync(join(tmpdir(), "variamos-keys-"));
   const accessGuard = mock<AccessGuard>();
   accessGuard.authorize.mockResolvedValue(new ResponseModel<void>("access"));
+  accessGuard.runSerialized = (work) => work();
   const { router, routes } = buildRouter(accessGuard);
   const app = express();
   app.use(express.json());
@@ -434,12 +442,12 @@ describe("authorization of every route (T-17 lot 2)", () => {
     expect(listed.filter((route) => !declared.includes(route))).toEqual([]);
   });
 
-  describe.each(Object.entries(GUARDED))("%s", (route, permission) => {
+  describe.each(Object.entries(GUARDED))("%s", (route, required) => {
     it("refuses a request without a session (401)", async () => {
       expect((await send(app, route)).status).toBe(401);
     });
 
-    if (permission === SIGNED_IN) {
+    if (required === SIGNED_IN) {
       it("lets in any signed-in account", async () => {
         const { status } = await send(app, route, tokens.none);
         expect([401, 403]).not.toContain(status);
@@ -447,13 +455,17 @@ describe("authorization of every route (T-17 lot 2)", () => {
       return;
     }
 
-    it(`refuses an account without ${permission} (403)`, async () => {
-      const token = tokens.without.get(permission) as string;
-      expect((await send(app, route, token)).status).toBe(403);
-    });
+    const needed = Array.isArray(required) ? required : [required];
 
-    it(`lets in an account with ${permission} only`, async () => {
-      const token = await tokenFor([permission]);
+    for (const permission of needed) {
+      it(`refuses an account without ${permission} (403)`, async () => {
+        const token = tokens.without.get(permission) as string;
+        expect((await send(app, route, token)).status).toBe(403);
+      });
+    }
+
+    it(`lets in an account with ${needed.join(" + ")} only`, async () => {
+      const token = await tokenFor([...needed]);
       const { status } = await send(app, route, token);
       expect([401, 403]).not.toContain(status);
     });

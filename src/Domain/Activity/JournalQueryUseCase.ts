@@ -17,6 +17,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_PERIOD_DAYS = 7;
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
+const MAX_PAGE_NUMBER = 10_000;
 const MAX_TEXT = 255;
 
 const ACCESS_EVENTS = [
@@ -36,7 +37,11 @@ class InvalidFilter extends Error {}
 const text = (input: JournalQueryInput, key: string): string | null => {
   const value = input[key];
   if (value === undefined || value === null || value === "") return null;
-  if (typeof value !== "string" || value.length > MAX_TEXT) {
+  if (
+    typeof value !== "string" ||
+    value.length > MAX_TEXT ||
+    value.includes("\0")
+  ) {
     throw new InvalidFilter(`The filter ${key} is invalid.`);
   }
   return value.trim() || null;
@@ -98,7 +103,7 @@ function commonFilter<O extends string>(
     to,
     user: text(input, "user"),
     outcome: oneOf(input, "outcome", outcomes),
-    pageNumber: integer(input, "pageNumber", 1, Number.MAX_SAFE_INTEGER),
+    pageNumber: integer(input, "pageNumber", 1, MAX_PAGE_NUMBER),
     pageSize: integer(input, "pageSize", DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE),
   };
 }

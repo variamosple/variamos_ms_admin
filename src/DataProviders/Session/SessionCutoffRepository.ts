@@ -48,7 +48,7 @@ export class SessionCutoffRepositoryImpl implements ISessionCutoffRepository {
       this.sequelize,
       this.schema,
       { userId, atSeconds },
-      transactionOf(scope),
+      transactionOf(scope, this.sequelize),
     );
   }
 

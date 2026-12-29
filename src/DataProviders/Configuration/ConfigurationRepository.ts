@@ -17,8 +17,12 @@ import type { TransactionScope } from "#src/Domain/Core/Entity/TransactionScope.
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import { SECRET_MASK } from "#src/Domain/Core/Secret/SecretMask.js";
+import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { BaseRepository } from "../BaseRepository.js";
-import { transactionOf } from "../transactionOf.js";
+import {
+  transactionOf,
+  withNestedTransactionIfActive,
+} from "../transactionOf.js";
 import { ConfigurationModel } from "./Configuration.js";
 import type { SecretConfigurationValue } from "./SecretConfigurationValue.js";
 
@@ -108,7 +112,7 @@ export class ConfigurationRepositoryImpl
     request: RequestModel<UpdateConfigurationDto>,
     scope?: TransactionScope,
   ): Promise<ResponseModel<Configuration>> {
-    const transaction = transactionOf(scope);
+    const transaction = transactionOf(scope, VARIAMOS_ORM);
     const response = new ResponseModel<Configuration>(request.transactionId);
 
     try {
@@ -197,21 +201,28 @@ export class ConfigurationRepositoryImpl
       // The key is unique: an existing one is never overwritten. Not
       // findOrCreate: it creates a temporary function, a right the database
       // account of the service does not have in production.
-      const model = await ConfigurationModel.create({
-        key,
-        value: configuration.isSecret
-          ? this.secrets.encrypt(key, configuration.value)
-          : configuration.value,
-        type: configuration.type,
-        category: configuration.category,
-        requiresMfa: configuration.requiresMfa,
-        isSecret: configuration.isSecret,
-        environmentScope: configuration.environmentScope,
-        isReadOnly: configuration.isReadOnly,
-        targetServices: configuration.targetServices,
-        description: configuration.description,
-        updatedBy: configuration.updatedBy,
-      });
+      const model = await withNestedTransactionIfActive(
+        VARIAMOS_ORM,
+        (transaction) =>
+          ConfigurationModel.create(
+            {
+              key,
+              value: configuration.isSecret
+                ? this.secrets.encrypt(key, configuration.value)
+                : configuration.value,
+              type: configuration.type,
+              category: configuration.category,
+              requiresMfa: configuration.requiresMfa,
+              isSecret: configuration.isSecret,
+              environmentScope: configuration.environmentScope,
+              isReadOnly: configuration.isReadOnly,
+              targetServices: configuration.targetServices,
+              description: configuration.description,
+              updatedBy: configuration.updatedBy,
+            },
+            ...(transaction ? [{ transaction }] : []),
+          ),
+      );
 
       response.data = this.mapToDomain(model);
     } catch (error) {

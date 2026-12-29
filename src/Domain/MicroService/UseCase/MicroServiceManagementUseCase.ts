@@ -227,7 +227,20 @@ export class MicroServiceManagementUseCase {
         "Service name, key and value are required.",
       );
     }
-    const { key } = data;
+    const { serviceName, key } = data;
+    if (this.repositories.services.discoverServiceDefinitions) {
+      const known =
+        await this.repositories.services.discoverServiceDefinitions();
+      const exists = known.some(
+        (def) => def.name.toLowerCase() === serviceName.toLowerCase(),
+      );
+      if (!exists) {
+        return defaultResponse.withError(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          `Service '${serviceName}' not found.`,
+        );
+      }
+    }
     const before = await this.readConfiguration(request.transactionId, key);
     const response = await this.repositories.configuration.updateConfiguration(
       new RequestModel(

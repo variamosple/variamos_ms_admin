@@ -108,6 +108,7 @@ describe("reading the journals (T-24 lot 3)", () => {
   it.each([
     ["a page size over the maximum", { pageSize: "101" }],
     ["a page number of zero", { pageNumber: "0" }],
+    ["a page number above the 10,000 bound", { pageNumber: "10001" }],
     ["a page number that is not a number", { pageNumber: "two" }],
     ["a start that is not a date", { from: "yesterday" }],
     [
@@ -122,6 +123,7 @@ describe("reading the journals (T-24 lot 3)", () => {
     ["an unknown access event", { event: "sign-out" }],
     ["a repeated parameter", { user: ["a", "b"] }],
     ["a text too long", { ip: "x".repeat(256) }],
+    ["a text containing a NUL byte", { user: "alice\0bob" }],
   ])("refuses %s without reading", async (_, input) => {
     const { reader, useCase } = setUp();
 

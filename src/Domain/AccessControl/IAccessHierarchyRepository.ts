@@ -21,4 +21,9 @@ export interface IAccessHierarchyRepository {
   getProtectedRoles(): Promise<ProtectedRoles>;
   /** The key of a planned setting change; null when it does not exist. */
   getScheduledChangeKey(changeId: number): Promise<string | null>;
+  /**
+   * Serializes an access check and its mutation inside one database
+   * transaction holding an exclusive advisory lock.
+   */
+  inLock?<T>(work: () => Promise<T>): Promise<T>;
 }

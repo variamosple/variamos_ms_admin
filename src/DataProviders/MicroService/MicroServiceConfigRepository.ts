@@ -1,4 +1,4 @@
-import { Op, type Transaction, UniqueConstraintError } from "sequelize";
+import { Op, type Transaction } from "sequelize";
 import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
@@ -8,74 +8,19 @@ import { MicroServiceConfigItem } from "#src/Domain/MicroService/Entity/MicroSer
 import type { IMicroServiceConfigRepository } from "#src/Domain/MicroService/Repository/IMicroServiceConfigRepository.js";
 import {
   type ConfigurationUpdateRefusal,
-  type ConfigurationValueType,
   readConfigurationValue,
   refuseConfigurationUpdate,
 } from "#src/Domain/MicroService/Service/ConfigurationUpdateRule.js";
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
-import {
-  ConfigurationModel,
-  type ConfigurationValue,
-} from "../Configuration/Configuration.js";
+import { ConfigurationModel } from "../Configuration/Configuration.js";
 import type { SecretConfigurationValue } from "../Configuration/SecretConfigurationValue.js";
 import { MicroServiceAuditLogModel } from "./MicroServiceAuditLogModel.js";
 
-/** A new value for a key of a service, and who sets it. */
 interface ServiceConfigurationChange {
   serviceName: string;
   key: string;
   value: string;
   operatorId: string;
-}
-
-/**
- * The value of a new key and its type, read as JSON; a text that is not a
- * number, a boolean, an array or an object stays a string.
- */
-function parseNewValue(value: string): {
-  parsedValue: ConfigurationValue;
-  detectedType: ConfigurationValueType;
-} {
-  let parsedValue: ConfigurationValue;
-  try {
-    parsedValue = JSON.parse(value);
-  } catch {
-    return { parsedValue: value, detectedType: "string" };
-  }
-  if (typeof parsedValue === "number") {
-    return { parsedValue, detectedType: "number" };
-  }
-  if (typeof parsedValue === "boolean") {
-    return { parsedValue, detectedType: "boolean" };
-  }
-  if (Array.isArray(parsedValue)) return { parsedValue, detectedType: "array" };
-  if (typeof parsedValue === "object" && parsedValue !== null) {
-    return { parsedValue, detectedType: "object" };
-  }
-  return { parsedValue: value, detectedType: "string" };
-}
-
-// A key no service had: open to all environments, neither secret nor locked
-function createServiceConfiguration(
-  change: ServiceConfigurationChange,
-  transaction: Transaction,
-): Promise<ConfigurationModel> {
-  const { parsedValue, detectedType } = parseNewValue(change.value);
-  return ConfigurationModel.create(
-    {
-      key: change.key,
-      value: parsedValue,
-      type: detectedType,
-      category: "env",
-      requiresMfa: false,
-      isSecret: false,
-      environmentScope: "all",
-      isReadOnly: false,
-      targetServices: [change.serviceName],
-      updatedBy: change.operatorId,
-    },
-    { transaction },
-  );
 }
 
 /** The configuration of each service; a secret is stored encrypted and shown masked. */
@@ -157,16 +102,9 @@ export class MicroServiceConfigRepositoryImpl
     try {
       const change = { serviceName, key, value, operatorId };
       // The value and its line of the audit log are written together
-      const write = () =>
-        VARIAMOS_ORM.transaction((transaction) =>
-          this.write(change, transaction),
-        );
-      // A new key created meanwhile by another change: written again, now
-      // as a change of that key, under its lock and its rules
-      const written = await write().catch((error: unknown) => {
-        if (error instanceof UniqueConstraintError) return write();
-        throw error;
-      });
+      const written = await VARIAMOS_ORM.transaction((transaction) =>
+        this.write(change, transaction),
+      );
       if ("errorCode" in written) {
         return response.withError(written.errorCode, written.message);
       }
@@ -183,9 +121,9 @@ export class MicroServiceConfigRepositoryImpl
   }
 
   /**
-   * Writes the value and its line of the audit log; the refusal when the
-   * key cannot take it. The row is locked so that two pages do not write
-   * it at the same time.
+   * Writes the value and its line of the audit log; returns the refusal when
+   * the key cannot be updated from a service page. The row is locked so two
+   * concurrent updates do not race.
    */
   private async write(
     change: ServiceConfigurationChange,
@@ -201,39 +139,37 @@ export class MicroServiceConfigRepositoryImpl
       { serviceName, key, value },
       existing,
     );
-    if (refusal) return refusal;
-
-    let config: ConfigurationModel;
-    if (existing) {
-      const failure = await this.writeExisting(existing, change, transaction);
-      if (failure) return failure;
-      config = existing;
-    } else {
-      config = await createServiceConfiguration(change, transaction);
+    if (refusal || !existing) {
+      return (
+        refusal ?? {
+          errorCode: DomainErrorCodes.ENTITY_NOT_FOUND,
+          message: `Configuration '${key}' does not exist: create new keys on the configuration page.`,
+        }
+      );
     }
+
+    const failure = await this.writeExisting(existing, change, transaction);
+    if (failure) return failure;
 
     await MicroServiceAuditLogModel.create(
       {
         serviceName,
         actionType: "CONFIG_UPDATE",
-        // A secret value is never written to the audit log
-        details: { key, newValue: existing?.isSecret ? SECRET_MASK : value },
+        details: { key, newValue: value },
         performedBy: operatorId,
       },
       { transaction },
     );
-    return config;
+    return existing;
   }
 
-  /** Writes the new value of a known key; the refusal when it cannot. */
+  /** Writes the new value of a known non-secret key. */
   private async writeExisting(
     existing: ConfigurationModel,
     change: ServiceConfigurationChange,
     transaction: Transaction,
   ): Promise<ConfigurationUpdateRefusal | null> {
     const { key, value, operatorId } = change;
-    // The refusal checked before has made sure that the value matches the
-    // key's type
     const parsedValue = readConfigurationValue(value, existing.type);
     if (parsedValue === undefined) {
       return {
@@ -241,20 +177,9 @@ export class MicroServiceConfigRepositoryImpl
         message: `The value does not match the type of '${key}'.`,
       };
     }
-    // A secret is never written in clear (T-13)
-    if (existing.isSecret && !this.secrets.canEncrypt()) {
-      return {
-        errorCode: DomainErrorCodes.UNAVAILABLE,
-        message:
-          "Secret configurations cannot be changed: no encryption key is configured.",
-      };
-    }
-    // The key already targets the service, or all of them (MET-07)
     await existing.update(
       {
-        value: existing.isSecret
-          ? this.secrets.encrypt(key, parsedValue)
-          : parsedValue,
+        value: parsedValue,
         updatedBy: operatorId,
       },
       { transaction },

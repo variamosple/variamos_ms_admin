@@ -9,6 +9,11 @@ import type { IPermissionRepository } from "#src/Domain/Permission/Repository/IP
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { likeOf } from "../likeOf.js";
 import { RolePermissionModel } from "../Role/RolePermission.js";
+import {
+  transactionOf,
+  withNestedTransactionIfActive,
+  withTransaction,
+} from "../transactionOf.js";
 import { type PermissionAttributes, PermissionModel } from "./Permission.js";
 
 const TAKEN = "A permission of this name already exists.";
@@ -116,13 +121,16 @@ export class PermissionRepositoryImpl implements IPermissionRepository {
       const { data: id } = request;
 
       // AUTH-13: all or nothing
-      const deleted = await VARIAMOS_ORM.transaction(async (transaction) => {
-        await RolePermissionModel.destroy({
-          where: { permissionId: id },
-          transaction,
-        });
-        return PermissionModel.destroy({ where: { id }, transaction });
-      });
+      const deleted = await withTransaction(
+        VARIAMOS_ORM,
+        async (transaction) => {
+          await RolePermissionModel.destroy({
+            where: { permissionId: id },
+            transaction,
+          });
+          return PermissionModel.destroy({ where: { id }, transaction });
+        },
+      );
       if (deleted === 0) {
         return response.withError(
           DomainErrorCodes.ENTITY_NOT_FOUND,
@@ -186,9 +194,14 @@ export class PermissionRepositoryImpl implements IPermissionRepository {
         return response.withError(DomainErrorCodes.DUPLICATE_ENTITY, TAKEN);
       }
 
-      const [changed] = await PermissionModel.update(
-        { name: data.name },
-        { where: { id: data.id } },
+      const id = data.id;
+      const [changed] = await withNestedTransactionIfActive(
+        VARIAMOS_ORM,
+        (transaction) =>
+          PermissionModel.update(
+            { name: data.name },
+            { where: { id }, ...(transaction ? { transaction } : {}) },
+          ),
       );
       if (changed === 0) {
         return response.withError(
@@ -216,9 +229,11 @@ export class PermissionRepositoryImpl implements IPermissionRepository {
   // Roles and accounts are checked by permission names: two permissions of
   // one name would be one for the hierarchy (AUTH-03, ADM-N24)
   private async isTaken(name: string, id?: number | null): Promise<boolean> {
+    const transaction = transactionOf(undefined, VARIAMOS_ORM);
     const other = await PermissionModel.findOne({
       where: id ? { name, id: { [Op.ne]: id } } : { name },
       attributes: ["id"],
+      ...(transaction ? { transaction } : {}),
     });
     return other !== null;
   }

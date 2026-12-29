@@ -6,7 +6,11 @@ import { signedInUser } from "./actor.js";
 import { mapDomainErrorToHttpStatus } from "./errorMapper.js";
 import { sendError } from "./errorResponse.js";
 import type { PermissionGuard } from "./MfaRouter.js";
-import { type AccessGuard, requireAccess } from "./requireAccess.js";
+import {
+  type AccessGuard,
+  requireAccess,
+  withAccess,
+} from "./requireAccess.js";
 import { refuseId, toUserId } from "./routeIds.js";
 
 export const USER_MFA_V1_ROUTE = "/v1/users/:userId/mfa";
@@ -37,6 +41,10 @@ export function createUserMfaRouter(
 
   // AUTH-12: reading the second factor of an account follows the same
   // hierarchy as resetting it (a lower role could see which superiors have none)
+  const resetCheck = (req: Request<{ userId: string }>) => {
+    const userId = toUserId(req.params.userId);
+    return userId ? { kind: "reset-mfa" as const, userId } : null;
+  };
   const guardAccount = requireAccess(accessGuard, (req) => {
     const userId = toUserId(req.params.userId);
     return userId ? { kind: "reset-mfa", userId } : null;
@@ -61,18 +69,23 @@ export function createUserMfaRouter(
   router.delete(
     "/",
     requirePermissions([RESET_MFA_PERMISSION]),
-    guardAccount,
-    async (req: Request<{ userId: string }>, res) => {
-      const transactionId = "resetAccountMfa";
-      const userId = toUserId(req.params.userId);
-      if (userId === null) return refuseId(res, transactionId, "userId");
-      const adminId = signedInUser(req).id;
-      try {
-        send(res, await useCase.reset(transactionId, userId, adminId));
-      } catch (error) {
-        fail(res, transactionId, error);
-      }
-    },
+    withAccess(
+      accessGuard,
+      "resetAccountMfa",
+      resetCheck,
+      async (req, check) => {
+        const adminId = signedInUser(req).id;
+        const result = await useCase.reset(
+          "resetAccountMfa",
+          check.userId,
+          adminId,
+        );
+        return {
+          status: mapDomainErrorToHttpStatus(result.errorCode),
+          body: result,
+        };
+      },
+    ),
   );
 
   return router;

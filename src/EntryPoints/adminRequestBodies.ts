@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { CONFIGURATION_CATEGORIES } from "#src/Domain/Configuration/Entity/Configuration.js";
-import { EMAIL_MAX, NAME_MAX, numericId, optionalText } from "./requestBody.js";
+import {
+  EMAIL_MAX,
+  hasNullByte,
+  NAME_MAX,
+  numericId,
+  optionalText,
+  safeString,
+} from "./requestBody.js";
 
 // Bodies of the administration routes (EV-97 lot 6b). As for the
 // authentication routes, the schemas refuse a wrong type or an oversized
@@ -16,23 +23,30 @@ const ACCOUNT_ID_MAX = 100;
 const NOTIFICATION_TEXT_MAX = 10_000;
 
 const accountIds = z
-  .array(z.string().trim().min(1).max(ACCOUNT_ID_MAX))
+  .array(
+    z
+      .string()
+      .trim()
+      .min(1)
+      .max(ACCOUNT_ID_MAX)
+      .refine((value) => !value.includes("\0"), "Invalid character."),
+  )
   .max(10_000)
   .optional();
 
 export const notificationAudienceBody = z.object({
   audience: optionalText(32),
-  roles: z.array(z.string().max(NAME_MAX)).max(1_000).optional(),
+  roles: z.array(safeString(NAME_MAX)).max(1_000).optional(),
   userIds: accountIds,
 });
 
 export const notificationDispatchBody = notificationAudienceBody.extend({
   title: optionalText(1_000),
   body: optionalText(NOTIFICATION_TEXT_MAX),
-  // A UUID made by the interface for one message (EV-99)
+  // A UUID made by the interface for one message
   eventId: z.uuid().optional(),
-  // The settings this message announces (EV-115 lot A)
-  announces: z.array(z.string().max(NAME_MAX)).max(20).optional(),
+  // The settings this message announces
+  announces: z.array(safeString(NAME_MAX)).max(20).optional(),
 });
 
 const bugFields = {
@@ -62,11 +76,13 @@ export const bugNoteBody = z.object({
 // The value types a configuration accepts; its own type is checked by the
 // use case
 const configurationValue = z.union([
-  z.string().max(LONG_TEXT_MAX),
+  safeString(LONG_TEXT_MAX),
   z.number(),
   z.boolean(),
-  z.array(z.string().max(LONG_TEXT_MAX)).max(1_000),
-  z.record(z.string(), z.unknown()),
+  z.array(safeString(LONG_TEXT_MAX)).max(1_000),
+  z
+    .record(z.string(), z.unknown())
+    .refine((value) => !hasNullByte(value), "Invalid character."),
 ]);
 
 export const configurationUpdateBody = z.object({
@@ -84,7 +100,17 @@ export const configurationCreateBody = z.object({
   environmentScope: z
     .enum(["all", "production", "development", "test"])
     .optional(),
-  targetServices: z.array(z.string().trim().min(1).max(50)).max(20).optional(),
+  targetServices: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(50)
+        .refine((value) => !value.includes("\0"), "Invalid character."),
+    )
+    .max(20)
+    .optional(),
   description: optionalText(LONG_TEXT_MAX),
 });
 
@@ -125,10 +151,9 @@ export const visitBody = z.object({
 // The second factor (DOC-26): a password or a code as typed, never trimmed,
 // not blank and at most 128 characters
 const MFA_INPUT_MAX = 128;
-const mfaInput = z
-  .string()
-  .max(MFA_INPUT_MAX)
-  .refine((value) => value.trim() !== "");
+const mfaInput = safeString(MFA_INPUT_MAX).refine(
+  (value) => value.trim() !== "",
+);
 
 // The proof before the factor changes: the password, or for an account
 // without one the code mailed to it (AUTH-06); exactly one of the two
@@ -156,5 +181,13 @@ export const mfaEmailCodeBody = z.object({
 
 // The accounts a bug is assigned to (DOC-26); an empty list leaves it to nobody
 export const bugAssigneesBody = z.object({
-  userIds: z.array(z.string().min(1).max(NAME_MAX)).max(100),
+  userIds: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(NAME_MAX)
+        .refine((value) => !value.includes("\0"), "Invalid character."),
+    )
+    .max(100),
 });

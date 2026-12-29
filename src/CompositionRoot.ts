@@ -12,7 +12,10 @@ import {
   BackupAlertsInstance,
   ServiceAlertsInstance,
 } from "./CompositionAlerts.js";
-import { MfaUseCasesInstance } from "./CompositionMfa.js";
+import {
+  MfaUseCasesInstance,
+  revokePendingMfaForUser,
+} from "./CompositionMfa.js";
 import {
   AccessHierarchyRepositoryInstance,
   AccountPasswordServiceInstance,
@@ -155,10 +158,15 @@ const productionUserPasswordUseCase = new UserPasswordUseCase({
   journal: WatchedActivityJournal,
   logger: JetLogger,
   passwordPolicy: PasswordPolicyServiceInstance,
+  revokePendingMfa: revokePendingMfaForUser,
 });
 
 const productionUserManagementUseCase = new UserManagementUseCase(
-  UserRepositoriesInstance,
+  {
+    ...UserRepositoriesInstance,
+    trustedDevices: MfaUseCasesInstance.trustedDevices,
+    revokePendingMfa: revokePendingMfaForUser,
+  },
   WatchedActivityJournal,
   JetLogger,
   PasswordPolicyServiceInstance,

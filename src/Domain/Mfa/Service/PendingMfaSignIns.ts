@@ -7,9 +7,15 @@ export const MFA_SIGN_IN_MAX_ATTEMPTS = 5;
 
 interface PendingSignIn {
   userId: string;
+  createdAt: number;
   expiresAt: number;
   attempts: number;
   checking: boolean;
+}
+
+export interface PendingMfaEntry {
+  userId: string;
+  createdAt: number;
 }
 
 /**
@@ -26,25 +32,32 @@ export class PendingMfaSignIns {
 
   public create(userId: string): string {
     this.prune();
+    const now = this.now();
     const token = randomBytes(32).toString("base64url");
     this.pending.set(token, {
       userId,
-      expiresAt: this.now() + MFA_SIGN_IN_TTL_MS,
+      createdAt: now,
+      expiresAt: now + MFA_SIGN_IN_TTL_MS,
       attempts: 0,
       checking: false,
     });
     return token;
   }
 
-  /** The user waiting behind the token, or null when unknown or expired. */
-  public find(token: string): string | null {
+  /** The pending entry behind the token, or null when unknown or expired. */
+  public entryOf(token: string): PendingMfaEntry | null {
     const entry = this.pending.get(token);
     if (!entry) return null;
     if (this.now() >= entry.expiresAt) {
       this.pending.delete(token);
       return null;
     }
-    return entry.userId;
+    return { userId: entry.userId, createdAt: entry.createdAt };
+  }
+
+  /** The user waiting behind the token, or null when unknown or expired. */
+  public find(token: string): string | null {
+    return this.entryOf(token)?.userId ?? null;
   }
 
   /**
@@ -71,6 +84,17 @@ export class PendingMfaSignIns {
 
   public remove(token: string): void {
     this.pending.delete(token);
+  }
+
+  /** Drops every pending sign-in of the account; returns how many were removed. */
+  public removeForUser(userId: string): number {
+    let removed = 0;
+    for (const [token, entry] of this.pending) {
+      if (entry.userId === userId && this.pending.delete(token)) {
+        removed += 1;
+      }
+    }
+    return removed;
   }
 
   private prune(): void {

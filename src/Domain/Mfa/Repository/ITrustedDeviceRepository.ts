@@ -1,3 +1,5 @@
+import type { TransactionScope } from "#src/Domain/Core/Entity/TransactionScope.js";
+
 /**
  * Browsers where a user chose not to be asked the sign-in code. Dates come
  * from the database clock, as for `user_mfa.enabled_at`.
@@ -11,5 +13,5 @@ export interface ITrustedDeviceRepository {
    */
   use(userId: string, tokenHash: string, days: number): Promise<boolean>;
   /** Forgets every browser of the user; gives how many there were. */
-  removeAll(userId: string): Promise<number>;
+  removeAll(userId: string, scope?: TransactionScope): Promise<number>;
 }

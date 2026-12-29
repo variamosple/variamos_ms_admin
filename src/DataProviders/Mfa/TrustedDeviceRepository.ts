@@ -1,5 +1,7 @@
 import { QueryTypes, type Sequelize } from "sequelize";
+import type { TransactionScope } from "#src/Domain/Core/Entity/TransactionScope.js";
 import type { ITrustedDeviceRepository } from "#src/Domain/Mfa/Repository/ITrustedDeviceRepository.js";
+import { transactionOf } from "../transactionOf.js";
 
 /** Browsers kept per user; trusting one more forgets the oldest. */
 export const MAX_TRUSTED_DEVICES_PER_USER = 10;
@@ -68,11 +70,19 @@ export class TrustedDeviceRepositoryImpl implements ITrustedDeviceRepository {
     return used.length > 0;
   }
 
-  public async removeAll(userId: string): Promise<number> {
+  public async removeAll(
+    userId: string,
+    scope?: TransactionScope,
+  ): Promise<number> {
+    const transaction = transactionOf(scope, this.sequelize);
     const removed = await this.sequelize.query(
       `DELETE FROM ${this.table("user_mfa_trusted_device")}
         WHERE "user_id" = :userId RETURNING "id"`,
-      { replacements: { userId }, type: QueryTypes.SELECT },
+      {
+        replacements: { userId },
+        type: QueryTypes.SELECT,
+        ...(transaction ? { transaction } : {}),
+      },
     );
     return removed.length;
   }

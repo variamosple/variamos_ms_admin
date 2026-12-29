@@ -85,6 +85,14 @@ const notFound = (message: string): Reason => ({
 export class AccessHierarchyUseCase {
   public constructor(private readonly repository: IAccessHierarchyRepository) {}
 
+  /**
+   * Serializes an access check and its mutation in one locked transaction so
+   * concurrent requests cannot bypass hierarchy invariants.
+   */
+  public runSerialized<T>(work: () => Promise<T>): Promise<T> {
+    return this.repository.inLock ? this.repository.inLock(work) : work();
+  }
+
   public async authorize(
     operatorId: string | undefined,
     check: AccessCheck,

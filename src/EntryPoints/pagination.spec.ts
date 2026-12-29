@@ -9,10 +9,14 @@ describe("the page of a list route (INF-01)", () => {
     });
   });
 
-  it("serves the page asked, up to 100 rows", () => {
+  it("serves the page asked, up to 100 rows and page 10,000", () => {
     expect(pageOf({ pageNumber: "3", pageSize: "100" }, 10)).toEqual({
       pageNumber: 3,
       pageSize: 100,
+    });
+    expect(pageOf({ pageNumber: "10000", pageSize: "10" }, 10)).toEqual({
+      pageNumber: 10_000,
+      pageSize: 10,
     });
   });
 
@@ -21,6 +25,7 @@ describe("the page of a list route (INF-01)", () => {
     ["a huge size", { pageSize: "100000" }],
     ["a size of zero", { pageSize: "0" }],
     ["a negative page", { pageNumber: "-1" }],
+    ["a page above the 10,000 bound", { pageNumber: "10001" }],
     ["a fraction", { pageSize: "2.5" }],
     ["a word", { pageNumber: "first" }],
     ["a repeated value", { pageSize: ["10", "20"] }],

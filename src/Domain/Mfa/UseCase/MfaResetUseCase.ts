@@ -27,6 +27,7 @@ export interface MfaResetUseCaseDependencies {
   mailService: Pick<IMailService, "sendMfaResetMail">;
   /** Ends the sessions of the account before its factor is removed (EV-163). */
   sessions: Pick<ISessionCutoffRepository, "cutAll">;
+  revokePendingMfa?: (userId: string) => void;
   journal: IActivityJournal;
   logger: ILogger;
 }
@@ -44,6 +45,7 @@ export class MfaResetUseCase {
   private readonly userRepository: Pick<IUserRepository, "queryById">;
   private readonly mailService: Pick<IMailService, "sendMfaResetMail">;
   private readonly sessions: Pick<ISessionCutoffRepository, "cutAll">;
+  private readonly revokePendingMfa?: (userId: string) => void;
   private readonly journal: IActivityJournal;
   private readonly logger: ILogger;
 
@@ -53,6 +55,7 @@ export class MfaResetUseCase {
       userRepository,
       mailService,
       sessions,
+      revokePendingMfa,
       journal,
       logger,
     } = dependencies;
@@ -60,6 +63,7 @@ export class MfaResetUseCase {
     this.userRepository = userRepository;
     this.mailService = mailService;
     this.sessions = sessions;
+    this.revokePendingMfa = revokePendingMfa;
     this.journal = journal;
     this.logger = logger;
   }
@@ -123,6 +127,7 @@ export class MfaResetUseCase {
       // Whoever holds the lost factor's sessions signs in again: first, so
       // that the factor is never removed with them still open (ADR-0139)
       await this.sessions.cutAll(userId, epochSecondsOf(Date.now()));
+      this.revokePendingMfa?.(userId);
       await this.mfaRepository.remove(userId);
       this.logger.info(
         `[MFA] Two-factor authentication of user ${userId} turned off by administrator ${adminId}`,

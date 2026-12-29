@@ -359,6 +359,35 @@ describe("MicroServiceManagementUseCase - Unit Tests", () => {
   });
 
   describe("updateConfiguration", () => {
+    beforeEach(() => {
+      mockMicroServiceRepository.discoverServiceDefinitions.mockResolvedValue([
+        {
+          name: "ms-1",
+          displayName: "MS 1",
+          containerNamePattern: "ms-1",
+          defaultPort: 3000,
+          targetUrl: "http://ms-1:3000/health",
+        },
+      ]);
+    });
+
+    test("refuses an unknown service without calling the configuration repository", async () => {
+      const req = new RequestModel("tx-cfg", {
+        serviceName: "unknown_service",
+        key: "monitoring.health_check_interval_seconds",
+        value: "120",
+        operatorId: "op-1",
+      });
+
+      const res = await useCase.updateConfiguration(req);
+
+      expect(res.errorCode).toBe(DomainErrorCodes.ENTITY_NOT_FOUND);
+      expect(
+        mockMicroServiceRepository.updateConfiguration,
+      ).not.toHaveBeenCalled();
+      expect(configEvents.publishConfigUpdated).not.toHaveBeenCalled();
+    });
+
     test("should validate required configuration fields", async () => {
       const req = new RequestModel<{
         serviceName: string;

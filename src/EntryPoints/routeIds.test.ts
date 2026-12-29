@@ -9,13 +9,13 @@ describe("routeIds", () => {
     ["5", 5],
     [7, 7],
     ["000000000000012", 12],
-    ["999999999999999", 999_999_999_999_999],
+    ["2147483647", 2_147_483_647],
+    [2_147_483_647, 2_147_483_647],
   ])("toId(%j) reads %s", (value, expected) => {
     expect(toId(value)).toBe(expected);
   });
 
-  // EV-144 lot 1 (AUTH-01): Number() and parseInt() read these as integers,
-  // or as another integer than the one the guard would check
+  // Number() and parseInt() read these as integers, or beyond PostgreSQL INT4
   it.each([
     "3.5",
     "3e1",
@@ -27,6 +27,8 @@ describe("routeIds", () => {
     "",
     "0",
     "-1",
+    "2147483648",
+    "999999999999999",
     "1234567890123456",
   ])("toId(%j) refuses it", (value) => {
     expect(toId(value)).toBeNull();
@@ -36,6 +38,7 @@ describe("routeIds", () => {
     [0],
     [-1],
     [1.5],
+    [2_147_483_648],
     [Number.NaN],
     [Number.POSITIVE_INFINITY],
     [2 ** 53],
@@ -43,9 +46,12 @@ describe("routeIds", () => {
     [null],
     [["3"]],
     [{}],
-  ])("toId(%j) refuses a value that is not a positive integer", (value) => {
-    expect(toId(value)).toBeNull();
-  });
+  ])(
+    "toId(%j) refuses a value that is not a positive 32-bit integer",
+    (value) => {
+      expect(toId(value)).toBeNull();
+    },
+  );
 
   it("toUserId keeps an account id in lower case", () => {
     expect(toUserId(ID)).toBe(ID);

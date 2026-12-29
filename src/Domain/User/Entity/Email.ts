@@ -10,6 +10,7 @@ export class Email {
    * characters).
    */
   private static isWellFormed(address: string): boolean {
+    if (address.includes("\0")) return false;
     const parts = address.split("@");
     if (parts.length !== 2 || /\s/.test(address)) return false;
     const [local = "", domain = ""] = parts;

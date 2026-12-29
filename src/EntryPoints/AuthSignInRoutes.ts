@@ -293,7 +293,10 @@ const pendingMfaSignIn =
     const response = new ResponseModel<SingInResponse>(transactionId);
     const pendingToken = queryText(req.cookies?.[MFA_PENDING_COOKIE]);
     try {
-      if (!pendingToken || !mfaSignIn.pendingUser(pendingToken)) {
+      const hasPending = pendingToken
+        ? await mfaSignIn.hasPending(pendingToken)
+        : false;
+      if (!hasPending) {
         res
           .status(HttpStatusCodes.UNAUTHORIZED)
           .json(

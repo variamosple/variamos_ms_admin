@@ -341,9 +341,13 @@ export class UserAuthUseCase {
   ): Promise<ResponseModel<User>> {
     const response = new ResponseModel<User>(request.transactionId);
     try {
-      let guestId = request.data || crypto.randomUUID();
+      const requestedId = request.data;
+      let guestId = requestedId || crypto.randomUUID();
       while (await this.isRegistered(guestId, request.transactionId)) {
         guestId = crypto.randomUUID();
+      }
+      if (requestedId && guestId === requestedId) {
+        await this.guests.touch(guestId);
       }
       response.data = await this.guestUser(guestId, request.transactionId);
     } catch (error) {

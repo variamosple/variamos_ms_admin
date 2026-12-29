@@ -1,7 +1,13 @@
 import { z } from "zod";
 import { GUEST_SECRET_MAX } from "#src/Domain/User/Entity/GuestSecret.js";
 import { TIME_ZONE_MAX } from "#src/Domain/User/Entity/UserPreferences.js";
-import { EMAIL_MAX, NAME_MAX, SECRET_MAX, text } from "./requestBody.js";
+import {
+  EMAIL_MAX,
+  NAME_MAX,
+  SECRET_MAX,
+  safeString,
+  text,
+} from "./requestBody.js";
 
 // Bodies of the authentication routes (EV-97 lot 6a). Business rules stay
 // in the domain: these schemas only refuse a wrong type or an oversized value
@@ -32,17 +38,17 @@ export const googleCallbackBody = z.object({
 });
 
 export const personalInformationBody = z.object({
-  countryCode: z.string().max(16).nullable().optional(),
+  countryCode: safeString(16).nullable().optional(),
 });
 
-// The country of the browser's time zone, for an account without one (EV-90)
+// The country of the browser's time zone, for an account without one
 export const defaultCountryBody = z.object({
   countryCode: text(16),
 });
 
-// An IANA time zone, or null for the browser's (EV-115 lot C)
+// An IANA time zone, or null for the browser's
 export const preferencesBody = z.object({
-  timeZone: z.string().max(TIME_ZONE_MAX).nullable(),
+  timeZone: safeString(TIME_ZONE_MAX).nullable(),
 });
 
 export const passwordUpdateBody = z.object({
@@ -60,7 +66,7 @@ export const guestSignInBody = z.object({
     .preprocess(emptyAsNull, z.uuid().nullish())
     .transform((id) => id?.toLowerCase() ?? null),
   guestSecret: z
-    .preprocess(emptyAsNull, z.string().max(GUEST_SECRET_MAX).nullish())
+    .preprocess(emptyAsNull, safeString(GUEST_SECRET_MAX).nullish())
     .transform((secret) => secret ?? null),
 });
 

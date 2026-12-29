@@ -3,6 +3,7 @@ import type {
   IUserMfaRepository,
   UserMfaRecord,
 } from "#src/Domain/Mfa/Repository/IUserMfaRepository.js";
+import { transactionOf, withTransaction } from "../transactionOf.js";
 
 interface UserMfaRow {
   user_id: string;
@@ -31,10 +32,11 @@ export class UserMfaRepositoryImpl implements IUserMfaRepository {
     replacements: Record<string, unknown>,
     transaction?: Transaction,
   ): Promise<T[]> {
+    const active = transaction ?? transactionOf(undefined, this.sequelize);
     return this.sequelize.query<T>(sql, {
       replacements,
       type: QueryTypes.SELECT,
-      transaction,
+      ...(active ? { transaction: active } : {}),
     });
   }
 
@@ -141,8 +143,8 @@ export class UserMfaRepositoryImpl implements IUserMfaRepository {
   }
 
   public async remove(userId: string): Promise<void> {
-    await this.sequelize.transaction(async (transaction) => {
-      // The trusted browsers go with the factor (lot 6)
+    await withTransaction(this.sequelize, async (transaction) => {
+      // The trusted browsers go with the factor
       for (const table of [
         "user_mfa_trusted_device",
         "user_mfa_recovery_code",
