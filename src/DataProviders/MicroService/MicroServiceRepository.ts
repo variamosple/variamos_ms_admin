@@ -42,6 +42,10 @@ import { MicroServiceHealthLogModel } from "./MicroServiceHealthLogModel.js";
  */
 const UPTIME_MAX_AGE_MS = 30_000;
 
+// Cap cached uptime summaries so arbitrary service-name queries cannot grow
+// memory unboundedly.
+export const MAX_UPTIME_CACHE_ENTRIES = 64;
+
 /** Shown on the screen instead of an empty list. */
 export const DOCKER_UNREACHABLE_MESSAGE =
   "The services cannot be listed: Docker does not answer. Their health checks go on.";
@@ -68,6 +72,8 @@ export class MicroServiceRepositoryImpl implements IMicroServiceRepository {
       config.statistics ?? new HealthLogStatistics(VARIAMOS_ORM, DB_SCHEMA);
     this.recentUptimes = new RecentResults(
       config.uptimeMaxAgeMs ?? UPTIME_MAX_AGE_MS,
+      undefined,
+      MAX_UPTIME_CACHE_ENTRIES,
     );
   }
 
@@ -137,60 +143,57 @@ export class MicroServiceRepositoryImpl implements IMicroServiceRepository {
           def.name.toLowerCase().includes(nameFilter),
       );
 
-      // One query for the uptime of every listed service
-      const uptimeSummaries = new Map(
-        (
-          await this.uptimeSummaries(
-            discoveredDefs.map((def) => def.name),
-          ).catch((err) => {
-            logger.warn(
-              `Could not calculate uptime summaries: ${errorMessage(err)}`,
-            );
-            return [];
-          })
-        ).map((summary) => [summary.serviceName, summary]),
-      );
+      const serviceNames = discoveredDefs.map((def) => def.name);
 
-      const services = await Promise.all(
-        discoveredDefs.map(async (def) => {
-          const containerInfos = this.containerInfosOf(containers, def);
-
-          const latestHealthLog = await MicroServiceHealthLogModel.findOne({
-            where: { serviceName: def.name },
-            order: [["checked_at", "DESC"]],
-          }).catch((err) => {
-            logger.warn(
-              `Could not query latest health log: ${errorMessage(err)}`,
-            );
-            return null;
-          });
-          const uptimeSummary = uptimeSummaries.get(def.name);
-
-          const status = resolveServiceStatus(
-            containerInfos,
-            latestHealthLog?.status,
+      // Batch both uptime summaries and latest probes in one round-trip each
+      // instead of querying the latest health log per service (N+1).
+      const [uptimeList, latestHealthLogs] = await Promise.all([
+        this.uptimeSummaries(serviceNames).catch((err) => {
+          logger.warn(
+            `Could not calculate uptime summaries: ${errorMessage(err)}`,
           );
-
-          // Without a persisted health log there is no measurement: leave the
-          // fields undefined instead of showing a fabricated 0 ms.
-          const healthInfo: MicroServiceStatusInfo = {
-            status,
-            serviceName: def.name,
-            responseTimeMs: latestHealthLog?.responseTimeMs,
-            checkedAt: latestHealthLog?.checkedAt,
-          };
-
-          return new MicroServiceDetailed({
-            serviceName: def.name,
-            displayName: def.displayName,
-            health: healthInfo,
-            replicasCount: containerInfos.length || (status === "UP" ? 1 : 0),
-            containers: containerInfos,
-            uptimeSummary,
-            targetUrl: def.targetUrl,
-          });
+          return [];
         }),
+        this.statistics.latestChecks(serviceNames).catch((err) => {
+          logger.warn(
+            `Could not query latest health logs: ${errorMessage(err)}`,
+          );
+          return new Map();
+        }),
+      ]);
+      const uptimeSummaries = new Map(
+        uptimeList.map((summary) => [summary.serviceName, summary]),
       );
+
+      const services = discoveredDefs.map((def) => {
+        const containerInfos = this.containerInfosOf(containers, def);
+        const latestHealthLog = latestHealthLogs.get(def.name);
+        const uptimeSummary = uptimeSummaries.get(def.name);
+
+        const status = resolveServiceStatus(
+          containerInfos,
+          latestHealthLog?.status,
+        );
+
+        // Without a persisted health log there is no measurement: leave the
+        // fields undefined instead of showing a fabricated 0 ms.
+        const healthInfo: MicroServiceStatusInfo = {
+          status,
+          serviceName: def.name,
+          responseTimeMs: latestHealthLog?.responseTimeMs,
+          checkedAt: latestHealthLog?.checkedAt,
+        };
+
+        return new MicroServiceDetailed({
+          serviceName: def.name,
+          displayName: def.displayName,
+          health: healthInfo,
+          replicasCount: containerInfos.length || (status === "UP" ? 1 : 0),
+          containers: containerInfos,
+          uptimeSummary,
+          targetUrl: def.targetUrl,
+        });
+      });
 
       response.data = services;
       response.totalCount = services.length;
@@ -239,10 +242,11 @@ export class MicroServiceRepositoryImpl implements IMicroServiceRepository {
       // Same matching and fields as the list
       const containerInfos = this.containerInfosOf(containers, def);
 
-      const latestHealthLog = await MicroServiceHealthLogModel.findOne({
-        where: { serviceName: def.name },
-        order: [["checked_at", "DESC"]],
-      });
+      const [latestHealthLogs, [uptimeSummary]] = await Promise.all([
+        this.statistics.latestChecks([def.name]),
+        this.uptimeSummaries([def.name]),
+      ]);
+      const latestHealthLog = latestHealthLogs.get(def.name);
 
       const status = resolveServiceStatus(
         containerInfos,
@@ -256,8 +260,6 @@ export class MicroServiceRepositoryImpl implements IMicroServiceRepository {
         responseTimeMs: latestHealthLog?.responseTimeMs,
         checkedAt: latestHealthLog?.checkedAt,
       };
-
-      const [uptimeSummary] = await this.uptimeSummaries([def.name]);
 
       response.data = new MicroServiceDetailed({
         serviceName: def.name,

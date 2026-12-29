@@ -32,6 +32,7 @@ describe("MicroServiceRepositoryImpl when Docker does not answer", () => {
       statistics: {
         uptimeCounts: vi.fn().mockResolvedValue(new Map()),
         lastStatuses: vi.fn().mockResolvedValue(new Map()),
+        latestChecks: vi.fn().mockResolvedValue(new Map()),
       } as unknown as HealthLogStatistics,
     });
     listContainers = vi.fn();
@@ -136,6 +137,7 @@ describe("MicroServiceRepositoryImpl container resources (EV-86 lot 2)", () => {
       statistics: {
         uptimeCounts: vi.fn().mockResolvedValue(new Map()),
         lastStatuses: vi.fn().mockResolvedValue(new Map()),
+        latestChecks: vi.fn().mockResolvedValue(new Map()),
       } as unknown as HealthLogStatistics,
       // Values for any id: only a running container may show them
       resources: { resourcesOf: () => resources },
