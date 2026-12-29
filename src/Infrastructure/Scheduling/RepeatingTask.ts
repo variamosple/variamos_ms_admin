@@ -58,6 +58,8 @@ export class RepeatingTask {
   private readonly timeoutMs?: number;
   private readonly logRuns: boolean;
   private timer: NodeJS.Timeout | undefined;
+  private stopped = false;
+  private activeRun: Promise<void> | null = null;
   private runningSince: Date | null = null;
   private stuck = false;
   private lastRunAt: Date | null = null;
@@ -95,12 +97,24 @@ export class RepeatingTask {
   }
 
   public start(): void {
+    this.stopped = false;
     if (!this.timer) this.schedule();
   }
 
   public stop(): void {
+    this.stopped = true;
     clearInterval(this.timer);
     this.timer = undefined;
+  }
+
+  /**
+   * Resolves once any run currently in flight finishes (never rejects). Used
+   * during graceful shutdown before closing the database pool.
+   */
+  public async drain(): Promise<void> {
+    if (this.activeRun !== null) {
+      await this.activeRun.catch(() => undefined);
+    }
   }
 
   /** The state of the runs since the service started. */
@@ -133,6 +147,7 @@ export class RepeatingTask {
   }
 
   private async runOnce(): Promise<void> {
+    if (this.stopped) return;
     if (this.runningSince) {
       logger.warn(`${this.name}: previous run still going, this one skipped`);
       // Within its time limit a long run is no failure; past it, each turn is
@@ -152,6 +167,17 @@ export class RepeatingTask {
     const outcome = Promise.resolve()
       .then(() => this.run())
       .then(failureOf, errorMessage);
+    const inFlight = outcome.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.activeRun = inFlight;
+    void inFlight.finally(() => {
+      if (this.activeRun === inFlight) {
+        this.activeRun = null;
+      }
+    });
+
     const limitMs = this.limitMs();
     const failure = await this.within(outcome, limitMs);
     if (failure === TIMED_OUT) {

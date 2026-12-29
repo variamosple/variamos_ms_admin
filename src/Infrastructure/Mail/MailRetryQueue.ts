@@ -43,6 +43,7 @@ const isFinal = (error: unknown): boolean => {
 /** Tries the failed mails again later, then gives up and counts them. */
 export class MailRetryQueue {
   private readonly waiting = new Set<NodeJS.Timeout>();
+  private stopped = false;
   private abandoned = 0;
   private lastAbandonedAt: Date | null = null;
 
@@ -58,6 +59,12 @@ export class MailRetryQueue {
   public failed(mail: OutgoingMail, error: unknown, attempt = 1): boolean {
     const to = maskEmail(mail.to);
     const reason = errorMessage(error);
+    if (this.stopped) {
+      this.giveUp(
+        `to ${to} at shutdown after ${attempt} attempt(s): ${reason}`,
+      );
+      return false;
+    }
     const delayMs = this.limits.delaysMs[attempt - 1];
     if (isFinal(error) || delayMs === undefined) {
       this.giveUp(`to ${to} after ${attempt} attempt(s): ${reason}`);
@@ -89,6 +96,7 @@ export class MailRetryQueue {
 
   /** At shutdown: the waiting mails are dropped, and counted in the log. */
   public stop(): void {
+    this.stopped = true;
     const dropped = this.waiting.size;
     for (const timer of this.waiting) clearTimeout(timer);
     this.waiting.clear();
@@ -98,6 +106,7 @@ export class MailRetryQueue {
   }
 
   private async tryAgain(mail: OutgoingMail, attempt: number): Promise<void> {
+    if (this.stopped) return;
     try {
       await this.deliver(mail);
       logger.info(
