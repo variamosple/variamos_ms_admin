@@ -8,6 +8,7 @@ import { MicroServiceAuditEntry } from "#src/Domain/MicroService/Entity/MicroSer
 import type { MicroServiceHealthInfo } from "#src/Domain/MicroService/Entity/MicroServiceHealth.js";
 import type { IMicroServiceControlRepository } from "#src/Domain/MicroService/Repository/IMicroServiceControlRepository.js";
 import { ConfigurationModel } from "../Configuration/Configuration.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { UserModel } from "../User/User.js";
 import { isMonitoredContainer } from "./dockerContainers.js";
 import { MicroServiceAuditLogModel } from "./MicroServiceAuditLogModel.js";
@@ -139,7 +140,10 @@ export class MicroServiceControlRepositoryImpl
       // No health line here: whether the service came back is for the next
       // real check to say, never an UP written without a measurement (EV-86)
     } catch (error) {
-      logger.err(error);
+      logRepositoryError(
+        "MicroServiceControlRepository.startMicroService",
+        error,
+      );
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Failed to start microservice container",
@@ -180,7 +184,10 @@ export class MicroServiceControlRepositoryImpl
       // whether the service answers; a row without a measure would count in
       // the uptime and pull the mean latency down (MET-25)
     } catch (error) {
-      logger.err(error);
+      logRepositoryError(
+        "MicroServiceControlRepository.stopMicroService",
+        error,
+      );
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Failed to stop microservice container",
@@ -220,7 +227,10 @@ export class MicroServiceControlRepositoryImpl
       // No health line here: whether the service came back is for the next
       // real check to say, never an UP written without a measurement (EV-86)
     } catch (error) {
-      logger.err(error);
+      logRepositoryError(
+        "MicroServiceControlRepository.restartMicroService",
+        error,
+      );
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Failed to restart microservice container",
@@ -260,7 +270,10 @@ export class MicroServiceControlRepositoryImpl
         timestamps: true,
       });
     } catch (error) {
-      logger.err(error);
+      logRepositoryError(
+        "MicroServiceControlRepository.watchMicroServiceLogs",
+        error,
+      );
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -314,7 +327,7 @@ export class MicroServiceControlRepositoryImpl
       );
       response.totalCount = logs.length;
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("MicroServiceControlRepository.queryAuditLogs", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Failed to query audit logs",

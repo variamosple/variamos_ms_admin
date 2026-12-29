@@ -11,7 +11,10 @@ import type { IGitHubTokenProvider } from "#src/Domain/Bug/Service/IGitHubTokenP
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
-import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
+import {
+  errorMessage,
+  safeErrorSummary,
+} from "#src/Domain/Core/Error/errorMessage.js";
 import { INTERNAL_ERROR_MESSAGE } from "#src/Domain/Core/Error/InternalErrorMessage.js";
 import type {
   GitHubIssue,
@@ -203,7 +206,7 @@ export class BugSyncUseCase {
         return response.withError(DomainErrorCodes.SYSTEM_ERROR, message);
       }
     } catch (error) {
-      this.logger.err(error);
+      this.logger.err(`BugSyncUseCase.syncBugs: ${safeErrorSummary(error)}`);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;

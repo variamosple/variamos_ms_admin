@@ -190,7 +190,9 @@ describe("SecurityAlertDetector, new devices", () => {
         }),
       ),
     ).resolves.toBeUndefined();
-    expect(logger.err).toHaveBeenCalledWith(new Error("down"));
+    expect(logger.err).toHaveBeenCalledWith(
+      "[SECURITY ALERTS] Failed to observe access event: Error",
+    );
   });
 });
 
@@ -407,7 +409,9 @@ describe("SecurityAlertDetector, sensitive changes", () => {
     );
 
     expect(notifier.notify).not.toHaveBeenCalled();
-    expect(logger.err).toHaveBeenCalledWith(new Error("database down"));
+    expect(logger.err).toHaveBeenCalledWith(
+      "[SECURITY ALERTS] Failed to observe access event: Error",
+    );
   });
 });
 
@@ -536,7 +540,7 @@ describe("SecurityAlertDetector, delivery", () => {
 
     expect(notifier.notify).toHaveBeenCalledOnce();
     expect(logger.err).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "journal down" }),
+      "[SECURITY ALERTS] Failed to observe access event: Error",
     );
   });
 
@@ -616,7 +620,7 @@ describe("SecurityAlertDetector, delivery", () => {
 
     await expect(raiseOne(detector)).resolves.toBeUndefined();
     expect(logger.err).toHaveBeenCalledWith(
-      expect.objectContaining({ message: "database down" }),
+      "[SECURITY ALERTS] Failed to observe access event: Error",
     );
   });
 });

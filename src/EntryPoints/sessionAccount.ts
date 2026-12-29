@@ -1,5 +1,6 @@
 import { validateSession } from "@variamosple/variamos-security";
 import type { Request } from "express";
+import { describeError } from "#src/common/describeError.js";
 import logger from "#src/common/logger.js";
 import { queryText } from "./queryText.js";
 
@@ -24,8 +25,9 @@ export async function sessionAccountIdOf(
     // createJwt writes the account id in sub, and only there
     return session?.data?.sub || undefined;
   } catch (e) {
-    logger.err(`${route}: Error during session validation:`);
-    logger.err(e);
+    logger.err(
+      `${route}: Error during session validation: ${describeError(e)}`,
+    );
     return undefined;
   }
 }

@@ -74,7 +74,7 @@ describe("sessionAccountIdOf (EV-23)", () => {
       ),
     ).toBe(undefined);
     expect(logger.err).toHaveBeenCalledWith(
-      "POST /x: Error during session validation:",
+      expect.stringContaining("POST /x: Error during session validation:"),
     );
   });
 });

@@ -3,6 +3,7 @@ import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainError } from "#src/Domain/Core/Error/DomainError.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
+import { safeErrorSummary } from "#src/Domain/Core/Error/errorMessage.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { IMailService } from "#src/Domain/Mail/IMailService.js";
 import type { IGuestRoleRepository } from "#src/Domain/Role/Repository/IGuestRoleRepository.js";
@@ -157,7 +158,9 @@ export class UserAuthUseCase {
         `${home}/#/forgot-password`,
       );
     } catch (error) {
-      this.logger.err(error);
+      this.logger.err(
+        `Error sending existing-account sign-up notice: ${safeErrorSummary(error)}`,
+      );
     }
   }
 
@@ -203,8 +206,7 @@ export class UserAuthUseCase {
         rehashed,
       );
     } catch (error) {
-      this.logger.err("Error in signIn:");
-      this.logger.err(error);
+      this.logger.err(`Error in signIn: ${safeErrorSummary(error)}`);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -276,8 +278,7 @@ export class UserAuthUseCase {
       open.data = await this.userRepository.recordSignIn(account);
       return open;
     } catch (error) {
-      this.logger.err("Error in signInWithGoogle:");
-      this.logger.err(error);
+      this.logger.err(`Error in signInWithGoogle: ${safeErrorSummary(error)}`);
       return new ResponseModel<User>(request.transactionId).withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",

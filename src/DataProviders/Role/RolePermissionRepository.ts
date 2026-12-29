@@ -1,5 +1,4 @@
 import { ForeignKeyConstraintError, QueryTypes } from "sequelize";
-import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
@@ -10,6 +9,7 @@ import type { IRolePermissionRepository } from "#src/Domain/Role/Repository/IRol
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { BaseRepository } from "../BaseRepository.js";
 import { likeOf } from "../likeOf.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import type { PermissionModel } from "../Permission/Permission.js";
 import {
   transactionOf,
@@ -76,8 +76,7 @@ export class RolePermissionRepositoryImpl
         },
       ).then((res) => res.map(({ id, name }) => new Permission(id, name)));
     } catch (error) {
-      logger.err("Error in queryRolePermissions:");
-      logger.err(error);
+      logRepositoryError("Error in queryRolePermissions", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -128,8 +127,7 @@ export class RolePermissionRepositoryImpl
           "This role or this permission does not exist.",
         );
       }
-      logger.err("Error in createRolePermission:");
-      logger.err(error);
+      logRepositoryError("Error in createRolePermission", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -170,8 +168,7 @@ export class RolePermissionRepositoryImpl
         ...(transaction ? { transaction } : {}),
       });
     } catch (error) {
-      logger.err("Error in deleteRolePermission:");
-      logger.err(error);
+      logRepositoryError("Error in deleteRolePermission", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",

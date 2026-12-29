@@ -1,5 +1,4 @@
 import { literal, Op, type Transaction } from "sequelize";
-import logger from "#src/common/logger.js";
 import { Bug } from "#src/Domain/Bug/Entity/Bug.js";
 import type { BugComponentValue } from "#src/Domain/Bug/Entity/BugComponent.js";
 import type { BugPriorityValue } from "#src/Domain/Bug/Entity/BugPriority.js";
@@ -13,6 +12,7 @@ import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { INTERNAL_ERROR_MESSAGE } from "#src/Domain/Core/Error/InternalErrorMessage.js";
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { UserModel } from "../User/User.js";
 import { BugModel } from "./Bug.js";
 import { BugAttachmentModel } from "./BugAttachment.js";
@@ -94,7 +94,7 @@ export class BugRepositoryImpl implements IBugRepository {
         }
       });
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("BugRepository.saveOrUpdateBug", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;
@@ -169,7 +169,7 @@ export class BugRepositoryImpl implements IBugRepository {
           .build();
       });
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("BugRepository.moveBugTo", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;
@@ -277,7 +277,7 @@ export class BugRepositoryImpl implements IBugRepository {
         response.data = bugFromRow(freshBug).build();
       });
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("BugRepository.createBug", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;
@@ -312,7 +312,7 @@ export class BugRepositoryImpl implements IBugRepository {
       });
       if (row) response.data = bugFromRow(row).build();
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("BugRepository.findRecentDuplicate", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;
@@ -379,7 +379,7 @@ export class BugRepositoryImpl implements IBugRepository {
           .build();
       });
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("BugRepository.applyStatusUpdate", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);
     }
     return response;

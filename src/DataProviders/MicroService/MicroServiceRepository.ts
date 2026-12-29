@@ -22,6 +22,7 @@ import {
   uptimeWindow,
 } from "#src/Domain/MicroService/Service/UptimeSummary.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { RecentResults } from "../RecentResults.js";
 import type { IContainerResources } from "./ContainerResourceSampler.js";
 import {
@@ -194,8 +195,7 @@ export class MicroServiceRepositoryImpl implements IMicroServiceRepository {
       response.data = services;
       response.totalCount = services.length;
     } catch (error) {
-      logger.err("Error in queryMicroServices:");
-      logger.err(error);
+      logRepositoryError("Error in queryMicroServices", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -269,8 +269,7 @@ export class MicroServiceRepositoryImpl implements IMicroServiceRepository {
         targetUrl: def.targetUrl,
       });
     } catch (error) {
-      logger.err("Error in queryByName:");
-      logger.err(error);
+      logRepositoryError("Error in queryByName", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -296,7 +295,7 @@ export class MicroServiceRepositoryImpl implements IMicroServiceRepository {
       const { serviceName, days = 30 } = request.data;
       [response.data] = await this.uptimeSummaries([serviceName], days);
     } catch (error) {
-      logger.err(error);
+      logRepositoryError("MicroServiceRepository.getHealthHistory", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Failed to fetch health history",

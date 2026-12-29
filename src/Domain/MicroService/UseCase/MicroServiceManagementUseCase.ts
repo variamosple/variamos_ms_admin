@@ -10,6 +10,7 @@ import type { IConfigurationRepository } from "#src/Domain/Configuration/Reposit
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
+import { safeErrorSummary } from "#src/Domain/Core/Error/errorMessage.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { MicroServiceConfigItem } from "../Entity/MicroServiceConfigItem.js";
 import { isRunning } from "../Entity/MicroServiceHealth.js";
@@ -290,7 +291,9 @@ export class MicroServiceManagementUseCase {
       }
       return defaultResponse;
     } catch (error) {
-      this.logger.err(error);
+      this.logger.err(
+        `MicroServiceManagementUseCase.triggerHealthChecks: ${safeErrorSummary(error)}`,
+      );
       return defaultResponse.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Failed to trigger health checks.",

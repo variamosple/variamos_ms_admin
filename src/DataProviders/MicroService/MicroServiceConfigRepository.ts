@@ -1,5 +1,4 @@
 import { Op, type Transaction } from "sequelize";
-import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
@@ -14,6 +13,7 @@ import {
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { ConfigurationModel } from "../Configuration/Configuration.js";
 import type { SecretConfigurationValue } from "../Configuration/SecretConfigurationValue.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { MicroServiceAuditLogModel } from "./MicroServiceAuditLogModel.js";
 
 interface ServiceConfigurationChange {
@@ -70,7 +70,10 @@ export class MicroServiceConfigRepositoryImpl
       response.data = configs.map((c) => this.configItemOf(c, serviceName));
       response.totalCount = configs.length;
     } catch (error) {
-      logger.err(error);
+      logRepositoryError(
+        "MicroServiceConfigRepository.queryConfigurations",
+        error,
+      );
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Failed to query configurations",
@@ -110,7 +113,10 @@ export class MicroServiceConfigRepositoryImpl
       }
       response.data = this.configItemOf(written, serviceName);
     } catch (error) {
-      logger.err(error);
+      logRepositoryError(
+        "MicroServiceConfigRepository.updateConfiguration",
+        error,
+      );
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Failed to update configuration",

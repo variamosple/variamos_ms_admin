@@ -180,7 +180,7 @@ describe("UserAuthUseCase", () => {
         const res = await useCase.signUp(registration());
         await vi.waitFor(() =>
           expect(logger.err).toHaveBeenCalledWith(
-            expect.objectContaining({ message: "SMTP down" }),
+            "Error sending existing-account sign-up notice: Error",
           ),
         );
 
@@ -277,7 +277,7 @@ describe("UserAuthUseCase", () => {
 
       expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
       expect(res.message).toBe("Internal server error");
-      expect(logger.err).toHaveBeenCalledWith(new Error("db down"));
+      expect(logger.err).toHaveBeenCalledWith("Error in signIn: Error");
     });
   });
 
@@ -501,7 +501,9 @@ describe("UserAuthUseCase", () => {
       expect(res.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
       expect(res.message).toBe("Internal server error");
       expect(res.data).toBeUndefined();
-      expect(logger.err).toHaveBeenCalledWith(new Error("db down"));
+      expect(logger.err).toHaveBeenCalledWith(
+        "Error in signInWithGoogle: Error",
+      );
     });
   });
 

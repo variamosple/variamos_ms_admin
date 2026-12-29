@@ -3,6 +3,7 @@ import {
   isSecuritySetting,
   type ProtectedRoles,
 } from "#src/Domain/AccessControl/ProtectedRoles.js";
+import { safeErrorSummary } from "#src/Domain/Core/Error/errorMessage.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import type { AccessEntry } from "./AccessEntry.js";
 import type { ActivityEntry, ActivityValues } from "./ActivityEntry.js";
@@ -176,7 +177,9 @@ export class SecurityAlertDetector {
         await this.newDevices?.observe(entry, policy.newDeviceScope, at);
       }
     } catch (error) {
-      this.logger.err(error);
+      this.logger.err(
+        `[SECURITY ALERTS] Failed to observe access event: ${safeErrorSummary(error)}`,
+      );
     }
   }
 
@@ -211,7 +214,9 @@ export class SecurityAlertDetector {
         );
       }
     } catch (error) {
-      this.logger.err(error);
+      this.logger.err(
+        `[SECURITY ALERTS] Failed to observe access event: ${safeErrorSummary(error)}`,
+      );
     }
   }
 
@@ -351,7 +356,9 @@ export class SecurityAlertDetector {
         transactionId: null,
       });
     } catch (error) {
-      this.logger.err(error);
+      this.logger.err(
+        `[SECURITY ALERTS] Failed to observe access event: ${safeErrorSummary(error)}`,
+      );
     }
   }
 

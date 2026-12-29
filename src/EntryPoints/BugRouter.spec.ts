@@ -1011,7 +1011,7 @@ describe("BugRouter HTTP Integration Tests", () => {
       expect(res.status).toBe(201);
       expect(mockValidateSession).toHaveBeenCalledWith("bad-token");
       expect(mockLoggerErr).toHaveBeenCalledWith(
-        "POST /bugs: Error during session validation:",
+        expect.stringContaining("POST /bugs: Error during session validation:"),
       );
       // Fall back to guest (createdById is undefined)
       expect(mockBugSubmissionUseCase.createBug).toHaveBeenCalledWith(

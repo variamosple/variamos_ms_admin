@@ -24,6 +24,11 @@ const FORBIDDEN_PATTERNS: readonly ForbiddenPattern[] = [
     reason: "dumps a whole object (printFull); use describeError()",
   },
   {
+    pattern: /logger\.\w+\(\s*(error|err|e)\s*[,)]/,
+    reason:
+      "logs a raw error object; use logRepositoryError(), safeErrorSummary() or describeError()",
+  },
+  {
     pattern: /JSON\.stringify\(\s*session/,
     reason: "logs a decoded session",
   },

@@ -1,5 +1,4 @@
 import { Op, UniqueConstraintError, type WhereOptions } from "sequelize";
-import logger from "#src/common/logger.js";
 import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
@@ -8,6 +7,7 @@ import { PermissionFilter } from "#src/Domain/Permission/Entity/PermissionFilter
 import type { IPermissionRepository } from "#src/Domain/Permission/Repository/IPermissionRepository.js";
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { likeOf } from "../likeOf.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { RolePermissionModel } from "../Role/RolePermission.js";
 import {
   transactionOf,
@@ -60,8 +60,7 @@ export class PermissionRepositoryImpl implements IPermissionRepository {
         permissions.map(({ id, name }) => new Permission(id, name)),
       );
     } catch (error) {
-      logger.err("Error in queryPermissions:");
-      logger.err(error);
+      logRepositoryError("Error in queryPermissions", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -101,8 +100,7 @@ export class PermissionRepositoryImpl implements IPermissionRepository {
       if (error instanceof UniqueConstraintError) {
         return response.withError(DomainErrorCodes.DUPLICATE_ENTITY, TAKEN);
       }
-      logger.err("Error in createPermission:");
-      logger.err(error);
+      logRepositoryError("Error in createPermission", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -138,8 +136,7 @@ export class PermissionRepositoryImpl implements IPermissionRepository {
         );
       }
     } catch (error) {
-      logger.err("Error in deletePermission:");
-      logger.err(error);
+      logRepositoryError("Error in deletePermission", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -163,8 +160,7 @@ export class PermissionRepositoryImpl implements IPermissionRepository {
         permission ? new Permission(permission.id, permission.name) : undefined,
       );
     } catch (error) {
-      logger.err("Error in queryById:");
-      logger.err(error);
+      logRepositoryError("Error in queryById", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -215,8 +211,7 @@ export class PermissionRepositoryImpl implements IPermissionRepository {
       if (error instanceof UniqueConstraintError) {
         return response.withError(DomainErrorCodes.DUPLICATE_ENTITY, TAKEN);
       }
-      logger.err("Error in updatePermission:");
-      logger.err(error);
+      logRepositoryError("Error in updatePermission", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",

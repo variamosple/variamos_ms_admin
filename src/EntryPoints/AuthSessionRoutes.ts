@@ -160,8 +160,7 @@ const sessionInfo =
 
       await renewSession(ctx, req, res, user);
     } catch (error) {
-      logger.err("Error verifying JWT:");
-      logger.err(error);
+      logger.err(`Error verifying JWT: ${describeError(error)}`);
       res
         .status(HttpStatusCodes.UNAUTHORIZED)
         .json(

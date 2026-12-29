@@ -6,6 +6,7 @@ import { fieldOf } from "#src/Domain/Core/Value/fieldOf.js";
 import { Country } from "#src/Domain/Countries/Entity/Country.js";
 import type { ICountriesRepository } from "#src/Domain/Countries/Repository/ICountriesRepository.js";
 import { BaseRepository } from "../BaseRepository.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { UserModel } from "../User/User.js";
 import { CountryModel } from "./Country.js";
 import { IpCountryCache, type IpCountryLookup } from "./IpCountryCache.js";
@@ -58,8 +59,7 @@ export class CountriesRepositoryImpl
         ),
       );
     } catch (error) {
-      logger.err("Error in getCountries:");
-      logger.err(error);
+      logRepositoryError("Error in getCountries", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -77,8 +77,7 @@ export class CountriesRepositoryImpl
         (result) => result?.countryCode,
       );
     } catch (error) {
-      logger.err("Error in getUserCountryCode:");
-      logger.err(error);
+      logRepositoryError("Error in getUserCountryCode", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -126,8 +125,7 @@ export class CountriesRepositoryImpl
         countryCode: typeof code === "string" ? code : undefined,
       };
     } catch (error) {
-      logger.err("Error in getIpCountryCode:");
-      logger.err(error);
+      logRepositoryError("Error in getIpCountryCode", error);
       lookup = { failed: true };
     }
     this.ipCountries.set(address, lookup);

@@ -12,6 +12,7 @@ import type {
 } from "#src/Domain/User/IUserSignInRepository.js";
 import type { IPasswordHasher } from "#src/Domain/User/Service/IPasswordHasher.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
+import { logRepositoryError } from "../logRepositoryError.js";
 import { UserModel } from "./User.js";
 import { accountOf, byAddress, withRolesAndPermissions } from "./userRows.js";
 
@@ -73,8 +74,7 @@ export class UserSignInRepositoryImpl implements IUserSignInRepository {
         .setEmail(newUser.email)
         .build();
     } catch (error) {
-      logger.err("Error in signUp:");
-      logger.err(error);
+      logRepositoryError("Error in signUp", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -102,8 +102,7 @@ export class UserSignInRepositoryImpl implements IUserSignInRepository {
         where: { id: userId },
       }).then((count) => count > 0);
     } catch (error) {
-      logger.err("Error in userExists:");
-      logger.err(error);
+      logRepositoryError("Error in userExists", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -179,8 +178,7 @@ export class UserSignInRepositoryImpl implements IUserSignInRepository {
       // The use case refuses a closed account, then records the sign-in
       response.data = accountOf(dbUser);
     } catch (error) {
-      logger.err("Error in findOrCreateUser:");
-      logger.err(error);
+      logRepositoryError("Error in findOrCreateUser", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
