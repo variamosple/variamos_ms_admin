@@ -1218,6 +1218,12 @@ describe.skipIf(!url)("Schema migrations on PostgreSQL", () => {
   it("gives a new account its default roles, and every statistics function (EV-90)", async () => {
     await createSchema("t15_signup");
     await createPermissionTables("t15_signup", []);
+    for (const id of SIGN_UP_DEFAULT_ROLE_IDS) {
+      await sequelize.query(
+        `INSERT INTO "t15_signup"."role" ("id", "name") VALUES (:id, :name)`,
+        { replacements: { id, name: `Role ${id}` } },
+      );
+    }
 
     await migrate("t15_signup");
     await sequelize.query(

@@ -41,6 +41,9 @@ describe("VariamosORM", () => {
       host: "db",
       database: "the-database",
     });
+    expect(
+      (migration as unknown as { options?: { pool?: unknown } })?.options?.pool,
+    ).toMatchObject({ max: 2, min: 0 });
     expect(service.config.username).toBe("service");
   });
 
