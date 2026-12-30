@@ -19,6 +19,9 @@ export const MFA_SIGN_IN_FAILURES_PER_ACCOUNT = {
   limit: 5,
 } as const;
 
+/** Hard cap on tracked accounts in memory so brute-force cannot leak unboundedly. */
+const MAX_MFA_FAILURE_ACCOUNTS = 10_000;
+
 /** What the second step of a sign-in reads and records. */
 export interface MfaSignInUseCaseDependencies {
   mfaRepository: IUserMfaRepository;
@@ -29,14 +32,16 @@ export interface MfaSignInUseCaseDependencies {
   sessions?: Pick<ISessionCutoffRepository, "cutoffOf">;
   logger: ILogger;
   now?: () => number;
+  maxTrackedAccounts?: number;
 }
 
 /**
- * The code asked after the password at sign-in (SPC-2026-10-17-001,
- * lot 2). An account without second factor signs in as before.
+ * The code asked after the password at sign-in. An account without second
+ * factor signs in as before.
  */
 export class MfaSignInUseCase {
   private readonly failures = new Map<string, number[]>();
+  private lastPruneAt = 0;
 
   private readonly mfaRepository: IUserMfaRepository;
   private readonly mfaUseCase: Pick<UserMfaUseCase, "verifySecondFactor">;
@@ -49,6 +54,7 @@ export class MfaSignInUseCase {
   private readonly sessions?: Pick<ISessionCutoffRepository, "cutoffOf">;
   private readonly logger: ILogger;
   private readonly now: () => number;
+  private readonly maxTrackedAccounts: number;
 
   public constructor(dependencies: MfaSignInUseCaseDependencies) {
     const {
@@ -60,6 +66,7 @@ export class MfaSignInUseCase {
       sessions,
       logger,
       now = Date.now,
+      maxTrackedAccounts = MAX_MFA_FAILURE_ACCOUNTS,
     } = dependencies;
     this.mfaRepository = mfaRepository;
     this.mfaUseCase = mfaUseCase;
@@ -69,6 +76,7 @@ export class MfaSignInUseCase {
     this.sessions = sessions;
     this.logger = logger;
     this.now = now;
+    this.maxTrackedAccounts = maxTrackedAccounts;
   }
 
   /**
@@ -234,10 +242,36 @@ export class MfaSignInUseCase {
 
   /** Counted as a failure until the code proves right. */
   private recordFailure(userId: string): void {
-    this.failures.set(userId, [
-      ...(this.failures.get(userId) ?? []),
-      this.now(),
-    ]);
+    const now = this.now();
+    if (now - this.lastPruneAt >= MFA_SIGN_IN_FAILURES_PER_ACCOUNT.windowMs) {
+      this.pruneExpired(now);
+    }
+    const since = now - MFA_SIGN_IN_FAILURES_PER_ACCOUNT.windowMs;
+    const recent = (this.failures.get(userId) ?? []).filter((t) => t > since);
+    // Refresh insertion order so active accounts stay at the tail
+    this.failures.delete(userId);
+    if (this.failures.size >= this.maxTrackedAccounts) {
+      this.pruneExpired(now);
+      while (this.failures.size >= this.maxTrackedAccounts) {
+        const oldest = this.failures.keys().next().value;
+        if (oldest === undefined) break;
+        this.failures.delete(oldest);
+      }
+    }
+    this.failures.set(userId, [...recent, now]);
+  }
+
+  private pruneExpired(now: number): void {
+    this.lastPruneAt = now;
+    const since = now - MFA_SIGN_IN_FAILURES_PER_ACCOUNT.windowMs;
+    for (const [account, timestamps] of this.failures) {
+      const recent = timestamps.filter((t) => t > since);
+      if (recent.length === 0) {
+        this.failures.delete(account);
+      } else if (recent.length !== timestamps.length) {
+        this.failures.set(account, recent);
+      }
+    }
   }
 
   private warnWhenBlocked(userId: string): void {
