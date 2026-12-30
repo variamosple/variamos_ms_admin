@@ -1,9 +1,6 @@
 import { open, stat } from "node:fs/promises";
 import path from "node:path";
-import {
-  hasPermissions,
-  isAuthenticated,
-} from "@variamosple/variamos-security";
+import { hasPermissions, isNamedAccount } from "@variamosple/variamos-security";
 import { type Request, type Response, Router } from "express";
 import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
 import { detectAllowedFileType } from "#src/Domain/Core/File/AllowedFileType.js";
@@ -100,7 +97,7 @@ export function createUploadsRouter(uploadsDir: string): Router {
   const router = Router();
   router.get(
     "/:name",
-    isAuthenticated,
+    isNamedAccount,
     hasPermissions(["bugs::query"]),
     serveUpload(uploadsDir),
   );
