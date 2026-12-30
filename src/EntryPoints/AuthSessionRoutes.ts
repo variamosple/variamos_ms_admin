@@ -1,6 +1,7 @@
 import {
   getToken,
   hasPermissions,
+  isNamedAccount,
   isSessionExpired,
   type SessionUser,
   sessionInfoToSessionUser,
@@ -270,6 +271,7 @@ export function addSessionRoutes(router: Router, ctx: AuthContext): void {
   router.post("/logout", logout(ctx));
   router.post(
     "/sign-out-everywhere",
+    isNamedAccount,
     hasPermissions(["my-account::update"]),
     signOutEverywhere(ctx),
   );

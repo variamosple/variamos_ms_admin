@@ -26,12 +26,15 @@ const PNG_BYTES = Buffer.from([
 const PDF_BYTES = Buffer.from("%PDF-1.7\n");
 const HTML_BYTES = Buffer.from("<html><script>alert(1)</script></html>");
 
-const sessionOf = (permissions: string[]): SessionUser => ({
+const sessionOf = (
+  permissions: string[],
+  roles: string[] = [],
+): SessionUser => ({
   id: "operator-1",
   name: "Operator",
   user: "operator",
   email: "operator@example.com",
-  roles: [],
+  roles,
   permissions,
 });
 
@@ -39,6 +42,7 @@ describe("UploadsRouter", () => {
   let keyDir: string;
   let operatorCookie: string;
   let otherAccountCookie: string;
+  let guestCookie: string;
   let rootDir: string;
   let uploadsDir: string;
   let app: express.Application;
@@ -61,6 +65,7 @@ describe("UploadsRouter", () => {
     // Signed here: the environment stubs are undone after each test
     operatorCookie = `authToken=${await createJwt(sessionOf(["bugs::query"]))}`;
     otherAccountCookie = `authToken=${await createJwt(sessionOf(["my-account::query"]))}`;
+    guestCookie = `authToken=${await createJwt(sessionOf(["bugs::query"], ["Guest"]))}`;
   });
 
   afterAll(() => {
@@ -119,6 +124,17 @@ describe("UploadsRouter", () => {
         .set("Cookie", "authToken=not.a.token");
 
       expect(res.status).toBe(401);
+    });
+
+    it("refuses a guest-only session even if it carries bugs::query", async () => {
+      store(name, PNG_BYTES);
+
+      const res = await request(app)
+        .get(`/uploads/${name}`)
+        .set("Cookie", guestCookie);
+
+      expect(res.status).toBe(403);
+      expect(res.headers["content-type"]).not.toContain("image/png");
     });
 
     it("serves the file to an operator of the bug reports", async () => {

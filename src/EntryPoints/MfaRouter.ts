@@ -1,5 +1,6 @@
 import {
   hasPermissions,
+  isNamedAccount,
   type SessionUser,
 } from "@variamosple/variamos-security";
 import {
@@ -78,6 +79,14 @@ const handle =
     }
   };
 
+const mfaGuards = (
+  requirePermissions: PermissionGuard,
+  permissions: string[],
+): RequestHandler[] =>
+  requirePermissions === hasPermissions
+    ? [isNamedAccount, hasPermissions(permissions)]
+    : [requirePermissions(permissions)];
+
 /**
  * Two-factor authentication of one's own account (SPC-2026-10-17-001):
  * status, enrollment with a first code, and removal. Guests have no
@@ -94,14 +103,14 @@ export function createMfaRouter(
 
   router.get(
     "/",
-    requirePermissions(["my-account::query"]),
+    ...mfaGuards(requirePermissions, ["my-account::query"]),
     handle("getMfaStatus", (user) => useCase.status("getMfaStatus", user.id)),
   );
 
   // The proof of an account without a password, mailed to it (AUTH-06)
   router.post(
     "/email-code",
-    requirePermissions(["my-account::update"]),
+    ...mfaGuards(requirePermissions, ["my-account::update"]),
     accountLimiter("sendMfaEmailCode", "mfaEmailCodePerAccount"),
     validBody(mfaEmailCodeBody, "sendMfaEmailCode"),
     handle("sendMfaEmailCode", async (user, req) => {
@@ -123,7 +132,7 @@ export function createMfaRouter(
 
   router.post(
     "/enrollment",
-    requirePermissions(["my-account::update"]),
+    ...mfaGuards(requirePermissions, ["my-account::update"]),
     // After the limiter: a refused body counts as a failure, as before
     failureLimiter,
     validBody(mfaProofBody, "startMfaEnrollment"),
@@ -139,7 +148,7 @@ export function createMfaRouter(
 
   router.post(
     "/enrollment/confirm",
-    requirePermissions(["my-account::update"]),
+    ...mfaGuards(requirePermissions, ["my-account::update"]),
     failureLimiter,
     validBody(mfaCodeBody, "confirmMfaEnrollment"),
     handle("confirmMfaEnrollment", (user, req) =>
@@ -153,7 +162,7 @@ export function createMfaRouter(
 
   router.post(
     "/disable",
-    requirePermissions(["my-account::update"]),
+    ...mfaGuards(requirePermissions, ["my-account::update"]),
     failureLimiter,
     validBody(mfaDisableBody, "disableMfa"),
     handle("disableMfa", async (user, req, res) => {
@@ -175,7 +184,7 @@ export function createMfaRouter(
   // Asks the code again on every browser the user trusted (lot 6)
   router.delete(
     "/trusted-devices",
-    requirePermissions(["my-account::update"]),
+    ...mfaGuards(requirePermissions, ["my-account::update"]),
     handle("forgetTrustedDevices", async (user) => {
       const removed = await trustedDevices.forgetAll(user.id);
       logger.info(`[MFA] User ${user.id} forgot ${removed} trusted browser(s)`);

@@ -557,4 +557,26 @@ describe("authorization of every route (T-17 lot 2)", () => {
     const { status } = await send(app, "GET /v1/users", tokens.all);
     expect([401, 403]).not.toContain(status);
   });
+
+  describe("named-account routes refuse guest-only sessions even with matching permissions", () => {
+    it.each([
+      "GET /auth/mfa",
+      "POST /auth/mfa/enrollment",
+      "POST /auth/sign-out-everywhere",
+      "GET /uploads/:name",
+    ])("answers 403 to a Guest token on %s", async (route) => {
+      const guestToken = await createJwt(
+        {
+          ...account(PERMISSIONS),
+          roles: ["Guest"],
+        },
+        "localhost",
+      );
+
+      const { status, body } = await send(app, route, guestToken);
+
+      expect(status).toBe(403);
+      expect(body).toEqual({ errorCode: 403, message: expect.any(String) });
+    });
+  });
 });
