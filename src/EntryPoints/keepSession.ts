@@ -1,4 +1,4 @@
-import { getToken, validateToken } from "@variamosple/variamos-security";
+import { getToken } from "@variamosple/variamos-security";
 import type { CookieOptions, Request, Response } from "express";
 import { describeError } from "#src/common/describeError.js";
 import logger from "#src/common/logger.js";
@@ -6,6 +6,7 @@ import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import type { UserQueryUseCase } from "#src/Domain/User/UseCase/UserQueryUseCase.js";
 import { audienceHostOf } from "./AuthSessionRoutes.js";
 import { sessionUserOf } from "./authContext.js";
+import { validateRequestToken } from "./sessionCutoff.js";
 import { createSessionJwt } from "./sessionToken.js";
 
 /**
@@ -31,7 +32,7 @@ export interface SessionKeeperDependencies {
 export function sessionKeeper(deps: SessionKeeperDependencies): SessionKeeper {
   return async (req, res) => {
     try {
-      const validation = await validateToken(getToken(req));
+      const validation = await validateRequestToken(req, getToken(req));
       const session = validation.data;
       if (validation.errorCode || !session?.sub) return false;
       const account = await deps.userQueryUseCase.sessionUser(

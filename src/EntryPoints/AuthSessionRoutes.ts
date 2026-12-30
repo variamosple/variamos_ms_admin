@@ -3,9 +3,9 @@ import {
   hasPermissions,
   isNamedAccount,
   isSessionExpired,
+  type SessionInfo,
   type SessionUser,
   sessionInfoToSessionUser,
-  validateToken,
 } from "@variamosple/variamos-security";
 import type { Request, RequestHandler, Response, Router } from "express";
 import { isAllowedOrigin } from "#src/common/allowedOrigins.js";
@@ -27,7 +27,7 @@ import {
   sessionEndBody,
 } from "./renewableSession.js";
 import { readBody } from "./requestBody.js";
-import { isSessionEnded } from "./sessionCutoff.js";
+import { isSessionEnded, validateRequestToken } from "./sessionCutoff.js";
 import { createSessionJwt } from "./sessionToken.js";
 
 /**
@@ -78,9 +78,7 @@ const reloadSessionUser = async (
   return sessionUserOf(refreshedUser.data);
 };
 
-type SessionToken = NonNullable<
-  Awaited<ReturnType<typeof validateToken>>["data"]
->;
+type SessionToken = SessionInfo;
 
 /**
  * Refreshes an expired session until the cookie's own age, and up to 7 days
@@ -140,7 +138,7 @@ const sessionInfo =
         return;
       }
       const authToken = getToken(req);
-      const validationResponse = await validateToken(authToken);
+      const validationResponse = await validateRequestToken(req, authToken);
       const user = validationResponse.data;
 
       if (validationResponse.errorCode) {
