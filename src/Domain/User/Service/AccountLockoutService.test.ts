@@ -9,8 +9,10 @@ import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import { AccountLockoutPolicy } from "#src/Domain/User/Entity/AccountLockoutPolicy.js";
 import {
+  ACCOUNT_LOCKOUT_KEYS,
   AccountLockout,
   AccountLockoutPolicyService,
+  isAccountLockoutPolicyKey,
   type SignInAdmission,
 } from "./AccountLockoutService.js";
 
@@ -18,23 +20,20 @@ const MINUTE_MS = 60 * 1000;
 
 function repositoryWith(values: Record<string, unknown>) {
   const repository = mock<IConfigurationRepository>();
-  repository.queryByKey.mockImplementation(async (request) => {
-    const key = request.data as string;
-    if (!(key in values)) {
-      return new ResponseModel<Configuration>("q").withError(
-        DomainErrorCodes.ENTITY_NOT_FOUND,
-        "missing",
+  repository.queryByKeys.mockImplementation(async (request) => {
+    const keys = request.data ?? [];
+    const found = keys
+      .filter((key) => key in values)
+      .map((key) =>
+        Configuration.builder()
+          .setKey(new ConfigurationKey(key))
+          .setValue(values[key] as never)
+          .setType("number")
+          .setCategory("security")
+          .setTargetServices(["variamos_ms_admin"])
+          .build(),
       );
-    }
-    return new ResponseModel<Configuration>("q").withResponse(
-      Configuration.builder()
-        .setKey(new ConfigurationKey(key))
-        .setValue(values[key] as never)
-        .setType("number")
-        .setCategory("security")
-        .setTargetServices(["variamos_ms_admin"])
-        .build(),
-    );
+    return new ResponseModel<Configuration[]>("q").withResponse(found);
   });
   return repository;
 }
@@ -46,19 +45,37 @@ describe("AccountLockoutPolicyService", () => {
     logger = mock<ILogger>();
   });
 
-  it("reads the security.lockout.* keys", async () => {
+  it("reads security.lockout.* keys in one batched query and reloads on invalidate", async () => {
+    let now = 0;
+    const values: Record<string, unknown> = {
+      "security.lockout.max_attempts": 5,
+      "security.lockout.duration_minutes": 30,
+    };
+    const repository = repositoryWith(values);
     const service = new AccountLockoutPolicyService(
-      repositoryWith({
-        "security.lockout.max_attempts": 5,
-        "security.lockout.duration_minutes": 30,
-      }),
+      repository,
       logger,
+      () => now,
     );
 
     expect(await service.getPolicy()).toMatchObject({
       maxAttempts: 5,
       durationMinutes: 30,
     });
+    expect(repository.queryByKeys).toHaveBeenCalledTimes(1);
+    expect(repository.queryByKey).not.toHaveBeenCalled();
+
+    values["security.lockout.max_attempts"] = 3;
+    now = 59_000;
+    expect((await service.getPolicy()).maxAttempts).toBe(5);
+
+    service.invalidate();
+    expect((await service.getPolicy()).maxAttempts).toBe(3);
+    expect(repository.queryByKeys).toHaveBeenCalledTimes(2);
+    expect(isAccountLockoutPolicyKey(ACCOUNT_LOCKOUT_KEYS.maxAttempts)).toBe(
+      true,
+    );
+    expect(isAccountLockoutPolicyKey("general.site_name")).toBe(false);
   });
 
   it("takes the default for a missing key", async () => {
@@ -73,12 +90,23 @@ describe("AccountLockoutPolicyService", () => {
     });
   });
 
-  it("takes the default when the configuration cannot be read", async () => {
+  it("takes the default when the configuration cannot be read or returns an error", async () => {
     const repository = mock<IConfigurationRepository>();
-    repository.queryByKey.mockRejectedValue(new Error("connection lost"));
+    repository.queryByKeys.mockRejectedValue(new Error("connection lost"));
 
     expect(
       await new AccountLockoutPolicyService(repository, logger).getPolicy(),
+    ).toMatchObject({ maxAttempts: 10, durationMinutes: 15 });
+
+    const errored = mock<IConfigurationRepository>();
+    errored.queryByKeys.mockResolvedValue(
+      new ResponseModel<Configuration[]>("q").withError(
+        DomainErrorCodes.SYSTEM_ERROR,
+        "db error",
+      ),
+    );
+    expect(
+      await new AccountLockoutPolicyService(errored, logger).getPolicy(),
     ).toMatchObject({ maxAttempts: 10, durationMinutes: 15 });
   });
 });

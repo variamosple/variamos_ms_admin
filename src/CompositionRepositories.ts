@@ -41,7 +41,10 @@ import { VisitRepositoryImpl } from "./DataProviders/Visit/VisitRepository.js";
 import { VisitRetentionRepositoryImpl } from "./DataProviders/Visit/VisitRetentionRepository.js";
 import { TOP_PERMISSION } from "./Domain/AccessControl/AccessHierarchyUseCase.js";
 import { NewDeviceAlerts } from "./Domain/Activity/NewDeviceAlerts.js";
-import { SecurityAlertPolicyService } from "./Domain/Activity/SecurityAlertPolicyService.js";
+import {
+  isSecurityAlertPolicyKey,
+  SecurityAlertPolicyService,
+} from "./Domain/Activity/SecurityAlertPolicyService.js";
 import {
   SecurityAlertDetector,
   watchedAccessJournal,
@@ -100,9 +103,7 @@ export const MicroServiceRepositoriesInstance = {
   control: new MicroServiceControlRepositoryImpl({
     docker: DOCKER_OPTIONS,
   }),
-  configuration: new MicroServiceConfigRepositoryImpl({
-    secrets: SecretConfigurationValueInstance,
-  }),
+  configuration: new MicroServiceConfigRepositoryImpl(),
 } satisfies MicroServiceRepositories;
 
 // Also names the roles given to guests and new accounts (EV-144 lot 2)
@@ -136,13 +137,20 @@ const PasswordHasherInstance = new BcryptPasswordHasher(
     EnvVars.Auth.APP.BCRYPT_SALT_ROUNDS,
   ),
 );
+const SessionCutoffRepositoryInstance = new SessionCutoffRepositoryImpl(
+  VARIAMOS_ORM,
+  DB_SCHEMA,
+);
 // One repository per subject of the accounts
 export const UserRepositoriesInstance = {
   accounts: new UserRepositoryImpl(),
   signIn: new UserSignInRepositoryImpl(PasswordHasherInstance),
-  passwords: new UserPasswordRepositoryImpl(PasswordHasherInstance),
-  // Table user_session_cutoff (EV-163, ADR-0139)
-  sessions: new SessionCutoffRepositoryImpl(VARIAMOS_ORM, DB_SCHEMA),
+  passwords: new UserPasswordRepositoryImpl(
+    PasswordHasherInstance,
+    SessionCutoffRepositoryInstance,
+  ),
+  // Table user_session_cutoff
+  sessions: SessionCutoffRepositoryInstance,
 } satisfies UserRepositories;
 // Whether a password opens an account: decided in the domain (EV-98)
 export const AccountPasswordServiceInstance = new AccountPasswordService(
@@ -183,14 +191,20 @@ export const KnownDeviceInstance = new KnownDeviceRepositoryImpl(
 const SecurityAlertRecipients = new SecurityAlertRecipientRepository(
   TOP_PERMISSION,
 );
-// Security alerts (T-24, EV-88 lot D): both journals are watched; alerts go
-// to the accounts holding the top permission, in the app and by mail; a
-// sign-in from a new browser and a new address mails the account itself
+const SecurityAlertPolicyServiceInstance = new SecurityAlertPolicyService(
+  ConfigurationRepositoryInstance,
+  JetLogger,
+);
+ConfigEventPublisherInstance.addListener((config) => {
+  if (isSecurityAlertPolicyKey(config.key.getValue())) {
+    SecurityAlertPolicyServiceInstance.invalidate();
+  }
+});
+// Security alerts: both journals are watched; alerts go to the accounts
+// holding the top permission, in the app and by mail; a sign-in from a new
+// browser and a new address mails the account itself
 const SecurityAlertDetectorInstance = new SecurityAlertDetector({
-  policyProvider: new SecurityAlertPolicyService(
-    ConfigurationRepositoryInstance,
-    JetLogger,
-  ),
+  policyProvider: SecurityAlertPolicyServiceInstance,
   recipients: SecurityAlertRecipients,
   notifier: new SecurityAlertNotifier(
     NotificationClientInstance,

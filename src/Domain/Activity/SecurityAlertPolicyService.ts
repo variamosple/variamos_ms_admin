@@ -12,12 +12,20 @@ export interface ISecurityAlertPolicyProvider {
 }
 
 const CACHE_MS = 60 * 1000;
+const SECURITY_ALERT_ENTRIES = Object.entries(SECURITY_ALERT_KEYS);
+const SECURITY_ALERT_KEY_LIST = Object.values(SECURITY_ALERT_KEYS);
+const SECURITY_ALERT_KEY_SET: ReadonlySet<string> = new Set(
+  SECURITY_ALERT_KEY_LIST,
+);
+
+/** True when `key` affects the security alert thresholds. */
+export const isSecurityAlertPolicyKey = (key: string): boolean =>
+  SECURITY_ALERT_KEY_SET.has(key);
 
 /**
- * Reads the security.alerts.* keys at most once a minute: alerts watch every
- * sign-in and every administration operation, and a change on the
- * configuration screen applies within the minute. A key that cannot be read
- * takes the default.
+ * Reads all `security.alerts.*` keys in one batched query and caches the
+ * policy in memory (invalidated immediately on configuration updates, with a
+ * 60 s fallback TTL). Missing or unreadable keys fall back to defaults.
  */
 export class SecurityAlertPolicyService
   implements ISecurityAlertPolicyProvider
@@ -25,33 +33,52 @@ export class SecurityAlertPolicyService
   private cached: { policy: SecurityAlertPolicy; until: number } | null = null;
 
   public constructor(
-    private readonly configurationRepository: IConfigurationRepository,
+    private readonly configurationRepository: Pick<
+      IConfigurationRepository,
+      "queryByKeys"
+    >,
     private readonly logger: ILogger,
     private readonly now: () => number = Date.now,
   ) {}
 
-  private async read(key: string): Promise<unknown> {
-    try {
-      const response = await this.configurationRepository.queryByKey(
-        new RequestModel<string>("readSecurityAlertPolicy", key),
-      );
-      return response.errorCode ? undefined : response.data?.value;
-    } catch (error) {
-      this.logger.warn(`Could not read ${key}: ${errorMessage(error)}`);
-      return undefined;
-    }
+  public invalidate(): void {
+    this.cached = null;
   }
 
   public async getPolicy(): Promise<SecurityAlertPolicy> {
     if (this.cached && this.now() < this.cached.until) {
       return this.cached.policy;
     }
-    const entries = Object.entries(SECURITY_ALERT_KEYS);
-    const values = await Promise.all(entries.map(([, key]) => this.read(key)));
-    const policy = SecurityAlertPolicy.fromConfiguration(
-      Object.fromEntries(entries.map(([name], i) => [name, values[i]])),
-    );
-    this.cached = { policy, until: this.now() + CACHE_MS };
-    return policy;
+    try {
+      const response = await this.configurationRepository.queryByKeys(
+        new RequestModel<string[]>("readSecurityAlertPolicy", [
+          ...SECURITY_ALERT_KEY_LIST,
+        ]),
+      );
+      if (response.errorCode) {
+        this.logger.warn(
+          `Could not read security alert policy keys: ${response.message ?? response.errorCode}`,
+        );
+        return SecurityAlertPolicy.fromConfiguration({});
+      }
+      const values = new Map(
+        (response.data ?? []).map((config) => [
+          config.key.getValue(),
+          config.value,
+        ]),
+      );
+      const policy = SecurityAlertPolicy.fromConfiguration(
+        Object.fromEntries(
+          SECURITY_ALERT_ENTRIES.map(([name, key]) => [name, values.get(key)]),
+        ),
+      );
+      this.cached = { policy, until: this.now() + CACHE_MS };
+      return policy;
+    } catch (error) {
+      this.logger.warn(
+        `Could not read security alert policy keys: ${errorMessage(error)}`,
+      );
+      return SecurityAlertPolicy.fromConfiguration({});
+    }
   }
 }

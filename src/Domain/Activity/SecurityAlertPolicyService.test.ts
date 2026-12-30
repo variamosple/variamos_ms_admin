@@ -1,22 +1,35 @@
 import { mock } from "vitest-mock-extended";
-import type { Configuration } from "#src/Domain/Configuration/Entity/Configuration.js";
+import {
+  Configuration,
+  ConfigurationKey,
+} from "#src/Domain/Configuration/Entity/Configuration.js";
 import type { IConfigurationRepository } from "#src/Domain/Configuration/Repository/IConfigurationRepository.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
+import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import type { ILogger } from "#src/Domain/Core/Service/ILogger.js";
 import { SECURITY_ALERT_KEYS } from "./SecurityAlertPolicy.js";
-import { SecurityAlertPolicyService } from "./SecurityAlertPolicyService.js";
+import {
+  isSecurityAlertPolicyKey,
+  SecurityAlertPolicyService,
+} from "./SecurityAlertPolicyService.js";
 
-const answer = (value: unknown) => {
-  const response = new ResponseModel<Configuration>("t");
-  response.data = { value } as Configuration;
-  return response;
-};
+const entry = (key: string, value: number) =>
+  Configuration.builder()
+    .setKey(new ConfigurationKey(key))
+    .setValue(value)
+    .setType("number")
+    .setCategory("security")
+    .setTargetServices(["all"])
+    .build();
 
 describe("SecurityAlertPolicyService", () => {
-  it("reads the keys once a minute at most", async () => {
+  it("reads all keys in one batched query, caches within TTL and reloads on invalidate", async () => {
+    let max = 4;
     const repository = mock<IConfigurationRepository>();
-    repository.queryByKey.mockImplementation(async (request) =>
-      answer(request.data === SECURITY_ALERT_KEYS.failedSignInsMax ? 4 : null),
+    repository.queryByKeys.mockImplementation(async () =>
+      new ResponseModel<Configuration[]>("t").withResponse([
+        entry(SECURITY_ALERT_KEYS.failedSignInsMax, max),
+      ]),
     );
     let now = 0;
     const service = new SecurityAlertPolicyService(
@@ -26,21 +39,33 @@ describe("SecurityAlertPolicyService", () => {
     );
 
     expect((await service.getPolicy()).failedSignIns.max).toBe(4);
-    const reads = repository.queryByKey.mock.calls.length;
-    expect(reads).toBe(Object.keys(SECURITY_ALERT_KEYS).length);
+    expect(repository.queryByKeys).toHaveBeenCalledTimes(1);
+    expect(repository.queryByKey).not.toHaveBeenCalled();
 
     now = 59_000;
     await service.getPolicy();
-    expect(repository.queryByKey).toHaveBeenCalledTimes(reads);
+    expect(repository.queryByKeys).toHaveBeenCalledTimes(1);
 
-    now = 60_000;
+    max = 7;
+    service.invalidate();
+    expect((await service.getPolicy()).failedSignIns.max).toBe(7);
+    expect(repository.queryByKeys).toHaveBeenCalledTimes(2);
+
+    now += 60_000;
     await service.getPolicy();
-    expect(repository.queryByKey).toHaveBeenCalledTimes(2 * reads);
+    expect(repository.queryByKeys).toHaveBeenCalledTimes(3);
   });
 
-  it("takes the default for a key it cannot read", async () => {
+  it("identifies watched security alert keys", () => {
+    expect(isSecurityAlertPolicyKey(SECURITY_ALERT_KEYS.failedSignInsMax)).toBe(
+      true,
+    );
+    expect(isSecurityAlertPolicyKey("general.site_name")).toBe(false);
+  });
+
+  it("takes the default when keys cannot be read or repository returns an error", async () => {
     const repository = mock<IConfigurationRepository>();
-    repository.queryByKey.mockRejectedValue(new Error("database down"));
+    repository.queryByKeys.mockRejectedValue(new Error("database down"));
     const logger = mock<ILogger>();
 
     const policy = await new SecurityAlertPolicyService(
@@ -50,7 +75,20 @@ describe("SecurityAlertPolicyService", () => {
 
     expect(policy.failedSignIns.max).toBe(10);
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringMatching(/^Could not read .+: database down$/),
+      "Could not read security alert policy keys: database down",
     );
+
+    const errored = mock<IConfigurationRepository>();
+    errored.queryByKeys.mockResolvedValue(
+      new ResponseModel<Configuration[]>("t").withError(
+        DomainErrorCodes.SYSTEM_ERROR,
+        "query failed",
+      ),
+    );
+    const fallback = await new SecurityAlertPolicyService(
+      errored,
+      logger,
+    ).getPolicy();
+    expect(fallback.failedSignIns.max).toBe(10);
   });
 });

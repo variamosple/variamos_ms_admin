@@ -26,13 +26,18 @@ export interface IConfigurationRepository {
     request: RequestModel<string>,
   ): Promise<ResponseModel<Configuration>>;
 
+  /** Fetches multiple configurations in one query; missing keys are omitted. */
+  queryByKeys(
+    request: RequestModel<string[]>,
+  ): Promise<ResponseModel<Configuration[]>>;
+
   /** Within a scope, the row is locked and written in the transaction. */
   updateConfiguration(
     request: RequestModel<UpdateConfigurationDto>,
     scope?: TransactionScope,
   ): Promise<ResponseModel<Configuration>>;
 
-  /** Adds a setting; DUPLICATE_ENTITY when its key is taken (EV-18 lot C.3). */
+  /** Adds a setting; DUPLICATE_ENTITY when its key is taken. */
   createConfiguration(
     request: RequestModel<Configuration>,
   ): Promise<ResponseModel<Configuration>>;

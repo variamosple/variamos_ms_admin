@@ -72,8 +72,12 @@ import { summaryOf } from "./Domain/Scheduling/Entity/BackgroundTaskStatus.js";
 import {
   AccountLockout,
   AccountLockoutPolicyService,
+  isAccountLockoutPolicyKey,
 } from "./Domain/User/Service/AccountLockoutService.js";
-import { PasswordPolicyService } from "./Domain/User/Service/PasswordPolicyService.js";
+import {
+  isPasswordPolicyKey,
+  PasswordPolicyService,
+} from "./Domain/User/Service/PasswordPolicyService.js";
 import { AccountCountryUseCase } from "./Domain/User/UseCase/AccountCountryUseCase.js";
 import { UserAuthUseCase } from "./Domain/User/UseCase/UserAuthUseCase.js";
 import { UserManagementUseCase } from "./Domain/User/UseCase/UserManagementUseCase.js";
@@ -126,15 +130,29 @@ export const productionScheduledConfigurationChangeUseCase =
   });
 
 // User Use Case Instantiations
-// security.password.* keys, read at each sign-up, change and reset
+// security.password.* keys, cached and invalidated on configuration updates
 const PasswordPolicyServiceInstance = new PasswordPolicyService(
   ConfigurationRepositoryInstance,
   JetLogger,
 );
+ConfigEventPublisherInstance.addListener((config) => {
+  if (isPasswordPolicyKey(config.key.getValue())) {
+    PasswordPolicyServiceInstance.invalidate();
+  }
+});
 
-// security.lockout.* keys, read at each sign-in
+// security.lockout.* keys, cached and invalidated on configuration updates
+const AccountLockoutPolicyServiceInstance = new AccountLockoutPolicyService(
+  ConfigurationRepositoryInstance,
+  JetLogger,
+);
+ConfigEventPublisherInstance.addListener((config) => {
+  if (isAccountLockoutPolicyKey(config.key.getValue())) {
+    AccountLockoutPolicyServiceInstance.invalidate();
+  }
+});
 const AccountLockoutInstance = new AccountLockout(
-  new AccountLockoutPolicyService(ConfigurationRepositoryInstance, JetLogger),
+  AccountLockoutPolicyServiceInstance,
 );
 
 const productionUserAuthUseCase = new UserAuthUseCase({

@@ -392,5 +392,43 @@ describe.skipIf(!url)("ConfigurationRepositoryImpl on PostgreSQL", () => {
         ).data?.value,
       ).toBe(SECRET_MASK);
     });
+
+    it("returns secrets masked on queryConfigurations without requiring the encryption key", async () => {
+      await create(
+        settings,
+        setting("security.smtp_password", {
+          category: "security",
+          isSecret: true,
+          value: "hidden-word",
+        }),
+      );
+
+      const listed = await withoutKey.queryConfigurations(
+        new RequestModel("tx", { category: "security" }),
+      );
+      expect(listed.errorCode).toBeUndefined();
+      expect(listed.data?.[0]?.value).toBe(SECRET_MASK);
+    });
+
+    it("fetches multiple keys in one query via queryByKeys", async () => {
+      await create(settings, setting("general.motd", { value: "hello" }));
+      await create(settings, setting("general.banner", { value: "world" }));
+
+      const fetched = await settings.queryByKeys(
+        new RequestModel("tx", [
+          "general.motd",
+          "general.banner",
+          "general.missing",
+        ]),
+      );
+
+      expect(fetched.errorCode).toBeUndefined();
+      expect(
+        fetched.data?.map((config) => [config.key.getValue(), config.value]),
+      ).toEqual([
+        ["general.banner", "world"],
+        ["general.motd", "hello"],
+      ]);
+    });
   });
 });

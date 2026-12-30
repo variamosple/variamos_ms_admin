@@ -12,11 +12,19 @@ export interface IServiceAlertPolicyProvider {
 }
 
 const CACHE_MS = 60 * 1000;
+const SERVICE_ALERT_KEY_LIST = Object.values(SERVICE_ALERT_KEYS);
+const SERVICE_ALERT_KEY_SET: ReadonlySet<string> = new Set(
+  SERVICE_ALERT_KEY_LIST,
+);
+
+/** True when `key` affects the monitoring alert recipients or threshold. */
+export const isServiceAlertPolicyKey = (key: string): boolean =>
+  SERVICE_ALERT_KEY_SET.has(key);
 
 /**
- * Reads the monitoring.alerts.* keys at most once a minute: every health
- * check asks for them, and a change on the configuration screen applies
- * within the minute. A key that cannot be read takes the default.
+ * Reads the `monitoring.alerts.*` keys in one batched query and caches the
+ * policy in memory (invalidated immediately on configuration updates, with a
+ * 60 s fallback TTL). Missing or unreadable keys fall back to defaults.
  */
 export class ServiceAlertPolicyService implements IServiceAlertPolicyProvider {
   private cached: { policy: ServiceAlertPolicy; until: number } | null = null;
@@ -24,37 +32,49 @@ export class ServiceAlertPolicyService implements IServiceAlertPolicyProvider {
   public constructor(
     private readonly configurationRepository: Pick<
       IConfigurationRepository,
-      "queryByKey"
+      "queryByKeys"
     >,
     private readonly logger: ILogger,
     private readonly now: () => number = Date.now,
   ) {}
 
-  private async valueOf(key: string): Promise<unknown> {
-    try {
-      const response = await this.configurationRepository.queryByKey(
-        new RequestModel<string>("readServiceAlertPolicy", key),
-      );
-      return response.errorCode ? undefined : response.data?.value;
-    } catch (error) {
-      this.logger.warn(`Could not read ${key}: ${errorMessage(error)}`);
-      return undefined;
-    }
+  public invalidate(): void {
+    this.cached = null;
   }
 
   public async getPolicy(): Promise<ServiceAlertPolicy> {
     if (this.cached && this.now() < this.cached.until) {
       return this.cached.policy;
     }
-    const [recipients, failuresBeforeAlert] = await Promise.all([
-      this.valueOf(SERVICE_ALERT_KEYS.recipients),
-      this.valueOf(SERVICE_ALERT_KEYS.failuresBeforeAlert),
-    ]);
-    const policy = ServiceAlertPolicy.fromConfiguration({
-      recipients,
-      failuresBeforeAlert,
-    });
-    this.cached = { policy, until: this.now() + CACHE_MS };
-    return policy;
+    try {
+      const response = await this.configurationRepository.queryByKeys(
+        new RequestModel<string[]>("readServiceAlertPolicy", [
+          ...SERVICE_ALERT_KEY_LIST,
+        ]),
+      );
+      if (response.errorCode) {
+        this.logger.warn(
+          `Could not read service alert policy keys: ${response.message ?? response.errorCode}`,
+        );
+        return ServiceAlertPolicy.DEFAULT;
+      }
+      const values = new Map(
+        (response.data ?? []).map((config) => [
+          config.key.getValue(),
+          config.value,
+        ]),
+      );
+      const policy = ServiceAlertPolicy.fromConfiguration({
+        recipients: values.get(SERVICE_ALERT_KEYS.recipients),
+        failuresBeforeAlert: values.get(SERVICE_ALERT_KEYS.failuresBeforeAlert),
+      });
+      this.cached = { policy, until: this.now() + CACHE_MS };
+      return policy;
+    } catch (error) {
+      this.logger.warn(
+        `Could not read service alert policy keys: ${errorMessage(error)}`,
+      );
+      return ServiceAlertPolicy.DEFAULT;
+    }
   }
 }
