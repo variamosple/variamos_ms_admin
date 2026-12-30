@@ -100,7 +100,13 @@
     "typname",
     "typnamespace",
     "tableowner",
-    "usename"
+    "usename",
+    "amname",
+    "relam",
+    "seqscan",
+    "locktype",
+    "classid",
+    "objid"
   ],
   "ignorePaths": [
     "node_modules/**",

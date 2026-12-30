@@ -7,6 +7,7 @@ import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { INTERNAL_ERROR_MESSAGE } from "#src/Domain/Core/Error/InternalErrorMessage.js";
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { logRepositoryError } from "../logRepositoryError.js";
+import { transactionOf } from "../transactionOf.js";
 import { BugAttachmentModel } from "./BugAttachment.js";
 
 /** The files attached to bugs. */
@@ -24,7 +25,11 @@ export class BugAttachmentRepositoryImpl implements IBugAttachmentRepository {
         );
       }
       const { id, filePath } = data;
-      await BugAttachmentModel.update({ filePath }, { where: { id } });
+      const transaction = transactionOf(undefined, VARIAMOS_ORM);
+      await BugAttachmentModel.update(
+        { filePath },
+        { where: { id }, ...(transaction ? { transaction } : {}) },
+      );
     } catch (error) {
       logRepositoryError("BugAttachmentRepository.updateAttachmentPath", error);
       response.withError(DomainErrorCodes.SYSTEM_ERROR, INTERNAL_ERROR_MESSAGE);

@@ -268,6 +268,7 @@ onShutdownSignals(
       BackgroundTasks.stopAll();
       MailServiceInstance.stopRetries();
     },
+    drainJobs: () => BackgroundTasks.drain(),
     closeDatabase: () => VARIAMOS_ORM.close(),
   },
   { exit: (code) => process.exit(code) },

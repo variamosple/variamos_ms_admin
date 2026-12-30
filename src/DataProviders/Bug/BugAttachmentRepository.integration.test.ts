@@ -211,6 +211,31 @@ describe.skipIf(!url)("BugAttachmentRepositoryImpl on PostgreSQL", () => {
       expect(kept.data?.filePath).toBe("/uploads/a.png");
     });
 
+    it("joins the active changeStatus transaction and rolls back on failure", async () => {
+      const { BugRepositoryImpl } = await import("./BugRepository.js");
+      const bugs = new BugRepositoryImpl();
+      const bug = await insertBug("rejected");
+      const attached = await attach(bug, "/uploads/rollback.png");
+
+      const result = await bugs.changeStatus(
+        new RequestModel("tx", { id: bug, from: "rejected" }),
+        async () => {
+          await attachments.updateAttachmentPath(
+            new RequestModel("tx", {
+              id: attached.data?.id ?? 0,
+              filePath: "/purged",
+            }),
+          );
+          throw new Error("simulated transaction failure");
+        },
+      );
+
+      expect(result.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
+      // Because updateAttachmentPath joined the ambient transaction, the
+      // rolled-back transaction leaves the attachment path intact.
+      expect(await pathsOf(bug)).toEqual(["/uploads/rollback.png"]);
+    });
+
     it("is deleted alone", async () => {
       const bug = await insertBug();
       await attach(bug, "/uploads/a.png");

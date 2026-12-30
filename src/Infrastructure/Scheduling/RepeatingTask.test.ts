@@ -342,4 +342,36 @@ describe("RepeatingTask", () => {
       "Sync: state not followed: mail down",
     );
   });
+
+  it("refuses new runs once stopped and drains an in-flight run", async () => {
+    let finish = () => {};
+    const run = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const task = new RepeatingTask("Sync", run, MINUTE_MS);
+    task.start();
+
+    const inFlight = task.runNow();
+    await vi.advanceTimersByTimeAsync(0);
+    task.stop();
+
+    let drained = false;
+    const draining = task.drain().then(() => {
+      drained = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(drained).toBe(false);
+
+    finish();
+    await inFlight;
+    await draining;
+    expect(drained).toBe(true);
+
+    // Calling runNow after stop() must not start another execution.
+    await task.runNow();
+    expect(run).toHaveBeenCalledOnce();
+  });
 });

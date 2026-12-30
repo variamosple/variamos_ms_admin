@@ -1,8 +1,10 @@
 import { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { MicroServiceFilter } from "#src/Domain/MicroService/Entity/MicroServiceFilter.js";
 import type { HealthLogStatistics } from "./HealthLogStatistics.js";
-import { MicroServiceHealthLogModel } from "./MicroServiceHealthLogModel.js";
-import { MicroServiceRepositoryImpl } from "./MicroServiceRepository.js";
+import {
+  MAX_UPTIME_CACHE_ENTRIES,
+  MicroServiceRepositoryImpl,
+} from "./MicroServiceRepository.js";
 
 /** Status shown for one service (EV-106): no UP, time or date without a check. */
 describe("MicroServiceRepositoryImpl.queryByName status", () => {
@@ -17,13 +19,17 @@ describe("MicroServiceRepositoryImpl.queryByName status", () => {
     Labels: { "variamos.service.monitored": "true" },
   };
 
+  let latestChecks: ReturnType<typeof vi.fn>;
+
   beforeEach(() => {
+    latestChecks = vi.fn().mockResolvedValue(new Map());
     repository = new MicroServiceRepositoryImpl({
       docker: { socketPath: "/nonexistent/docker.sock" },
       // No check in the uptime period
       statistics: {
         uptimeCounts: vi.fn().mockResolvedValue(new Map()),
         lastStatuses: vi.fn().mockResolvedValue(new Map()),
+        latestChecks,
       } as unknown as HealthLogStatistics,
     });
     // Discovery and Docker are replaced by one running container
@@ -54,7 +60,7 @@ describe("MicroServiceRepositoryImpl.queryByName status", () => {
   const query = () => repository.queryByName(new RequestModel("tx", "ms_auth"));
 
   it("shows NO_DATA for a running container never checked", async () => {
-    vi.spyOn(MicroServiceHealthLogModel, "findOne").mockResolvedValue(null);
+    latestChecks.mockResolvedValue(new Map());
 
     const { data, errorCode } = await query();
 
@@ -68,11 +74,18 @@ describe("MicroServiceRepositoryImpl.queryByName status", () => {
 
   it("shows the last persisted check of a running container", async () => {
     const checkedAt = new Date("2026-10-24T10:00:00Z");
-    vi.spyOn(MicroServiceHealthLogModel, "findOne").mockResolvedValue({
-      status: "DOWN",
-      responseTimeMs: 812,
-      checkedAt,
-    } as never);
+    latestChecks.mockResolvedValue(
+      new Map([
+        [
+          "ms_auth",
+          {
+            status: "DOWN",
+            responseTimeMs: 812,
+            checkedAt,
+          },
+        ],
+      ]),
+    );
 
     const { data } = await query();
 
@@ -103,11 +116,13 @@ describe("MicroServiceRepositoryImpl.queryMicroServices", () => {
       },
     });
     const uptimeCounts = vi.fn().mockResolvedValue(new Map());
+    const latestChecks = vi.fn().mockResolvedValue(new Map());
     const repository = new MicroServiceRepositoryImpl({
       docker: { socketPath: "/nonexistent/docker.sock" },
       statistics: {
         uptimeCounts,
         lastStatuses: vi.fn().mockResolvedValue(new Map()),
+        latestChecks,
       } as unknown as HealthLogStatistics,
     });
     const listContainers = vi
@@ -120,7 +135,6 @@ describe("MicroServiceRepositoryImpl.queryMicroServices", () => {
         "listContainers",
       )
       .mockResolvedValue([container("ms_auth"), container("ms_bugs")]);
-    vi.spyOn(MicroServiceHealthLogModel, "findOne").mockResolvedValue(null);
 
     const { data } = await repository.queryMicroServices(
       new RequestModel("tx", new MicroServiceFilter()),
@@ -134,6 +148,8 @@ describe("MicroServiceRepositoryImpl.queryMicroServices", () => {
     expect(listContainers).toHaveBeenCalledTimes(1);
     expect(uptimeCounts).toHaveBeenCalledTimes(1);
     expect(uptimeCounts.mock.calls[0]?.[0]).toEqual(["ms_auth", "ms_bugs"]);
+    expect(latestChecks).toHaveBeenCalledTimes(1);
+    expect(latestChecks.mock.calls[0]?.[0]).toEqual(["ms_auth", "ms_bugs"]);
   });
 });
 
@@ -150,6 +166,7 @@ describe("MicroServiceRepositoryImpl uptime kept between screens", () => {
       statistics: {
         uptimeCounts,
         lastStatuses: vi.fn().mockResolvedValue(new Map()),
+        latestChecks: vi.fn().mockResolvedValue(new Map()),
       } as unknown as HealthLogStatistics,
       uptimeMaxAgeMs,
     });
@@ -173,7 +190,6 @@ describe("MicroServiceRepositoryImpl uptime kept between screens", () => {
         },
       },
     ]);
-    vi.spyOn(MicroServiceHealthLogModel, "findOne").mockResolvedValue(null);
     const list = () =>
       repository.queryMicroServices(
         new RequestModel("tx", new MicroServiceFilter()),
@@ -212,5 +228,22 @@ describe("MicroServiceRepositoryImpl uptime kept between screens", () => {
     expect(uptimeCounts.mock.calls[1]?.[1].since.getTime()).toBeGreaterThan(
       uptimeCounts.mock.calls[0]?.[1].since.getTime(),
     );
+  });
+
+  it("evicts the oldest uptime cache entry once MAX_UPTIME_CACHE_ENTRIES is exceeded", async () => {
+    const { repository, uptimeCounts } = repositoryWith(60_000);
+
+    for (let i = 0; i <= MAX_UPTIME_CACHE_ENTRIES; i++) {
+      await repository.getHealthHistory(
+        new RequestModel("tx", { serviceName: `svc_${i}`, days: 30 }),
+      );
+    }
+    expect(uptimeCounts).toHaveBeenCalledTimes(MAX_UPTIME_CACHE_ENTRIES + 1);
+
+    // svc_0 was evicted when svc_64 arrived, so asking for it recomputes.
+    await repository.getHealthHistory(
+      new RequestModel("tx", { serviceName: "svc_0", days: 30 }),
+    );
+    expect(uptimeCounts).toHaveBeenCalledTimes(MAX_UPTIME_CACHE_ENTRIES + 2);
   });
 });

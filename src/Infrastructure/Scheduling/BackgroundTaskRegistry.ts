@@ -44,6 +44,11 @@ export class BackgroundTaskRegistry implements IBackgroundTaskList {
     for (const task of this.tasks) task.stop();
   }
 
+  /** Waits for all in-flight background task executions to settle. */
+  public async drain(): Promise<void> {
+    await Promise.allSettled(this.tasks.map((task) => task.drain()));
+  }
+
   public list(): BackgroundTaskStatus[] {
     return this.tasks.map((task) => task.status());
   }

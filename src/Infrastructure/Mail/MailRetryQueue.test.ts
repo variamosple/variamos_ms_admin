@@ -132,4 +132,28 @@ describe("MailRetryQueue", () => {
       "[MAIL GAVE UP] 2 mail(s) waiting at shutdown",
     );
   });
+
+  it("does not schedule new retries once stopped, even from an in-flight failure", async () => {
+    let rejectInFlight: (err: Error) => void = () => {};
+    deliver.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectInFlight = reject;
+        }),
+    );
+
+    queue.failed(mail, connectionRefused);
+    await vi.advanceTimersByTimeAsync(FIRST_DELAY_MS);
+    expect(deliver).toHaveBeenCalledOnce();
+
+    // Shutdown happens while the retry delivery is still in flight.
+    queue.stop();
+    rejectInFlight(connectionRefused);
+    await vi.advanceTimersByTimeAsync(SECOND_DELAY_MS);
+
+    expect(deliver).toHaveBeenCalledOnce();
+    expect(queue.status().pending).toBe(0);
+    expect(queue.failed(mail, connectionRefused)).toBe(false);
+    expect(queue.status().pending).toBe(0);
+  });
 });

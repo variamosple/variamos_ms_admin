@@ -1865,9 +1865,12 @@ describe("BugLifecycleUseCase", () => {
     });
 
     it("opens one issue when two administrators approve at once", async () => {
-      // Each request read the bug pending before the other wrote
+      // The database: one stored status, updated by the first approval
+      let stored = "pending";
       mockBugRepository.findById.mockImplementation(async () =>
-        new ResponseModel<Bug>("tx").withResponse(createMockBug("bug-1")),
+        new ResponseModel<Bug>("tx").withResponse(
+          createMockBug("bug-1", "New Bug", stored),
+        ),
       );
       let issueNumber = 40;
       mockIssueTracker.createIssue.mockImplementation(async () => {
@@ -1877,11 +1880,8 @@ describe("BugLifecycleUseCase", () => {
         issueNumber += 1;
         return issueNumber;
       });
-      // The database: one stored status, one lock for the row
-      let stored = "pending";
-      let lock: Promise<unknown> = Promise.resolve();
-      mockBugRepository.changeStatus.mockImplementation((request, work) => {
-        const run = lock.then(async () => {
+      mockBugRepository.changeStatus.mockImplementation(
+        async (request, work) => {
           const response = new ResponseModel<Bug>(request.transactionId);
           if (stored !== request.data?.from) {
             return response.withError(DomainErrorCodes.CONFLICT, "changed");
@@ -1892,19 +1892,49 @@ describe("BugLifecycleUseCase", () => {
           }
           stored = change.update.status;
           return response;
-        });
-        lock = run;
-        return run;
-      });
+        },
+      );
 
       const results = await Promise.all([approve("a1"), approve("a2")]);
 
       expect(mockIssueTracker.createIssue).toHaveBeenCalledOnce();
       expect(results.map((res) => res.errorCode)).toEqual([
         undefined,
-        DomainErrorCodes.CONFLICT,
+        DomainErrorCodes.INVALID_INPUT,
       ]);
       expect(stored).toBe("open");
+    });
+
+    it("runs GitHub network calls before opening the DB changeStatus transaction", async () => {
+      const order: string[] = [];
+      mockBugRepository.findById.mockResolvedValue(
+        new ResponseModel<Bug>("tx").withResponse(createMockBug("bug-1")),
+      );
+      mockIssueTracker.createIssue.mockImplementation(async () => {
+        order.push("github:createIssue");
+        return 42;
+      });
+      mockBugRepository.changeStatus.mockImplementation(
+        async (request, work) => {
+          order.push("db:tx-start");
+          const change = await work();
+          order.push("db:tx-end");
+          if (typeof change === "string") {
+            return new ResponseModel<Bug>(request.transactionId).withError(
+              DomainErrorCodes.INVALID_INPUT,
+              change,
+            );
+          }
+          return new ResponseModel<Bug>(request.transactionId).withResponse(
+            createMockBug("bug-1", "New Bug", change.update.status),
+          );
+        },
+      );
+
+      const res = await approve("a1");
+
+      expect(res.errorCode).toBeUndefined();
+      expect(order).toEqual(["github:createIssue", "db:tx-start", "db:tx-end"]);
     });
 
     it("closes the new issue when the approval is not saved", async () => {
@@ -1984,11 +2014,13 @@ describe("BugLifecycleUseCase", () => {
       );
     });
 
-    it("touches GitHub only after the status was checked under the lock", async () => {
+    it("compensates on GitHub when the short DB transaction returns CONFLICT", async () => {
       mockBugRepository.findById.mockResolvedValue(
         new ResponseModel<Bug>("tx").withResponse(createMockBug("bug-1")),
       );
-      // A rejection got the lock first
+      mockIssueTracker.createIssue.mockResolvedValue(42);
+      mockIssueTracker.closeIssue.mockResolvedValue(true);
+      // Another process rejected the bug before the DB transaction committed
       mockBugRepository.changeStatus.mockResolvedValue(
         new ResponseModel<Bug>("tx").withError(
           DomainErrorCodes.CONFLICT,
@@ -1999,8 +2031,33 @@ describe("BugLifecycleUseCase", () => {
       const res = await approve("a1");
 
       expect(res.errorCode).toBe(DomainErrorCodes.CONFLICT);
-      expect(mockIssueTracker.createIssue).not.toHaveBeenCalled();
-      expect(mockIssueTracker.closeIssue).not.toHaveBeenCalled();
+      expect(mockIssueTracker.createIssue).toHaveBeenCalledOnce();
+      expect(mockIssueTracker.closeIssue).toHaveBeenCalledWith(
+        "VariaMos/VariaMosAdmin",
+        42,
+        "token",
+      );
+    });
+
+    it("propagates an updateAttachmentPath failure so the purge transaction rolls back", async () => {
+      const bug = createMockBug("bug-1", "Title", "rejected");
+      bug.attachments = [
+        { id: 1, filePath: "/files/a.png", fileType: "png", bugId: "bug-1" },
+      ];
+      mockBugRepository.findExpiredRejectedBugs.mockResolvedValue(
+        new ResponseModel<Bug[]>("tx").withResponse([bug]),
+      );
+      mockBugRepository.updateAttachmentPath.mockResolvedValue(
+        new ResponseModel<void>("tx").withError(
+          DomainErrorCodes.SYSTEM_ERROR,
+          "attachment update failed",
+        ),
+      );
+
+      await expect(useCase.purgeExpiredRejectedBugs()).rejects.toThrow(
+        "1 of 1 expired rejected bugs not purged",
+      );
+      expect(written).not.toHaveBeenCalled();
     });
 
     it("leaves a bug restored during the purge", async () => {

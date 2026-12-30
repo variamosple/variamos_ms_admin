@@ -13,6 +13,7 @@ import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { INTERNAL_ERROR_MESSAGE } from "#src/Domain/Core/Error/InternalErrorMessage.js";
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { logRepositoryError } from "../logRepositoryError.js";
+import { runWithTransaction } from "../transactionOf.js";
 import { UserModel } from "../User/User.js";
 import { BugModel } from "./Bug.js";
 import { BugAttachmentModel } from "./BugAttachment.js";
@@ -345,7 +346,7 @@ export class BugRepositoryImpl implements IBugRepository {
           return;
         }
 
-        const change = await work();
+        const change = await runWithTransaction(VARIAMOS_ORM, t, work);
         if (typeof change === "string") {
           response.withError(DomainErrorCodes.INVALID_INPUT, change);
           return;

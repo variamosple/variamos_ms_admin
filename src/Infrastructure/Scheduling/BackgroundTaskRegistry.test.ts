@@ -41,4 +41,33 @@ describe("BackgroundTaskRegistry (ADM-N34)", () => {
       vi.useRealTimers();
     }
   });
+
+  it("drains in-flight tasks across the registry before returning", async () => {
+    let finish = () => {};
+    const registry = new BackgroundTaskRegistry();
+    const slow = registry.create(
+      "Slow",
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      1000,
+    );
+
+    const pending = slow.runNow();
+    await Promise.resolve();
+    registry.stopAll();
+
+    let drained = false;
+    const draining = registry.drain().then(() => {
+      drained = true;
+    });
+    await Promise.resolve();
+    expect(drained).toBe(false);
+
+    finish();
+    await pending;
+    await draining;
+    expect(drained).toBe(true);
+  });
 });

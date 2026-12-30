@@ -19,6 +19,8 @@ export interface ShutdownParts {
   closeSockets: () => void;
   /** The background tasks, the health checks and the resource sampling. */
   stopJobs: () => void;
+  /** Waits for in-flight background jobs to finish before closing the DB. */
+  drainJobs?: () => Promise<void>;
   closeDatabase: () => Promise<void>;
   graceMs?: number;
 }
@@ -56,9 +58,27 @@ export async function shutDown(
     parts.server.close(() => resolve("closed"));
   });
   parts.server.closeIdleConnections();
-  if ((await Promise.race([closed, waitMs(graceMs)])) === "late") {
+
+  const drained = parts.drainJobs
+    ? parts.drainJobs().catch((error: unknown) => {
+        logger.err(
+          `Background jobs did not drain cleanly: ${errorMessage(error)}`,
+        );
+      })
+    : Promise.resolve();
+
+  const deadline = waitMs(graceMs);
+  if ((await Promise.race([closed, deadline])) === "late") {
     logger.warn(`Requests still open after ${graceMs} ms: cut`);
     parts.server.closeAllConnections();
+  }
+  if (
+    (await Promise.race([drained.then(() => "drained" as const), deadline])) ===
+    "late"
+  ) {
+    logger.warn(
+      `Background jobs still running after ${graceMs} ms: continuing shutdown`,
+    );
   }
 
   try {

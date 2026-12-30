@@ -26,6 +26,7 @@ import {
   type StatusChange,
   unknownStatusNoteOf,
 } from "./bugApproval.js";
+import { KeyedLock } from "./bugLock.js";
 
 export interface BugLifecycleUseCaseDependencies {
   repositories: Pick<
@@ -54,6 +55,7 @@ export class BugLifecycleUseCase {
     IBugScheduleProvider,
     "getRejectedRetentionDays"
   >;
+  private readonly bugLocks = new KeyedLock();
 
   public constructor(dependencies: BugLifecycleUseCaseDependencies) {
     const {
@@ -78,61 +80,56 @@ export class BugLifecycleUseCase {
     this.schedule = schedule;
   }
 
-  public async updateStatus(
+  public updateStatus(
     request: RequestModel<StatusChange>,
   ): Promise<ResponseModel<Bug>> {
     const data = request.data;
     if (!data) {
-      const response = new ResponseModel<Bug>(request.transactionId);
-      return response.withErrorPromise(
+      return new ResponseModel<Bug>(request.transactionId).withErrorPromise(
         DomainErrorCodes.INVALID_INPUT,
         "Request data is required.",
       );
     }
-
     if (!data.id || !data.status) {
-      const response = new ResponseModel<Bug>(request.transactionId);
-      return response.withErrorPromise(
+      return new ResponseModel<Bug>(request.transactionId).withErrorPromise(
         DomainErrorCodes.INVALID_INPUT,
         "Bug ID and status are required.",
       );
     }
 
-    const bugResponse = await this.repositories.queries.findById(
-      new RequestModel(request.transactionId, data.id),
-    );
-
-    if (!bugResponse.data) {
-      const response = new ResponseModel<Bug>(request.transactionId);
-      return response.withErrorPromise(
-        DomainErrorCodes.ENTITY_NOT_FOUND,
-        "Bug not found.",
+    return this.bugLocks.run(data.id, async () => {
+      const bugResponse = await this.repositories.queries.findById(
+        new RequestModel(request.transactionId, data.id),
       );
-    }
+      if (!bugResponse.data) {
+        return new ResponseModel<Bug>(request.transactionId).withErrorPromise(
+          DomainErrorCodes.ENTITY_NOT_FOUND,
+          "Bug not found.",
+        );
+      }
 
-    const bug = bugResponse.data;
+      const bug = bugResponse.data;
+      if (!canChangeStatus(bug.status, data.status)) {
+        return new ResponseModel<Bug>(request.transactionId).withErrorPromise(
+          DomainErrorCodes.INVALID_INPUT,
+          `A bug cannot go from "${bug.status}" to "${data.status}".`,
+        );
+      }
 
-    if (!canChangeStatus(bug.status, data.status)) {
-      const response = new ResponseModel<Bug>(request.transactionId);
-      return response.withErrorPromise(
-        DomainErrorCodes.INVALID_INPUT,
-        `A bug cannot go from "${bug.status}" to "${data.status}".`,
+      return withJournal(
+        this.journal,
+        {
+          actorId: request.actorId ?? data.adminId,
+          action: "bug.status.update",
+          entityType: "bug",
+          entityId: bug.id,
+          before: { status: bug.status },
+          after: { status: data.status },
+          transactionId: request.transactionId,
+        },
+        () => this.changeStatus(request.transactionId, data, bug),
       );
-    }
-
-    return withJournal(
-      this.journal,
-      {
-        actorId: request.actorId ?? data.adminId,
-        action: "bug.status.update",
-        entityType: "bug",
-        entityId: bug.id,
-        before: { status: bug.status },
-        after: { status: data.status },
-        transactionId: request.transactionId,
-      },
-      () => this.changeStatus(request.transactionId, data, bug),
-    );
+    });
   }
 
   private async changeStatus(
@@ -157,37 +154,38 @@ export class BugLifecycleUseCase {
     const modifiedFields = modifiedFieldsOf(data, bug);
     applyEdits(bug, data, component);
 
-    // GitHub, then the database, while the bug stays locked: a concurrent
-    // change waits and gets CONFLICT, so an approval opens one issue only
-    // (EV-145, MET-04, MET-05). A write that fails undoes the GitHub side.
+    // Execute GitHub network calls outside the database FOR UPDATE transaction
+    // so slow external requests never pin a DB connection or row lock. If the
+    // short compare-and-swap transaction returns CONFLICT or fails, compensate
+    // on GitHub via undoing.run.
     const undoing: Undoing = {};
+    const issue = await this.issues.changeFor(
+      bug,
+      { from: previousStatus, to: data.status, comment: data.comment },
+      undoing,
+    );
+    if (typeof issue === "string") return refuse(issue);
+
+    const statusChange = {
+      update: {
+        id: data.id,
+        status: data.status,
+        comment: data.comment,
+        adminId: data.adminId,
+        gitIssueNumber: issue?.gitIssueNumber,
+        githubHtmlUrl: issue?.githubHtmlUrl,
+        title: data.title,
+        description: data.description,
+        priority: data.priority,
+        category: data.category,
+        component,
+        githubRepo: data.githubRepo,
+      },
+      note: this.noteOf(previousStatus, data, modifiedFields),
+    };
     const response = await this.repositories.bugs.changeStatus(
       new RequestModel(transactionId, { id: data.id, from: previousStatus }),
-      async () => {
-        const issue = await this.issues.changeFor(
-          bug,
-          { from: previousStatus, to: data.status, comment: data.comment },
-          undoing,
-        );
-        if (typeof issue === "string") return issue;
-        return {
-          update: {
-            id: data.id,
-            status: data.status,
-            comment: data.comment,
-            adminId: data.adminId,
-            gitIssueNumber: issue?.gitIssueNumber,
-            githubHtmlUrl: issue?.githubHtmlUrl,
-            title: data.title,
-            description: data.description,
-            priority: data.priority,
-            category: data.category,
-            component,
-            githubRepo: data.githubRepo,
-          },
-          note: this.noteOf(previousStatus, data, modifiedFields),
-        };
-      },
+      async () => statusChange,
     );
 
     if (response.errorCode && undoing.run) {
@@ -390,10 +388,9 @@ export class BugLifecycleUseCase {
   }
 
   // The bug is marked purged, its stored files and the text first reported
-  // deleted, and the purge logged
+  // deleted, and the purge logged. Database path updates join the active bug
+  // status transaction via ambient transaction propagation.
   private async purge(bug: Bug, transactionId: string): Promise<void> {
-    // Under the lock of the bug: one restored meanwhile keeps its files and
-    // its text (EV-145, MET-04)
     const updated = await this.repositories.bugs.changeStatus(
       new RequestModel(transactionId, { id: bug.id, from: "rejected" }),
       async () => {
@@ -421,7 +418,7 @@ export class BugLifecycleUseCase {
     }
   }
 
-  /** Deletes the stored files of the bug; true when it had some. */
+  /** Deletes the stored files of the bug and marks rows purged in the active transaction. */
   private async purgeAttachments(
     bug: Bug,
     transactionId: string,
@@ -432,14 +429,16 @@ export class BugLifecycleUseCase {
       if (!attachment.filePath || attachment.filePath === "/purged") continue;
       hasAttachments = true;
       await this.storageService.deleteFile(attachment.filePath);
-      // A stored attachment always has its id; the type allows a new one
       if (attachment.id !== undefined) {
-        await this.repositories.attachments.updateAttachmentPath(
+        const res = await this.repositories.attachments.updateAttachmentPath(
           new RequestModel(transactionId, {
             id: attachment.id,
             filePath: "/purged",
           }),
         );
+        if (res?.errorCode) {
+          throw new Error(res.message ?? `error ${res.errorCode}`);
+        }
       }
     }
     return hasAttachments;

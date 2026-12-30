@@ -76,6 +76,32 @@ describe("graceful shutdown (ADM-N21)", () => {
     expect(server.listening).toBe(false);
   });
 
+  it("waits for in-flight background jobs to drain before closing the database", async () => {
+    const { server } = await startServer();
+    const { parts, order } = partsOf(server);
+    let releaseJob = () => {};
+    parts.drainJobs = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseJob = () => {
+            order.push("jobs-drained");
+            resolve();
+          };
+        }),
+    );
+
+    const shuttingDown = shutDown(parts, "SIGTERM");
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 20);
+    });
+    expect(parts.closeDatabase).not.toHaveBeenCalled();
+
+    releaseJob();
+    await shuttingDown;
+
+    expect(order).toEqual(["jobs", "sockets", "jobs-drained", "database"]);
+  });
+
   it("takes no new connection once it shuts down", async () => {
     const { server, url } = await startServer();
     const { parts } = partsOf(server);

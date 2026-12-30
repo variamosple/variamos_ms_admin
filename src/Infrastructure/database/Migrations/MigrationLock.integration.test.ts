@@ -1,4 +1,4 @@
-import { Sequelize } from "sequelize";
+import { QueryTypes, Sequelize } from "sequelize";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { withMigrationLock } from "./Migrator.js";
 
@@ -68,5 +68,25 @@ describe.skipIf(!url)("Lock of the migrations (EV-148, INF-11)", () => {
     await expect(
       withMigrationLock(second, "lock_c", () => Promise.resolve("taken")),
     ).resolves.toBe("taken");
+  });
+
+  it("holds a session advisory lock without leaving an idle-in-transaction session", async () => {
+    let lockState: string | undefined;
+
+    await withMigrationLock(first, "lock_d", async () => {
+      const [row] = await second.query<{ state: string }>(
+        `SELECT a.state
+           FROM pg_locks l
+           JOIN pg_stat_activity a ON a.pid = l.pid
+          WHERE l.locktype = 'advisory'
+            AND l.granted
+            AND l.classid = 148039
+            AND l.objid = hashtext('lock_d')`,
+        { type: QueryTypes.SELECT },
+      );
+      lockState = row?.state;
+    });
+
+    expect(lockState).toBe("idle");
   });
 });

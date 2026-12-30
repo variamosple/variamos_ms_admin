@@ -1,5 +1,5 @@
 import { QueryTypes, Sequelize } from "sequelize";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type {
   HealthStatus,
   MicroServiceUptimeSummary,
@@ -222,6 +222,10 @@ describe.skipIf(!url)("Health log statistics on PostgreSQL", () => {
     statistics = new HealthLogStatistics(sequelize, SCHEMA);
   });
 
+  beforeEach(async () => {
+    await sequelize.query(`TRUNCATE "${SCHEMA}"."microservice_daily_stats"`);
+  });
+
   afterAll(async () => {
     await sequelize?.close();
   });
@@ -300,5 +304,153 @@ describe.skipIf(!url)("Health log statistics on PostgreSQL", () => {
     // The next run keeps the rows already saved
     expect(await statistics.aggregateDays(from, to)).toBe(0);
     expect(await savedRows()).toEqual(expected);
+  });
+
+  it("reads latestChecks in one LATERAL query with status, latency, and timestamp", async () => {
+    const latest = await statistics.latestChecks([
+      "ms_steady",
+      "ms_gone",
+      "ms_never",
+    ]);
+
+    const steadyLogs = logs
+      .filter((l) => l.serviceName === "ms_steady")
+      .sort((a, b) => a.checkedAt.getTime() - b.checkedAt.getTime());
+    const lastSteady = steadyLogs.at(-1);
+
+    expect(latest.get("ms_steady")).toEqual({
+      status: lastSteady?.status,
+      responseTimeMs: lastSteady?.responseTimeMs,
+      checkedAt: lastSteady?.checkedAt,
+    });
+    expect(latest.get("ms_gone")?.checkedAt).toEqual(
+      new Date(until.getTime() - 31 * DAY),
+    );
+    expect(latest.has("ms_never")).toBe(false);
+  });
+
+  it("uses microservice_daily_stats for historical days even after raw logs are purged", async () => {
+    // Use a dedicated service name and clean up afterwards so random test
+    // ordering never interferes with the shared dataset tests.
+    const serviceName = "ms_daily_only";
+    const dailyRows = Array.from({ length: 28 }, (_, i) => {
+      const date = new Date(Date.UTC(2026, 8, 26 + i));
+      return {
+        service_name: serviceName,
+        stat_date: date.toISOString().slice(0, 10),
+        uptime_percentage: 100,
+        avg_latency_ms: 50,
+        total_checks: 10,
+        successful_checks: 10,
+        degraded_checks: 0,
+        failed_checks: 0,
+        created_at: new Date(),
+      };
+    });
+    const recentRawRows = [
+      {
+        service_name: serviceName,
+        status: "UP",
+        response_time_ms: 40,
+        checked_at: new Date("2026-09-25T18:00:00.000Z"),
+      },
+      {
+        service_name: serviceName,
+        status: "UP",
+        response_time_ms: 60,
+        checked_at: new Date("2026-10-24T06:00:00.000Z"),
+      },
+      {
+        service_name: serviceName,
+        status: "UP",
+        response_time_ms: 60,
+        checked_at: new Date("2026-10-25T06:00:00.000Z"),
+      },
+    ];
+
+    try {
+      await sequelize
+        .getQueryInterface()
+        .bulkInsert(
+          { tableName: "microservice_daily_stats", schema: SCHEMA },
+          dailyRows,
+        );
+      await sequelize
+        .getQueryInterface()
+        .bulkInsert(
+          { tableName: "microservice_health_logs", schema: SCHEMA },
+          recentRawRows,
+        );
+
+      const [counts, lastStatuses] = await Promise.all([
+        statistics.uptimeCounts([serviceName], window),
+        statistics.lastStatuses([serviceName], window.since),
+      ]);
+
+      const summary = buildUptimeSummary(
+        serviceName,
+        counts.get(serviceName) ?? [],
+        lastStatuses.get(serviceName),
+        window,
+      );
+      expect(summary.history.every((slot) => slot.status === "UP")).toBe(true);
+      expect(summary.uptime24hPercentage).toBe(100);
+      expect(summary.uptime30dPercentage).toBe(100);
+    } finally {
+      await sequelize.query(
+        `DELETE FROM "${SCHEMA}"."microservice_daily_stats" WHERE service_name = :serviceName`,
+        { replacements: { serviceName } },
+      );
+      await sequelize.query(
+        `DELETE FROM "${SCHEMA}"."microservice_health_logs" WHERE service_name = :serviceName`,
+        { replacements: { serviceName } },
+      );
+    }
+  });
+
+  it("stores created_at using now() without timezone shift under a non-UTC session", async () => {
+    const serviceName = "ms_tz";
+    try {
+      await sequelize.query(
+        `INSERT INTO "${SCHEMA}"."microservice_health_logs"
+                (service_name, status, response_time_ms, checked_at)
+         VALUES (:serviceName, 'UP', 42, '2025-01-15T12:00:00Z')`,
+        { replacements: { serviceName } },
+      );
+
+      const before = Date.now();
+      await sequelize.transaction(async () => {
+        await sequelize.query("SET TIME ZONE 'Europe/Paris'");
+        try {
+          await statistics.aggregateDays(
+            new Date("2025-01-15T00:00:00Z"),
+            new Date("2025-01-16T00:00:00Z"),
+          );
+        } finally {
+          await sequelize.query("SET TIME ZONE 'UTC'");
+        }
+      });
+      const after = Date.now();
+
+      const [row] = await sequelize.query<{ created_at: Date }>(
+        `SELECT created_at FROM "${SCHEMA}"."microservice_daily_stats"
+          WHERE service_name = :serviceName`,
+        { replacements: { serviceName }, type: QueryTypes.SELECT },
+      );
+      const createdMs = row?.created_at
+        ? new Date(row.created_at).getTime()
+        : 0;
+      expect(createdMs).toBeGreaterThanOrEqual(before - 5000);
+      expect(createdMs).toBeLessThanOrEqual(after + 5000);
+    } finally {
+      await sequelize.query(
+        `DELETE FROM "${SCHEMA}"."microservice_daily_stats" WHERE service_name = :serviceName`,
+        { replacements: { serviceName } },
+      );
+      await sequelize.query(
+        `DELETE FROM "${SCHEMA}"."microservice_health_logs" WHERE service_name = :serviceName`,
+        { replacements: { serviceName } },
+      );
+    }
   });
 });

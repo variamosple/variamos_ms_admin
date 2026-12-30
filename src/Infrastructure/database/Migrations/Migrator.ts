@@ -51,6 +51,7 @@ import { signUpRolesFromKey } from "./0045-sign-up-roles-from-key.js";
 import { roleAndPermissionUniqueNames } from "./0046-role-permission-unique-names.js";
 import { countryCode3Required } from "./0047-country-code3-required.js";
 import { activityWarningOutcome } from "./0048-activity-warning-outcome.js";
+import { fixSignupTriggerAndIndexes } from "./0049-fix-signup-trigger-and-indexes.js";
 import type { SchemaMigration } from "./MigrationContext.js";
 
 // Applied in order at start-up, each one once; append new migrations here
@@ -103,6 +104,7 @@ export const ADMIN_MIGRATIONS: SchemaMigration[] = [
   roleAndPermissionUniqueNames,
   countryCode3Required,
   activityWarningOutcome,
+  fixSignupTriggerAndIndexes,
 ];
 
 // The schema is shared with other services: a name of our own
@@ -181,15 +183,48 @@ export async function readDatabaseEnvironment(
 const MIGRATION_LOCK_KEY = 148_039;
 const LOCK_POLL_MS = 1000;
 
+// Dedicated PostgreSQL client interface obtained from the Sequelize pool for
+// session-level advisory locks outside any open transaction.
+interface PgAdvisoryLockClient {
+  query<Row extends Record<string, unknown>>(
+    sql: string,
+    values: readonly unknown[],
+  ): Promise<{ rows: Row[] }>;
+}
+
+interface PoolConnectionManager {
+  getConnection(options: { type: "write" }): Promise<unknown>;
+  releaseConnection(connection: unknown): Promise<void>;
+}
+
+const isPoolConnectionManager = (
+  value: unknown,
+): value is PoolConnectionManager =>
+  typeof value === "object" &&
+  value !== null &&
+  "getConnection" in value &&
+  typeof value.getConnection === "function" &&
+  "releaseConnection" in value &&
+  typeof value.releaseConnection === "function";
+
+const isPgAdvisoryLockClient = (
+  value: unknown,
+): value is PgAdvisoryLockClient =>
+  typeof value === "object" &&
+  value !== null &&
+  "query" in value &&
+  typeof value.query === "function";
+
 /**
- * Runs `run` while holding the lock of the admin migrations on `schema`. A
- * second instance that starts at the same time (the kit and a workstation,
- * or two replicas one day) waits for the first, then finds nothing left to
- * apply. The lock belongs to a transaction of its own that writes nothing:
- * it ends with it, even when the process dies. The migrations run on the
- * other connections. The second instance tries again every second instead
- * of waiting in one statement: a waiting statement holds a snapshot, for
- * which CREATE INDEX CONCURRENTLY in the first instance would wait in turn.
+ * Runs `run` while holding a session-level PostgreSQL advisory lock on
+ * `schema`. A second instance that starts at the same time polls every
+ * `pollMs` until the first finishes, then finds nothing left to apply.
+ *
+ * Holding the lock on a dedicated pool connection outside any transaction
+ * avoids keeping an `idle in transaction` session open (which would be killed
+ * by `idle_in_transaction_session_timeout` or interfere with
+ * `CREATE INDEX CONCURRENTLY`), while still releasing the lock automatically
+ * if the process dies or in `finally` on normal/error completion.
  */
 export async function withMigrationLock<T>(
   sequelize: Sequelize,
@@ -197,17 +232,28 @@ export async function withMigrationLock<T>(
   run: () => Promise<T>,
   pollMs = LOCK_POLL_MS,
 ): Promise<T> {
-  return await sequelize.transaction(async (transaction) => {
+  const manager: unknown = sequelize.connectionManager;
+  if (!isPoolConnectionManager(manager)) {
+    throw new Error("Sequelize connectionManager is unavailable for locking.");
+  }
+  const connection = await manager.getConnection({ type: "write" });
+  if (!isPgAdvisoryLockClient(connection)) {
+    await manager.releaseConnection(connection);
+    throw new Error(
+      "Database pool connection does not support direct queries.",
+    );
+  }
+  let acquired = false;
+  try {
     for (let waiting = false; ; waiting = true) {
-      const [row] = await sequelize.query<{ taken: boolean }>(
-        "SELECT pg_try_advisory_xact_lock(:key, hashtext(:schema)) AS taken",
-        {
-          replacements: { key: MIGRATION_LOCK_KEY, schema },
-          type: QueryTypes.SELECT,
-          transaction,
-        },
+      const { rows } = await connection.query<{ taken: boolean }>(
+        "SELECT pg_try_advisory_lock($1, hashtext($2)) AS taken",
+        [MIGRATION_LOCK_KEY, schema],
       );
-      if (row?.taken) break;
+      if (rows[0]?.taken) {
+        acquired = true;
+        break;
+      }
       if (!waiting) {
         logger.info(
           "[MIGRATION] Another instance is migrating: waiting for it to end",
@@ -218,7 +264,21 @@ export async function withMigrationLock<T>(
       });
     }
     return await run();
-  });
+  } finally {
+    if (acquired) {
+      try {
+        await connection.query("SELECT pg_advisory_unlock($1, hashtext($2))", [
+          MIGRATION_LOCK_KEY,
+          schema,
+        ]);
+      } catch (error) {
+        logger.warn(
+          `[MIGRATION] Could not release advisory lock: ${errorMessage(error)}`,
+        );
+      }
+    }
+    await manager.releaseConnection(connection);
+  }
 }
 
 // Returns the names of the migrations applied by this run

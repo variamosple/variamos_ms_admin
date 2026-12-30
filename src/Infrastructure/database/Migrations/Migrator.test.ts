@@ -518,6 +518,7 @@ describe("createMigrator", () => {
       "0046-role-permission-unique-names",
       "0047-country-code3-required",
       "0048-activity-warning-outcome",
+      "0049-fix-signup-trigger-and-indexes",
     ]);
   });
 });
