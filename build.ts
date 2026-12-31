@@ -4,7 +4,6 @@
 
 import childProcess from "node:child_process";
 import fs from "fs-extra";
-import logger from "jet-logger";
 
 /**
  * Start
@@ -22,7 +21,7 @@ void (async () => {
       );
     }
   } catch (err) {
-    logger.err(err);
+    process.stderr.write(`${String(err)}\n`);
     process.exit(1);
   }
 })();
@@ -45,10 +44,10 @@ function exec(cmd: string, loc: string): Promise<void> {
   return new Promise((res, rej) => {
     childProcess.exec(cmd, { cwd: loc }, (err, stdout, stderr) => {
       if (stdout) {
-        logger.info(stdout);
+        process.stdout.write(stdout);
       }
       if (stderr) {
-        logger.warn(stderr);
+        process.stderr.write(stderr);
       }
       return err ? rej(err) : res();
     });

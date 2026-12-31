@@ -51,7 +51,6 @@
     "google-auth-library": "^11.4.1",
     "helmet": "^9.0.0",
     "ipaddr.js": "^2.5.0",
-    "jet-logger": "^3.0.3",
     "jose": "^6.3.1",
     "multer": "^2.4.0",
     "nodemailer": "^10.6.8",

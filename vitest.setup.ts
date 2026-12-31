@@ -51,18 +51,9 @@ vi.spyOn(console, "log").mockImplementation(() => {});
 vi.spyOn(console, "error").mockImplementation(() => {});
 vi.spyOn(console, "warn").mockImplementation(() => {});
 
-// Mock jet-logger globally to prevent process.stdout writes during tests
-vi.mock("jet-logger", () => ({
-  info: vi.fn(),
-  warn: vi.fn(),
-  err: vi.fn(),
-  imp: vi.fn(),
-  default: {
-    info: vi.fn(),
-    warn: vi.fn(),
-    err: vi.fn(),
-    imp: vi.fn(),
-  },
+// Silence structured JSON log writes during tests; logger.spec.ts restores it
+vi.mock("#src/common/logOutput.js", () => ({
+  writeLogLine: vi.fn(),
 }));
 
 // Gracefully close ORM database connections after tests run to avoid open handle leaks

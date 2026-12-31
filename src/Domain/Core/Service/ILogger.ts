@@ -1,6 +1,6 @@
 /**
- * Writes the operation logs of the domain. Implemented over jet-logger in
- * Infrastructure and given to each use case by the composition (T-18 lot 3d).
+ * Writes the operation logs of the domain. Implemented over the structured JSON
+ * logger in Infrastructure and given to each use case by the composition root.
  */
 export interface ILogger {
   info(content: unknown): void;

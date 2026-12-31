@@ -14,7 +14,7 @@ import {
 } from "./Domain/MicroService/Service/ServiceAlertPolicyService.js";
 import { ServiceAlerts } from "./Domain/MicroService/UseCase/ServiceAlerts.js";
 import { BackgroundTaskAlerts } from "./Domain/Scheduling/UseCase/BackgroundTaskAlerts.js";
-import { JetLogger } from "./Infrastructure/Logging/JetLogger.js";
+import { JsonLogger } from "./Infrastructure/Logging/JsonLogger.js";
 import { ServiceAlertNotifier } from "./Infrastructure/Notification/ServiceAlertNotifier.js";
 import { BackgroundTaskRegistry } from "./Infrastructure/Scheduling/BackgroundTaskRegistry.js";
 
@@ -22,29 +22,29 @@ import { BackgroundTaskRegistry } from "./Infrastructure/Scheduling/BackgroundTa
 // one follow the configuration screen
 const alertPolicy = new ServiceAlertPolicyService(
   ConfigurationRepositoryInstance,
-  JetLogger,
+  JsonLogger,
 );
 ConfigEventPublisherInstance.addListener((config) => {
   if (isServiceAlertPolicyKey(config.key.getValue())) {
     alertPolicy.invalidate();
   }
 });
-const alertNotifier = new ServiceAlertNotifier(MailServiceInstance, JetLogger);
+const alertNotifier = new ServiceAlertNotifier(MailServiceInstance, JsonLogger);
 // A mail when a service stops answering, then when it answers again
 export const ServiceAlertsInstance = new ServiceAlerts(
   alertPolicy,
   alertNotifier,
-  JetLogger,
+  JsonLogger,
 );
 
 // A mail when the nightly database backup goes wrong, to the same addresses;
 // off without the status file written by the server
 export const BackupAlertsInstance = EnvVars.BACKUP.STATUS_FILE
   ? new BackupAlerts(
-      new FileBackupStatusReader(EnvVars.BACKUP.STATUS_FILE, JetLogger),
+      new FileBackupStatusReader(EnvVars.BACKUP.STATUS_FILE, JsonLogger),
       alertPolicy,
       alertNotifier,
-      JetLogger,
+      JsonLogger,
     )
   : null;
 
@@ -53,7 +53,7 @@ export const BackupAlertsInstance = EnvVars.BACKUP.STATUS_FILE
 const backgroundTaskAlerts = new BackgroundTaskAlerts(
   alertPolicy,
   alertNotifier,
-  JetLogger,
+  JsonLogger,
 );
 export const BackgroundTasks = new BackgroundTaskRegistry((status) =>
   backgroundTaskAlerts.afterRun(status),
