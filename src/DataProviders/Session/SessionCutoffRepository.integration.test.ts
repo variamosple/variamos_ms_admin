@@ -33,14 +33,14 @@ describe.skipIf(!url)("Session cutoffs on PostgreSQL (EV-163)", () => {
     cutoffs = new SessionCutoffRepositoryImpl(sequelize, SCHEMA);
   });
 
-  // Each test starts from the two accounts, never cut (EV-94): one test
-  // deletes an account, others cut them
+  // Each test starts from the two accounts, never cut, with a fresh cache
   beforeEach(async () => {
     await sequelize.query(`DELETE FROM "${SCHEMA}"."user"`);
     await sequelize.query(
       `INSERT INTO "${SCHEMA}"."user" ("id") VALUES (:ada), (:bob)`,
       { replacements: { ada: ADA, bob: BOB } },
     );
+    cutoffs = new SessionCutoffRepositoryImpl(sequelize, SCHEMA);
   });
 
   afterAll(async () => {
@@ -90,5 +90,11 @@ describe.skipIf(!url)("Session cutoffs on PostgreSQL (EV-163)", () => {
       { replacements: { bob: BOB }, type: QueryTypes.SELECT },
     );
     expect(rows).toHaveLength(0);
+  });
+
+  it("caches reads briefly and invalidates immediately when cutAll runs", async () => {
+    expect(await cutoffs.cutoffOf(ADA)).toBeNull();
+    await cutoffs.cutAll(ADA, AT);
+    expect(await cutoffs.cutoffOf(ADA)).toBe(AT);
   });
 });

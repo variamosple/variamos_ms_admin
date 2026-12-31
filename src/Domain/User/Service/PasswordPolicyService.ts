@@ -14,6 +14,21 @@ export const PASSWORD_RESET_EXPIRY_KEY = "security.password.reset_expiry";
 /** A reset link is valid one hour at most, whatever the key says. */
 export const MAX_PASSWORD_RESET_EXPIRY_MS = 60 * 60 * 1000;
 
+const ALL_PASSWORD_KEYS: readonly string[] = [
+  PASSWORD_POLICY_KEYS.minLength,
+  PASSWORD_POLICY_KEYS.requireUppercase,
+  PASSWORD_POLICY_KEYS.requireNumbers,
+  PASSWORD_POLICY_KEYS.requireSpecial,
+  PASSWORD_RESET_EXPIRY_KEY,
+];
+const ALL_PASSWORD_KEY_SET: ReadonlySet<string> = new Set(ALL_PASSWORD_KEYS);
+
+const CACHE_MS = 60 * 1000;
+
+/** True when `key` affects the password policy or reset link expiry. */
+export const isPasswordPolicyKey = (key: string): boolean =>
+  ALL_PASSWORD_KEY_SET.has(key);
+
 export interface IPasswordPolicyProvider {
   getPolicy(): Promise<PasswordPolicy>;
   /** The configured reset link validity in ms, or null when not set. */
@@ -26,50 +41,91 @@ export const DEFAULT_PASSWORD_POLICY_PROVIDER: IPasswordPolicyProvider = {
   getResetExpiryMs: async () => null,
 };
 
+interface CachedPasswordSettings {
+  policy: PasswordPolicy;
+  resetExpiryMs: number | null;
+  until: number;
+}
+
 /**
- * Reads the security.password.* keys at each use, so that a change on the
- * configuration screen applies from the next sign-up, change or reset
- * (EV-87 lot 3, MA-CF-02). A key that cannot be read takes the default.
+ * Reads all `security.password.*` keys in one batched query and caches the
+ * result in memory (with immediate invalidation on configuration updates and
+ * a 60 s fallback TTL). Missing or unreadable keys fall back to defaults.
  */
 export class PasswordPolicyService implements IPasswordPolicyProvider {
+  private cached: CachedPasswordSettings | null = null;
+
   public constructor(
-    private readonly configurationRepository: IConfigurationRepository,
+    private readonly configurationRepository: Pick<
+      IConfigurationRepository,
+      "queryByKeys"
+    >,
     private readonly logger: ILogger,
+    private readonly now: () => number = Date.now,
   ) {}
 
-  private async read(key: string): Promise<unknown> {
+  public invalidate(): void {
+    this.cached = null;
+  }
+
+  private async load(): Promise<{
+    policy: PasswordPolicy;
+    resetExpiryMs: number | null;
+  }> {
+    if (this.cached && this.now() < this.cached.until) {
+      return this.cached;
+    }
     try {
-      const response = await this.configurationRepository.queryByKey(
-        new RequestModel<string>("readPasswordPolicy", key),
+      const response = await this.configurationRepository.queryByKeys(
+        new RequestModel<string[]>("readPasswordPolicy", [
+          ...ALL_PASSWORD_KEYS,
+        ]),
       );
-      return response.errorCode ? undefined : response.data?.value;
+      if (response.errorCode) {
+        this.logger.warn(
+          `Could not read password policy keys: ${response.message ?? response.errorCode}`,
+        );
+        return { policy: PasswordPolicy.DEFAULT, resetExpiryMs: null };
+      }
+      const values = new Map(
+        (response.data ?? []).map((config) => [
+          config.key.getValue(),
+          config.value,
+        ]),
+      );
+      const policy = PasswordPolicy.fromConfiguration({
+        minLength: values.get(PASSWORD_POLICY_KEYS.minLength),
+        requireUppercase: values.get(PASSWORD_POLICY_KEYS.requireUppercase),
+        requireNumbers: values.get(PASSWORD_POLICY_KEYS.requireNumbers),
+        requireSpecial: values.get(PASSWORD_POLICY_KEYS.requireSpecial),
+      });
+      const resetValue = values.get(PASSWORD_RESET_EXPIRY_KEY);
+      const resetExpiryMs =
+        typeof resetValue === "number" &&
+        Number.isFinite(resetValue) &&
+        resetValue > 0
+          ? resetValue
+          : null;
+      this.cached = {
+        policy,
+        resetExpiryMs,
+        until: this.now() + CACHE_MS,
+      };
+      return this.cached;
     } catch (error) {
-      this.logger.warn(`Could not read ${key}: ${errorMessage(error)}`);
-      return undefined;
+      this.logger.warn(
+        `Could not read password policy keys: ${errorMessage(error)}`,
+      );
+      return { policy: PasswordPolicy.DEFAULT, resetExpiryMs: null };
     }
   }
 
   public async getPolicy(): Promise<PasswordPolicy> {
-    const [minLength, requireUppercase, requireNumbers, requireSpecial] =
-      await Promise.all([
-        this.read(PASSWORD_POLICY_KEYS.minLength),
-        this.read(PASSWORD_POLICY_KEYS.requireUppercase),
-        this.read(PASSWORD_POLICY_KEYS.requireNumbers),
-        this.read(PASSWORD_POLICY_KEYS.requireSpecial),
-      ]);
-    return PasswordPolicy.fromConfiguration({
-      minLength,
-      requireUppercase,
-      requireNumbers,
-      requireSpecial,
-    });
+    return (await this.load()).policy;
   }
 
   public async getResetExpiryMs(): Promise<number | null> {
-    const value = await this.read(PASSWORD_RESET_EXPIRY_KEY);
-    return typeof value === "number" && Number.isFinite(value) && value > 0
-      ? value
-      : null;
+    return (await this.load()).resetExpiryMs;
   }
 }
 

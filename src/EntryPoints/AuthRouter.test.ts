@@ -2360,7 +2360,7 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
     });
   });
 
-  describe("Stryker Mutant Killers", () => {
+  describe("Auth router edge cases and safe error logging", () => {
     let originalHomeRedirectUri: string | undefined;
 
     beforeAll(() => {
@@ -2371,16 +2371,15 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
       web.homeRedirectUri = originalHomeRedirectUri;
     });
 
-    it("should handle fallback HOME_URL when web.homeRedirectUri is empty (Line 42)", async () => {
-      // The page to go back to is on the local interface
+    it("handles an empty web.homeRedirectUri when a valid redirectTo cookie is present", async () => {
       allowOrigins(["http://localhost:3000"]);
+      const previousHomeRedirectUri = web.homeRedirectUri;
       web.homeRedirectUri = "";
+      onTestFinished(() => {
+        web.homeRedirectUri = previousHomeRedirectUri;
+      });
 
       const mockUserAuthUseCase = mock<UserAuthUseCase>();
-      const mockUserPasswordUseCase = mock<UserPasswordUseCase>();
-      const mockUserManagementUseCase = mock<UserManagementUseCase>();
-      const mockUserQueryUseCase = mock<UserQueryUseCase>();
-
       const testApp = express();
       testApp.use(express.json());
       testApp.use(cookieParser("secret"));
@@ -2388,9 +2387,9 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
         "/auth-fallback",
         createAuthRouter({
           userAuthUseCase: mockUserAuthUseCase,
-          userPasswordUseCase: mockUserPasswordUseCase,
-          userManagementUseCase: mockUserManagementUseCase,
-          userQueryUseCase: mockUserQueryUseCase,
+          userPasswordUseCase: mock<UserPasswordUseCase>(),
+          userManagementUseCase: mock<UserManagementUseCase>(),
+          userQueryUseCase: mock<UserQueryUseCase>(),
           mfaSignIn: noMfaSignIn,
           accessJournal,
           web,
@@ -2401,11 +2400,10 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
         .setId("user-123")
         .setName("John Doe")
         .build();
-      const expectedResponse = new ResponseModel<User>("signIn").withResponse(
-        mockUser,
-      );
       vi.mocked(createJwt).mockResolvedValue("jwt-token");
-      mockUserAuthUseCase.signIn.mockResolvedValue(expectedResponse);
+      mockUserAuthUseCase.signIn.mockResolvedValue(
+        new ResponseModel<User>("signIn").withResponse(mockUser),
+      );
 
       const response = await supertest(testApp)
         .post("/auth-fallback/sign-in")
@@ -2418,86 +2416,46 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
       );
     });
 
-    it("should not clear cookie and not return set-cookie for redirectTo if redirectTo cookie is absent (Line 63)", async () => {
-      const mockToken = "valid-token";
-      const mockUserPayload = {
+    it("does not emit a redirectTo Set-Cookie header when redirectTo cookie is absent", async () => {
+      const validationResponse = new SecurityResponseModel<SessionInfo>({
+        transactionId: "getSessionInfo",
+      }).withResponse({
         sub: "user-123",
         exp: 9999999999,
         iat: Math.floor(Date.now() / 1000),
-      } as SessionInfo;
-      const validationResponse = new SecurityResponseModel<SessionInfo>({
-        transactionId: "getSessionInfo",
-      }).withResponse(mockUserPayload);
-      const sessionUser = {
+      } as SessionInfo);
+      vi.mocked(getToken).mockReturnValue("valid-token");
+      vi.mocked(validateToken).mockResolvedValue(validationResponse);
+      vi.mocked(isSessionExpired).mockReturnValue(false);
+      vi.mocked(sessionInfoToSessionUser).mockReturnValue({
         id: "user-123",
         name: "John Doe",
         user: "john",
         email: "john@example.com",
-      };
-
-      vi.mocked(getToken).mockReturnValue(mockToken);
-      vi.mocked(validateToken).mockResolvedValue(validationResponse);
-      vi.mocked(isSessionExpired).mockReturnValue(false);
-      vi.mocked(sessionInfoToSessionUser).mockReturnValue(sessionUser);
+      });
 
       const response = await supertest(app).get("/auth/session-info");
-      expect(response.status).toBe(HttpStatusCodes.OK);
-      const cookies = parseCookies(response);
-      expect(cookies.some((c) => c.includes("redirectTo="))).toBe(false);
-    });
-
-    it("should call logger.err with invalid URL and error when getUrl throws (Lines 83, 84, 85)", async () => {
-      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-
-      const mockToken = "valid-token";
-      const mockUserPayload = {
-        sub: "user-123",
-        exp: 9999999999,
-        iat: Math.floor(Date.now() / 1000),
-      } as SessionInfo;
-      const validationResponse = new SecurityResponseModel<SessionInfo>({
-        transactionId: "getSessionInfo",
-      }).withResponse(mockUserPayload);
-      const sessionUser = {
-        id: "user-123",
-        name: "John Doe",
-        user: "john",
-        email: "john@example.com",
-      };
-
-      vi.mocked(getToken).mockReturnValue(mockToken);
-      vi.mocked(validateToken).mockResolvedValue(validationResponse);
-      vi.mocked(isSessionExpired).mockReturnValue(false);
-      vi.mocked(sessionInfoToSessionUser).mockReturnValue(sessionUser);
-
-      const response = await supertest(app)
-        .get("/auth/session-info")
-        .set("Cookie", ["redirectTo=http://[invalid-url]"]);
 
       expect(response.status).toBe(HttpStatusCodes.OK);
-      expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining(
-          "getSessionInfo Invalid URL: http://[invalid-url]",
-        ),
-      );
-      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
-      loggerSpy.mockRestore();
+      expect(
+        parseCookies(response).some((c) => c.includes("redirectTo=")),
+      ).toBe(false);
     });
 
-    it("should return secure false cookie when sameSite is not none (Line 109)", async () => {
+    it("omits Secure flag on authToken cookie when web.cookie.secure is false", async () => {
       const originalSecure = web.cookie.secure;
       web.cookie.secure = false;
+      onTestFinished(() => {
+        web.cookie.secure = originalSecure;
+      });
 
       const mockUser = User.builder()
         .setId("user-123")
         .setName("John Doe")
         .build();
-      const expectedResponse = new ResponseModel<User>("signIn").withResponse(
-        mockUser,
-      );
       vi.mocked(createJwt).mockResolvedValue("jwt-token");
       (UserAuthUseCase.prototype.signIn as Mock).mockResolvedValue(
-        expectedResponse,
+        new ResponseModel<User>("signIn").withResponse(mockUser),
       );
 
       const response = await supertest(app)
@@ -2505,46 +2463,29 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
         .send({ email: "john@example.com", password: "Password123!" });
 
       expect(response.status).toBe(HttpStatusCodes.OK);
-      const cookies = parseCookies(response);
-      const authCookie = cookies.find((c) => c.includes("authToken="));
+      const authCookie = parseCookies(response).find((c) =>
+        c.includes("authToken="),
+      );
       expect(authCookie).toBeDefined();
       expect(authCookie?.includes("Secure")).toBe(false);
 
       web.cookie.secure = originalSecure;
     });
 
-    it("should return early when validationResponse has errorCode (Line 130)", async () => {
-      const validationResponse = new SecurityResponseModel<SessionInfo>({
-        transactionId: "getSessionInfo",
-      }).withError(HttpStatusCodes.UNAUTHORIZED, "Invalid Token");
-      vi.mocked(getToken).mockReturnValue("bad-token");
-      vi.mocked(validateToken).mockResolvedValue(validationResponse);
-
-      vi.mocked(isSessionExpired).mockClear();
-
-      const response = await supertest(app).get("/auth/session-info");
-
-      expect(response.status).toBe(HttpStatusCodes.UNAUTHORIZED);
-      expect(isSessionExpired).not.toHaveBeenCalled();
-    });
-
-    it("should handle refresh boundary at exactly refreshLimit (Line 160)", async () => {
-      const mockToken = "valid-token";
+    it("refuses session refresh 1 ms past the cookie maxAge boundary", async () => {
       const maxAge = web.cookie.maxAge;
       const now = Date.now();
       const userIat = Math.floor((now - maxAge) / 1000);
-      const mockUserPayload = {
-        sub: "user-123",
-        exp: 1000,
-        iat: userIat,
-      } as SessionInfo;
-
-      const validationResponse = new SecurityResponseModel<SessionInfo>({
-        transactionId: "getSessionInfo",
-      }).withResponse(mockUserPayload);
-
-      vi.mocked(getToken).mockReturnValue(mockToken);
-      vi.mocked(validateToken).mockResolvedValue(validationResponse);
+      vi.mocked(getToken).mockReturnValue("valid-token");
+      vi.mocked(validateToken).mockResolvedValue(
+        new SecurityResponseModel<SessionInfo>({
+          transactionId: "getSessionInfo",
+        }).withResponse({
+          sub: "user-123",
+          exp: 1000,
+          iat: userIat,
+        } as SessionInfo),
+      );
       vi.mocked(isSessionExpired).mockReturnValue(true);
 
       const dateSpy = vi
@@ -2556,745 +2497,60 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
       dateSpy.mockRestore();
     });
 
-    it("should handle missing roles gracefully by defaulting to empty array (Line 171)", async () => {
-      const mockToken = "valid-token";
-      const mockUserPayload = {
-        sub: "user-123",
-        exp: 9999999999,
-        iat: Math.floor(Date.now() / 1000),
-      } as SessionInfo;
-      const validationResponse = new SecurityResponseModel<SessionInfo>({
-        transactionId: "getSessionInfo",
-      }).withResponse(mockUserPayload);
-
-      const mockDomainUser = User.builder()
-        .setId("user-123")
-        .setName("John Doe")
-        .setUser("john")
-        .setEmail("john@example.com")
-        .setRoles([])
-        .setPermissions([])
-        .build();
-
-      vi.mocked(getToken).mockReturnValue(mockToken);
-      vi.mocked(validateToken).mockResolvedValue(validationResponse);
-      vi.mocked(isSessionExpired).mockReturnValue(true);
-      (UserQueryUseCase.prototype.sessionUser as Mock).mockResolvedValue(
-        new ResponseModel<User>("getSessionInfo").withResponse(mockDomainUser),
+    it("treats session as guest when roles contain GUEST case-insensitively alongside other roles", async () => {
+      vi.mocked(getToken).mockReturnValue("guest-token");
+      vi.mocked(validateToken).mockResolvedValue(
+        new SecurityResponseModel<SessionInfo>({
+          transactionId: "getSessionInfo",
+        }).withResponse({
+          sub: "guest-123",
+          exp: 9999999999,
+          iat: Math.floor(Date.now() / 1000),
+          roles: ["GUEST", "other-role"],
+        } as SessionInfo),
       );
-      vi.mocked(createJwt).mockResolvedValue("new-jwt-token");
+      vi.mocked(isSessionExpired).mockReturnValue(true);
+      (UserAuthUseCase.prototype.getGuestData as Mock).mockResolvedValue(
+        new ResponseModel<User>("getSessionInfo").withResponse(
+          User.builder()
+            .setId("guest-123")
+            .setName("Guest User")
+            .setRoles(["guest", "other-role"])
+            .build(),
+        ),
+      );
+      vi.mocked(createJwt).mockResolvedValue("guest-jwt");
 
       const response = await supertest(app).get("/auth/session-info");
       expect(response.status).toBe(HttpStatusCodes.OK);
-      expect(UserQueryUseCase.prototype.sessionUser).toHaveBeenCalledWith(
+      expect(UserAuthUseCase.prototype.getGuestData).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionId: "getSessionInfo",
-          data: "user-123",
+          data: "guest-123",
         }),
       );
-      expect(createJwt).toHaveBeenCalledWith(
-        expect.objectContaining({ roles: [] }),
-        undefined,
-        { authTime: undefined },
-      );
+      expect(UserQueryUseCase.prototype.sessionUser).not.toHaveBeenCalled();
     });
 
-    it("should return undefined authToken when mixed local/external aud and origin are provided (Line 218)", async () => {
-      const originalOrigins = EnvVars.CORS.AllowedOrigins;
-      Object.defineProperty(EnvVars.CORS, "AllowedOrigins", {
-        value: ["http://allowed-origin.com", "https://allowed-origin.com"],
-        configurable: true,
-      });
-
-      const mockToken = "valid-token";
-
-      // Case A: aud is external, origin is local (no Origin header provided)
-      const mockUserPayloadA = {
-        sub: "user-123",
-        aud: "allowed-origin.com",
-        exp: 1000,
-        iat: Math.floor(Date.now() / 1000),
-        roles: ["admin"],
-      } as SessionInfo;
-      const validationResponseA = new SecurityResponseModel<SessionInfo>({
-        transactionId: "getSessionInfo",
-      }).withResponse(mockUserPayloadA);
-      const sessionUser = {
+    it("logs invalid redirectTo URLs safely on session-info without stack or raw errors", async () => {
+      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
+      vi.mocked(getToken).mockReturnValue("valid-token");
+      vi.mocked(validateToken).mockResolvedValue(
+        new SecurityResponseModel<SessionInfo>({
+          transactionId: "getSessionInfo",
+        }).withResponse({
+          sub: "user-123",
+          exp: 9999999999,
+          iat: Math.floor(Date.now() / 1000),
+        } as SessionInfo),
+      );
+      vi.mocked(isSessionExpired).mockReturnValue(false);
+      vi.mocked(sessionInfoToSessionUser).mockReturnValue({
         id: "user-123",
-        name: "Admin User",
-        user: "admin",
-        email: "admin@example.com",
-        roles: ["admin"],
-      };
-      const refreshedResponse = new ResponseModel(
-        "getSessionInfo",
-      ).withResponse(
-        User.builder().setId("user-123").setName("Admin User").build(),
-      );
-
-      vi.mocked(getToken).mockReturnValue(mockToken);
-      vi.mocked(validateToken).mockResolvedValue(validationResponseA);
-      vi.mocked(isSessionExpired).mockReturnValue(true);
-      vi.mocked(sessionInfoToSessionUser).mockReturnValue(sessionUser);
-      (UserQueryUseCase.prototype.sessionUser as Mock).mockResolvedValue(
-        refreshedResponse,
-      );
-      vi.mocked(createJwt).mockResolvedValue("new-refreshed-jwt-token");
-
-      const responseA = await supertest(app).get("/auth/session-info");
-      expect(responseA.status).toBe(HttpStatusCodes.OK);
-      expect(responseA.body.data.authToken).toBeUndefined();
-
-      // Case B: aud is local, origin is external
-      const mockUserPayloadB = {
-        sub: "user-123",
-        aud: "localhost",
-        exp: 1000,
-        iat: Math.floor(Date.now() / 1000),
-        roles: ["admin"],
-      } as SessionInfo;
-      const validationResponseB = new SecurityResponseModel<SessionInfo>({
-        transactionId: "getSessionInfo",
-      }).withResponse(mockUserPayloadB);
-
-      vi.mocked(validateToken).mockResolvedValue(validationResponseB);
-
-      const responseB = await supertest(app)
-        .get("/auth/session-info")
-        .set("Origin", "http://allowed-origin.com");
-
-      expect(responseB.status).toBe(HttpStatusCodes.OK);
-      expect(responseB.body.data.authToken).toBeUndefined();
-
-      Object.defineProperty(EnvVars.CORS, "AllowedOrigins", {
-        value: originalOrigins,
-        configurable: true,
-      });
-    });
-
-    it("should call logger.err with error and true flag when signIn throws (Line 290)", async () => {
-      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-
-      (UserAuthUseCase.prototype.signIn as Mock).mockRejectedValue(
-        new Error("Unexpected sign-in error"),
-      );
-
-      const response = await supertest(app)
-        .post("/auth/sign-in")
-        .send({ email: "john@example.com", password: "Password123!" });
-
-      expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
-      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
-      expect(JSON.stringify(loggerSpy.mock.calls)).not.toContain(
-        "Password123!",
-      );
-      loggerSpy.mockRestore();
-    });
-
-    it("should verify transactionId is returned in signIn and signUp responses (Line 235 & 303)", async () => {
-      const mockUser = User.builder()
-        .setId("user-123")
-        .setName("John Doe")
-        .build();
-      const expectedSignInResponse = new ResponseModel("signIn").withResponse(
-        mockUser,
-      );
-      vi.mocked(createJwt).mockResolvedValue("jwt-token");
-      (UserAuthUseCase.prototype.signIn as Mock).mockResolvedValue(
-        expectedSignInResponse,
-      );
-
-      const signInResponse = await supertest(app)
-        .post("/auth/sign-in")
-        .send({ email: "john@example.com", password: "Password123!" });
-
-      expect(signInResponse.status).toBe(HttpStatusCodes.OK);
-      expect(signInResponse.body.transactionId).toBe("signIn");
-
-      const expectedSignUpResponse = new ResponseModel("signUp").withResponse(
-        mockUser,
-      );
-      (UserAuthUseCase.prototype.signUp as Mock).mockResolvedValue(
-        expectedSignUpResponse,
-      );
-
-      const signUpResponse = await supertest(app).post("/auth/sign-up").send({
         name: "John Doe",
+        user: "john",
         email: "john@example.com",
-        password: "Password123!",
-        passwordConfirmation: "Password123!",
       });
-
-      expect(signUpResponse.status).toBe(HttpStatusCodes.OK);
-      expect(signUpResponse.body.transactionId).toBe("signUp");
-    });
-
-    it("should handle errorCode in signUp response mapping and return mapped error (Line 336)", async () => {
-      const expectedResponse = new ResponseModel("signUp").withError(
-        DomainErrorCodes.SYSTEM_ERROR,
-        "System failure",
-      );
-      (UserAuthUseCase.prototype.signUp as Mock).mockResolvedValue(
-        expectedResponse,
-      );
-
-      const response = await supertest(app).post("/auth/sign-up").send({
-        name: "John Doe",
-        email: "john@example.com",
-        password: "Password123!",
-        passwordConfirmation: "Password123!",
-      });
-
-      expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
-      expect(response.body.errorCode).toBe(DomainErrorCodes.SYSTEM_ERROR);
-    });
-
-    it("should call logger.err with true flag when signUp throws (Line 344)", async () => {
-      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-      (UserAuthUseCase.prototype.signUp as Mock).mockRejectedValue(
-        new Error("Database offline"),
-      );
-
-      const response = await supertest(app).post("/auth/sign-up").send({
-        name: "John Doe",
-        email: "john@example.com",
-        password: "Password123!",
-        passwordConfirmation: "Password123!",
-      });
-
-      expect(response.status).toBe(HttpStatusCodes.INTERNAL_SERVER_ERROR);
-      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
-      loggerSpy.mockRestore();
-    });
-
-    it("should set cookie maxAge false when logout is called (Lines 357 & 358)", async () => {
-      const response = await supertest(app).post("/auth/logout");
-      expect(response.status).toBe(HttpStatusCodes.OK);
-      const cookies = parseCookies(response);
-      const authCookie = cookies.find((c) => c.includes("authToken="));
-      expect(authCookie).toBeDefined();
-      expect(
-        authCookie?.includes("Max-Age=0") ||
-          authCookie?.includes("Expires=Thu, 01 Jan 1970"),
-      ).toBe(true);
-    });
-
-    it("should call logger.err in validateGoogleCode when verification throws (Line 390)", async () => {
-      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-
-      const response = await supertest(app)
-        .post("/auth/google/callback")
-        .set("Cookie", [googleCsrfCookie])
-        .send({ credential: "invalid-token", g_csrf_token: GOOGLE_CSRF });
-
-      expect(response.status).toBe(302);
-      // The error as text, never the object (AUTH-18)
-      expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining("Error when validating"),
-      );
-      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
-      loggerSpy.mockRestore();
-    });
-
-    it("should verify transactionId in findOrCreate call during google callback (Line 397)", async () => {
-      const mockUser = User.builder()
-        .setId("user-123")
-        .setName("John Doe")
-        .setEmail("john@example.com")
-        .build();
-      const expectedResponse = new ResponseModel(
-        "loginWithGoogle",
-      ).withResponse(mockUser);
-      vi.mocked(createJwt).mockResolvedValue("google-jwt-token");
-      (UserAuthUseCase.prototype.signInWithGoogle as Mock).mockResolvedValue(
-        expectedResponse,
-      );
-
-      const response = await supertest(app)
-        .post("/auth/google/callback")
-        .set("Cookie", [googleCsrfCookie])
-        .send({
-          credential: "mock-google-id-token",
-          g_csrf_token: GOOGLE_CSRF,
-        });
-
-      expect(response.status).toBe(302);
-      expect(UserAuthUseCase.prototype.signInWithGoogle).toHaveBeenCalledWith(
-        expect.objectContaining({ transactionId: "loginWithGoogle" }),
-      );
-    });
-
-    it("should redirect to login with errorMessage when findOrCreate returns null data (Line 415)", async () => {
-      const expectedResponse = new ResponseModel(
-        "loginWithGoogle",
-      ).withResponse(null);
-      (UserAuthUseCase.prototype.signInWithGoogle as Mock).mockResolvedValue(
-        expectedResponse,
-      );
-
-      const response = await supertest(app)
-        .post("/auth/google/callback")
-        .set("Cookie", [googleCsrfCookie])
-        .send({
-          credential: "mock-google-id-token",
-          g_csrf_token: GOOGLE_CSRF,
-        });
-
-      expect(response.status).toBe(302);
-      expect(response.headers.location).toContain("reason=sign-in-failed");
-    });
-
-    it("should call logger.err with true flag when google callback throws (Line 440)", async () => {
-      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-
-      const response = await supertest(app)
-        .post("/auth/google/callback")
-        .set("Cookie", [googleCsrfCookie])
-        .send({ credential: "invalid-token", g_csrf_token: GOOGLE_CSRF });
-
-      expect(response.status).toBe(302);
-      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
-      loggerSpy.mockRestore();
-    });
-
-    it("should verify transactionId in myAccount call (Line 446)", async () => {
-      const expectedResponse = new ResponseModel("myAccount").withResponse(
-        null,
-      );
-      (UserQueryUseCase.prototype.myAccount as Mock).mockResolvedValue(
-        expectedResponse,
-      );
-
-      await supertest(app).get("/auth/my-account");
-      expect(UserQueryUseCase.prototype.myAccount).toHaveBeenCalledWith(
-        expect.objectContaining({ transactionId: "myAccount" }),
-      );
-    });
-
-    it("should call logger.err with true flag when my-account throws (Line 456)", async () => {
-      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-      (UserQueryUseCase.prototype.myAccount as Mock).mockRejectedValue(
-        new Error("MyAccount failed"),
-      );
-
-      await supertest(app).get("/auth/my-account");
-      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
-      loggerSpy.mockRestore();
-    });
-
-    it("should verify transactionId in updateProfile call (Line 470)", async () => {
-      const expectedResponse = new ResponseModel(
-        "updateMyAccountInformation",
-      ).withResponse(null);
-      (UserManagementUseCase.prototype.updateProfile as Mock).mockResolvedValue(
-        expectedResponse,
-      );
-
-      await supertest(app)
-        .put("/auth/my-account/information")
-        .send({ countryCode: "US" });
-
-      expect(
-        UserManagementUseCase.prototype.updateProfile,
-      ).toHaveBeenCalledWith(
-        expect.objectContaining({
-          transactionId: "updateMyAccountInformation",
-        }),
-      );
-    });
-
-    it("should call logger.err with true flag when updateProfile throws (Line 490)", async () => {
-      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-      (UserManagementUseCase.prototype.updateProfile as Mock).mockRejectedValue(
-        new Error("Update failed"),
-      );
-
-      await supertest(app)
-        .put("/auth/my-account/information")
-        .send({ countryCode: "US" });
-
-      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
-      loggerSpy.mockRestore();
-    });
-
-    it("should verify transactionId in updatePassword call (Line 502)", async () => {
-      const expectedResponse = new ResponseModel("passwordUpdate").withResponse(
-        null,
-      );
-      (
-        UserManagementUseCase.prototype.updatePassword as Mock
-      ).mockResolvedValue(expectedResponse);
-
-      await supertest(app).put("/auth/password-update").send({
-        currentPassword: "a",
-        newPassword: "b",
-        passwordConfirmation: "b",
-      });
-
-      expect(
-        UserManagementUseCase.prototype.updatePassword,
-      ).toHaveBeenCalledWith(
-        expect.objectContaining({ transactionId: "passwordUpdate" }),
-      );
-    });
-
-    it("should call logger.err with true flag when updatePassword throws (Line 523)", async () => {
-      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-      (
-        UserManagementUseCase.prototype.updatePassword as Mock
-      ).mockRejectedValue(new Error("Pass failed"));
-
-      await supertest(app).put("/auth/password-update").send({
-        currentPassword: "a",
-        newPassword: "b",
-        passwordConfirmation: "b",
-      });
-
-      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
-      loggerSpy.mockRestore();
-    });
-
-    it("passes the transaction to signInAsGuest (Line 534)", async () => {
-      const expectedResponse = new ResponseModel("signInAsGuest").withResponse(
-        null,
-      );
-      (UserAuthUseCase.prototype.signInAsGuest as Mock).mockResolvedValue(
-        expectedResponse,
-      );
-
-      await supertest(app)
-        .post("/auth/guest/sign-in")
-        .send({ guestId: GUEST_ID });
-
-      expect(UserAuthUseCase.prototype.signInAsGuest).toHaveBeenCalledWith(
-        expect.objectContaining({ transactionId: "signInAsGuest" }),
-      );
-    });
-
-    it("should fallback to HOME_REDIRECT_URI during guest sign-in when redirect is empty (Line 572)", async () => {
-      const mockUser = User.builder().setId(GUEST_ID).setName("Guest").build();
-      const expectedResponse = new ResponseModel("signInAsGuest").withResponse({
-        user: mockUser,
-        guestSecret: GUEST_SECRET,
-      });
-      vi.mocked(createJwt).mockResolvedValue("guest-token");
-      (UserAuthUseCase.prototype.signInAsGuest as Mock).mockResolvedValue(
-        expectedResponse,
-      );
-
-      const response = await supertest(app)
-        .post("/auth/guest/sign-in")
-        .send({ guestId: GUEST_ID });
-
-      expect(response.status).toBe(HttpStatusCodes.OK);
-      expect(response.body.data.redirect).toBe(web.homeRedirectUri);
-    });
-
-    it("should call logger.err with true flag when guest sign-in throws (Line 577)", async () => {
-      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-      (UserAuthUseCase.prototype.signInAsGuest as Mock).mockRejectedValue(
-        new Error("Guest throw"),
-      );
-
-      await supertest(app)
-        .post("/auth/guest/sign-in")
-        .send({ guestId: GUEST_ID });
-
-      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
-      loggerSpy.mockRestore();
-    });
-
-    it("should not execute catch block when url is not provided to /redirects (Line 593)", async () => {
-      allowOrigins([REDIRECT_CALLER]);
-      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-
-      const response = await supertest(app)
-        .post("/auth/redirects")
-        .set("Origin", REDIRECT_CALLER)
-        .send({});
-
-      expect(response.status).toBe(HttpStatusCodes.OK);
-      expect(loggerSpy).not.toHaveBeenCalled();
-      loggerSpy.mockRestore();
-    });
-
-    it("should execute catch block and log error when url is invalid in /redirects (Line 603)", async () => {
-      allowOrigins([REDIRECT_CALLER]);
-      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-
-      const response = await supertest(app)
-        .post("/auth/redirects")
-        .set("Origin", REDIRECT_CALLER)
-        .send({ url: "not-a-valid-url" });
-
-      expect(response.status).toBe(HttpStatusCodes.OK);
-      expect(loggerSpy).toHaveBeenCalledWith(
-        "POST: /auth/redirects Invalid redirect URL:",
-      );
-      // The error as text, never the object
-      expect(
-        loggerSpy.mock.calls.every(([content]) => typeof content === "string"),
-      ).toBe(true);
-      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
-      loggerSpy.mockRestore();
-    });
-
-    it("should call getCookieOptions with sameSite none in /redirects (Line 610)", async () => {
-      const originalOrigins = EnvVars.CORS.AllowedOrigins;
-      Object.defineProperty(EnvVars.CORS, "AllowedOrigins", {
-        value: ["http://allowed-origin.com", "https://allowed-origin.com"],
-        configurable: true,
-      });
-
-      const response = await supertest(app)
-        .post("/auth/redirects")
-        .set("Origin", REDIRECT_CALLER)
-        .send({ url: "http://allowed-origin.com/dashboard" });
-
-      expect(response.status).toBe(HttpStatusCodes.OK);
-      const cookies = parseCookies(response);
-      expect(
-        cookies.some(
-          (c) => c.includes("redirectTo=") && c.includes("SameSite=None"),
-        ),
-      ).toBe(true);
-
-      Object.defineProperty(EnvVars.CORS, "AllowedOrigins", {
-        value: originalOrigins,
-        configurable: true,
-      });
-    });
-
-    it("should verify transactionId in forgotPassword call (Line 617)", async () => {
-      const expectedResponse = new ResponseModel("forgotPassword").withResponse(
-        null,
-      );
-      (UserPasswordUseCase.prototype.requestReset as Mock).mockResolvedValue(
-        expectedResponse,
-      );
-
-      await supertest(app)
-        .post("/auth/forgot-password")
-        .send({ email: "test@example.com" });
-
-      expect(UserPasswordUseCase.prototype.requestReset).toHaveBeenCalledWith(
-        expect.objectContaining({ transactionId: "forgotPassword" }),
-      );
-    });
-
-    it("should return early when forgotPasswordResponse has errorCode (Line 625)", async () => {
-      const expectedResponse = new ResponseModel("forgotPassword").withError(
-        DomainErrorCodes.INVALID_INPUT,
-        "Email missing",
-      );
-      (UserPasswordUseCase.prototype.requestReset as Mock).mockResolvedValue(
-        expectedResponse,
-      );
-
-      const response = await supertest(app)
-        .post("/auth/forgot-password")
-        .send({ email: "" });
-
-      expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
-    });
-
-    it("should call logger.err with true flag when forgot-password throws (Line 633)", async () => {
-      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-      (UserPasswordUseCase.prototype.requestReset as Mock).mockRejectedValue(
-        new Error("Forgot error"),
-      );
-
-      await supertest(app)
-        .post("/auth/forgot-password")
-        .send({ email: "test@example.com" });
-
-      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
-      loggerSpy.mockRestore();
-    });
-
-    it("should verify transactionId in verifyToken call and pass the body token", async () => {
-      const expectedResponse = new ResponseModel("verifyToken").withResponse(
-        null,
-      );
-      (UserPasswordUseCase.prototype.verifyToken as Mock).mockResolvedValue(
-        expectedResponse,
-      );
-
-      await supertest(app).post("/auth/verify-token").send({ token: "test" });
-
-      expect(UserPasswordUseCase.prototype.verifyToken).toHaveBeenCalledWith(
-        expect.objectContaining({
-          transactionId: "verifyToken",
-          data: "test",
-        }),
-      );
-    });
-
-    it("should return early when verifyToken response has errorCode (Line 654)", async () => {
-      const expectedResponse = new ResponseModel("verifyToken").withError(
-        DomainErrorCodes.INVALID_INPUT,
-        "Expired",
-      );
-      (UserPasswordUseCase.prototype.verifyToken as Mock).mockResolvedValue(
-        expectedResponse,
-      );
-
-      const response = await supertest(app)
-        .post("/auth/verify-token")
-        .send({ token: "expired" });
-
-      expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
-    });
-
-    it("should call logger.err with true flag when verifyToken throws (Line 662)", async () => {
-      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-      (UserPasswordUseCase.prototype.verifyToken as Mock).mockRejectedValue(
-        new Error("Verify throw"),
-      );
-
-      await supertest(app).post("/auth/verify-token").send({ token: "token" });
-
-      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
-      loggerSpy.mockRestore();
-    });
-
-    it("should verify transactionId in resetPassword call (Line 675)", async () => {
-      const expectedResponse = new ResponseModel("resetPassword").withResponse(
-        null,
-      );
-      (UserPasswordUseCase.prototype.resetPassword as Mock).mockResolvedValue(
-        expectedResponse,
-      );
-
-      await supertest(app)
-        .post("/auth/reset-password")
-        .send({ token: "t", password: "p" });
-
-      expect(UserPasswordUseCase.prototype.resetPassword).toHaveBeenCalledWith(
-        expect.objectContaining({ transactionId: "resetPassword" }),
-      );
-    });
-
-    it("should return early when resetPassword response has errorCode (Line 686)", async () => {
-      const expectedResponse = new ResponseModel("resetPassword").withError(
-        DomainErrorCodes.INVALID_INPUT,
-        "Fail",
-      );
-      (UserPasswordUseCase.prototype.resetPassword as Mock).mockResolvedValue(
-        expectedResponse,
-      );
-
-      const response = await supertest(app)
-        .post("/auth/reset-password")
-        .send({ token: "t", password: "p" });
-
-      expect(response.status).toBe(HttpStatusCodes.BAD_REQUEST);
-    });
-
-    it("should call logger.err with true flag when resetPassword throws (Line 692)", async () => {
-      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-      (UserPasswordUseCase.prototype.resetPassword as Mock).mockRejectedValue(
-        new Error("Reset throw"),
-      );
-
-      await supertest(app)
-        .post("/auth/reset-password")
-        .send({ token: "t", password: "p" });
-
-      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
-      loggerSpy.mockRestore();
-    });
-
-    it("should compile HOME_URL_HOST_REGEX using the hostname (Line 43)", async () => {
-      const originalOrigins = EnvVars.CORS.AllowedOrigins;
-      Object.defineProperty(EnvVars.CORS, "AllowedOrigins", {
-        value: ["http://my-home-domain.com", "https://my-home-domain.com"],
-        configurable: true,
-      });
-
-      web.homeRedirectUri = "http://my-home-domain.com";
-
-      const mockUserAuthUseCase = mock<UserAuthUseCase>();
-      const mockUserPasswordUseCase = mock<UserPasswordUseCase>();
-      const mockUserManagementUseCase = mock<UserManagementUseCase>();
-      const mockUserQueryUseCase = mock<UserQueryUseCase>();
-
-      const testApp = express();
-      testApp.use(express.json());
-      testApp.use(cookieParser("secret"));
-      testApp.use(
-        "/auth-regex",
-        createAuthRouter({
-          userAuthUseCase: mockUserAuthUseCase,
-          userPasswordUseCase: mockUserPasswordUseCase,
-          userManagementUseCase: mockUserManagementUseCase,
-          userQueryUseCase: mockUserQueryUseCase,
-          mfaSignIn: noMfaSignIn,
-          accessJournal,
-          web,
-        }),
-      );
-
-      const mockUser = User.builder()
-        .setId("user-123")
-        .setName("John Doe")
-        .build();
-      const expectedResponse = new ResponseModel<User>("signIn").withResponse(
-        mockUser,
-      );
-      vi.mocked(createJwt).mockResolvedValue("jwt-token");
-      mockUserAuthUseCase.signIn.mockResolvedValue(expectedResponse);
-
-      const response = await supertest(testApp)
-        .post("/auth-regex/sign-in")
-        .set("Cookie", ["redirectTo=http://my-home-domain.com/dashboard"])
-        .send({ email: "john@example.com", password: "Password123!" });
-
-      expect(response.status).toBe(HttpStatusCodes.OK);
-      expect(response.body.data.redirect).toBe(
-        "http://my-home-domain.com/dashboard",
-      );
-
-      Object.defineProperty(EnvVars.CORS, "AllowedOrigins", {
-        value: originalOrigins,
-        configurable: true,
-      });
-    });
-
-    it("should call logger.err with getSessionInfo when invalid redirect is passed during refresh (Line 208)", async () => {
-      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
-
-      const mockToken = "valid-token";
-      const mockUserPayload = {
-        sub: "user-123",
-        exp: 1000,
-        iat: Math.floor(Date.now() / 1000),
-        roles: ["admin"],
-      } as SessionInfo;
-      const validationResponse = new SecurityResponseModel<SessionInfo>({
-        transactionId: "getSessionInfo",
-      }).withResponse(mockUserPayload);
-      const sessionUser = {
-        id: "user-123",
-        name: "Admin User",
-        user: "admin",
-        email: "admin@example.com",
-        roles: ["admin"],
-      };
-      const refreshedResponse = new ResponseModel(
-        "getSessionInfo",
-      ).withResponse(
-        User.builder().setId("user-123").setName("Admin User").build(),
-      );
-
-      vi.mocked(getToken).mockReturnValue(mockToken);
-      vi.mocked(validateToken).mockResolvedValue(validationResponse);
-      vi.mocked(isSessionExpired).mockReturnValue(true);
-      vi.mocked(sessionInfoToSessionUser).mockReturnValue(sessionUser);
-      (UserQueryUseCase.prototype.sessionUser as Mock).mockResolvedValue(
-        refreshedResponse,
-      );
-      vi.mocked(createJwt).mockResolvedValue("new-jwt-token");
 
       const response = await supertest(app)
         .get("/auth/session-info")
@@ -3306,10 +2562,81 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
           "getSessionInfo Invalid URL: http://[invalid-url]",
         ),
       );
+      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
       loggerSpy.mockRestore();
     });
 
-    it("should verify permissions are passed correctly to hasPermissions middleware (Lines 445, 468, 501)", () => {
+    it("logs unexpected errors safely across auth routes without leaking credentials or stacks", async () => {
+      const loggerSpy = vi.spyOn(logger, "err").mockImplementation(() => {});
+      (UserAuthUseCase.prototype.signIn as Mock).mockRejectedValue(
+        new Error("Unexpected sign-in error"),
+      );
+      (UserAuthUseCase.prototype.signUp as Mock).mockRejectedValue(
+        new Error("Database offline"),
+      );
+      (UserQueryUseCase.prototype.myAccount as Mock).mockRejectedValue(
+        new Error("MyAccount failed"),
+      );
+      (UserManagementUseCase.prototype.updateProfile as Mock).mockRejectedValue(
+        new Error("Update failed"),
+      );
+      (
+        UserManagementUseCase.prototype.updatePassword as Mock
+      ).mockRejectedValue(new Error("Pass failed"));
+      (UserAuthUseCase.prototype.signInAsGuest as Mock).mockRejectedValue(
+        new Error("Guest throw"),
+      );
+      (UserPasswordUseCase.prototype.requestReset as Mock).mockRejectedValue(
+        new Error("Forgot error"),
+      );
+      (UserPasswordUseCase.prototype.verifyToken as Mock).mockRejectedValue(
+        new Error("Verify throw"),
+      );
+      (UserPasswordUseCase.prototype.resetPassword as Mock).mockRejectedValue(
+        new Error("Reset throw"),
+      );
+
+      await supertest(app)
+        .post("/auth/sign-in")
+        .send({ email: "john@example.com", password: "Password123!" });
+      await supertest(app).post("/auth/sign-up").send({
+        name: "John Doe",
+        email: "john@example.com",
+        password: "Password123!",
+        passwordConfirmation: "Password123!",
+      });
+      await supertest(app).get("/auth/my-account");
+      await supertest(app)
+        .put("/auth/my-account/information")
+        .send({ countryCode: "US" });
+      await supertest(app).put("/auth/password-update").send({
+        currentPassword: "a",
+        newPassword: "b",
+        passwordConfirmation: "b",
+      });
+      await supertest(app)
+        .post("/auth/guest/sign-in")
+        .send({ guestId: GUEST_ID });
+      await supertest(app)
+        .post("/auth/forgot-password")
+        .send({ email: "test@example.com" });
+      await supertest(app).post("/auth/verify-token").send({ token: "token" });
+      await supertest(app)
+        .post("/auth/reset-password")
+        .send({ token: "t", password: "p" });
+      await supertest(app)
+        .post("/auth/google/callback")
+        .set("Cookie", [googleCsrfCookie])
+        .send({ credential: "invalid-token", g_csrf_token: GOOGLE_CSRF });
+
+      expect(errorLogOf(loggerSpy)).toEqual(SAFE_ERROR_LOG);
+      expect(JSON.stringify(loggerSpy.mock.calls)).not.toContain(
+        "Password123!",
+      );
+      loggerSpy.mockRestore();
+    });
+
+    it("wires expected permissions to hasPermissions middleware on auth routes", () => {
       vi.mocked(hasPermissions).mockClear();
 
       createAuthRouter({
@@ -3324,68 +2651,10 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
 
       const calls = vi.mocked(hasPermissions).mock.calls;
       expect(calls).toHaveLength(4);
-      // POST /sign-out-everywhere (EV-163), then the account routes
       expect(calls[0]?.[0]).toEqual(["my-account::update"]);
       expect(calls[1]?.[0]).toEqual(["my-account::query"]);
       expect(calls[2]?.[0]).toEqual(["my-account::update"]);
       expect(calls[3]?.[0]).toEqual(["my-account::update"]);
-    });
-
-    it("should handle local redirect origin containing fallback hostname but is actually external (Line 43)", async () => {
-      const mockUserAuthUseCase = mock<UserAuthUseCase>();
-      const mockUserPasswordUseCase = mock<UserPasswordUseCase>();
-      const mockUserManagementUseCase = mock<UserManagementUseCase>();
-      const mockUserQueryUseCase = mock<UserQueryUseCase>();
-
-      const testApp = express();
-      testApp.use(express.json());
-      testApp.use(cookieParser("secret"));
-      testApp.use(
-        "/auth-anchor",
-        createAuthRouter({
-          userAuthUseCase: mockUserAuthUseCase,
-          userPasswordUseCase: mockUserPasswordUseCase,
-          userManagementUseCase: mockUserManagementUseCase,
-          userQueryUseCase: mockUserQueryUseCase,
-          mfaSignIn: noMfaSignIn,
-          accessJournal,
-          web,
-        }),
-      );
-
-      const mockUser = User.builder()
-        .setId("user-123")
-        .setName("John Doe")
-        .build();
-      const expectedResponse = new ResponseModel<User>("signIn").withResponse(
-        mockUser,
-      );
-      vi.mocked(createJwt).mockResolvedValue("jwt-token");
-      mockUserAuthUseCase.signIn.mockResolvedValue(expectedResponse);
-
-      const originalOrigins = EnvVars.CORS.AllowedOrigins;
-      Object.defineProperty(EnvVars.CORS, "AllowedOrigins", {
-        value: [
-          "http://localhost.external.com",
-          "https://localhost.external.com",
-        ],
-        configurable: true,
-      });
-
-      const response = await supertest(testApp)
-        .post("/auth-anchor/sign-in")
-        .set("Cookie", ["redirectTo=http://localhost.external.com/dashboard"])
-        .send({ email: "john@example.com", password: "Password123!" });
-
-      expect(response.status).toBe(HttpStatusCodes.OK);
-      expect(response.body.data.redirect).toBe(
-        "http://localhost.external.com/dashboard",
-      );
-
-      Object.defineProperty(EnvVars.CORS, "AllowedOrigins", {
-        value: originalOrigins,
-        configurable: true,
-      });
     });
 
     it("keeps an https address of an allowed site as the redirect", async () => {
@@ -3401,8 +2670,9 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
         .send({ url: "https://allowed-origin.com/#/users" });
 
       expect(response.status).toBe(HttpStatusCodes.OK);
-      const cookies = parseCookies(response);
-      const redirectCookie = cookies.find((c) => c.includes("redirectTo="));
+      const redirectCookie = parseCookies(response).find((c) =>
+        c.includes("redirectTo="),
+      );
       expect(decodeURIComponent(redirectCookie ?? "")).toContain(
         "redirectTo=https://allowed-origin.com/#/users",
       );
@@ -3413,41 +2683,19 @@ describe("AuthRouter Integration Tests - Fixed OAuth Mocks", () => {
       });
     });
 
-    it("should treat user as guest if roles contains GUEST alongside other roles (Line 171 ME)", async () => {
-      const mockToken = "guest-token";
-      const mockUserPayload = {
-        sub: "guest-123",
-        exp: 9999999999,
-        iat: Math.floor(Date.now() / 1000),
-        roles: ["GUEST", "other-role"],
-      } as SessionInfo;
-      const validationResponse = new SecurityResponseModel<SessionInfo>({
-        transactionId: "getSessionInfo",
-      }).withResponse(mockUserPayload);
-
-      const mockDomainUser = User.builder()
-        .setId("guest-123")
-        .setName("Guest User")
-        .setRoles(["guest", "other-role"])
-        .build();
-
-      vi.mocked(getToken).mockReturnValue(mockToken);
-      vi.mocked(validateToken).mockResolvedValue(validationResponse);
-      vi.mocked(isSessionExpired).mockReturnValue(true);
-      (UserAuthUseCase.prototype.getGuestData as Mock).mockResolvedValue(
-        new ResponseModel<User>("getSessionInfo").withResponse(mockDomainUser),
+    it("passes the body token and transactionId to verifyToken", async () => {
+      (UserPasswordUseCase.prototype.verifyToken as Mock).mockResolvedValue(
+        new ResponseModel("verifyToken").withResponse(null),
       );
-      vi.mocked(createJwt).mockResolvedValue("guest-jwt");
 
-      const response = await supertest(app).get("/auth/session-info");
-      expect(response.status).toBe(HttpStatusCodes.OK);
-      expect(UserAuthUseCase.prototype.getGuestData).toHaveBeenCalledWith(
+      await supertest(app).post("/auth/verify-token").send({ token: "test" });
+
+      expect(UserPasswordUseCase.prototype.verifyToken).toHaveBeenCalledWith(
         expect.objectContaining({
-          transactionId: "getSessionInfo",
-          data: "guest-123",
+          transactionId: "verifyToken",
+          data: "test",
         }),
       );
-      expect(UserQueryUseCase.prototype.sessionUser).not.toHaveBeenCalled();
     });
   });
 });

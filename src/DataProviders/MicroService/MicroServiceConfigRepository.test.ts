@@ -46,9 +46,7 @@ describe("microservice configurations and secrets", () => {
   let repository: MicroServiceConfigRepositoryImpl;
 
   beforeEach(() => {
-    repository = new MicroServiceConfigRepositoryImpl({
-      secrets,
-    });
+    repository = new MicroServiceConfigRepositoryImpl();
     vi.spyOn(MicroServiceAuditLogModel, "create").mockResolvedValue(
       {} as never,
     );
@@ -118,9 +116,7 @@ describe("microservice configurations and secrets", () => {
   });
 
   it("still writes a plain configuration without an encryption key", async () => {
-    repository = new MicroServiceConfigRepositoryImpl({
-      secrets: new SecretConfigurationValue(new AesGcmSecretCipher(null)),
-    });
+    repository = new MicroServiceConfigRepositoryImpl();
     const row = configRow({
       key: "notification.smtp.port",
       isSecret: false,
@@ -282,6 +278,8 @@ describe("microservice configurations and secrets", () => {
     const json = JSON.stringify(response);
     expect(json).not.toContain(SECRET_VALUE);
     expect(json).toContain('"value":"587"');
+    expect(response.data?.[0]?.value).toBe("********");
+    expect(response.data?.[1]?.value).toBe("********");
   });
 
   it("masks secret values stored in clear by older audit entries", async () => {

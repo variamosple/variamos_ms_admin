@@ -4,6 +4,7 @@ import type { RequestModel } from "#src/Domain/Core/Entity/RequestModel.js";
 import { ResponseModel } from "#src/Domain/Core/Entity/ResponseModel.js";
 import { DomainErrorCodes } from "#src/Domain/Core/Error/DomainErrorCodes.js";
 import { errorName } from "#src/Domain/Core/Error/errorMessage.js";
+import type { ISessionCutoffRepository } from "#src/Domain/Session/ISessionCutoffRepository.js";
 import { epochSecondsOf } from "#src/Domain/Session/SessionLimits.js";
 import { accountRefusalOf } from "#src/Domain/User/Entity/AccountAccess.js";
 import {
@@ -19,11 +20,15 @@ import type { IPasswordHasher } from "#src/Domain/User/Service/IPasswordHasher.j
 import VARIAMOS_ORM, { DB_SCHEMA } from "#src/Infrastructure/VariamosORM.js";
 import { logRepositoryError } from "../logRepositoryError.js";
 import { cutSessions } from "../Session/SessionCutoffRepository.js";
+import { scopeOf } from "../transactionOf.js";
 import { UserModel } from "./User.js";
 
 /** Passwords: changed by their owner, or reset with a single-use token. */
 export class UserPasswordRepositoryImpl implements IUserPasswordRepository {
-  public constructor(private readonly passwordHasher: IPasswordHasher) {}
+  public constructor(
+    private readonly passwordHasher: IPasswordHasher,
+    private readonly sessions?: Pick<ISessionCutoffRepository, "cutAll">,
+  ) {}
 
   public async updateUserPassword(
     request: RequestModel<PasswordUpdate>,
@@ -133,10 +138,15 @@ export class UserPasswordRepositoryImpl implements IUserPasswordRepository {
     userId: string,
     transaction: Transaction,
   ): Promise<void> {
+    const atSeconds = epochSecondsOf(Date.now());
+    if (this.sessions) {
+      await this.sessions.cutAll(userId, atSeconds, scopeOf(transaction));
+      return;
+    }
     await cutSessions(
       VARIAMOS_ORM,
       DB_SCHEMA,
-      { userId, atSeconds: epochSecondsOf(Date.now()) },
+      { userId, atSeconds },
       transaction,
     );
   }

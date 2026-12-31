@@ -2,7 +2,6 @@ import {
   getToken,
   isSessionExpired,
   sessionInfoToSessionUser,
-  validateToken,
 } from "@variamosple/variamos-security";
 import type { RequestHandler } from "express";
 import HttpStatusCodes from "#src/common/HttpStatusCodes.js";
@@ -12,7 +11,7 @@ import {
   isPastMaxAge,
   type SessionTimes,
 } from "#src/Domain/Session/SessionLimits.js";
-import { isSessionEnded } from "./sessionCutoff.js";
+import { isSessionEnded, validateRequestToken } from "./sessionCutoff.js";
 
 /**
  * Whether session-info may still refresh an expired session: within the
@@ -92,7 +91,7 @@ export function renewableSession(cookieMaxAgeMs: number): RequestHandler {
   };
   return async (req, res, next) => {
     try {
-      const validation = await validateToken(getToken(req));
+      const validation = await validateRequestToken(req, getToken(req));
       const session = validation.data;
       if (isSessionEnded(res)) {
         res

@@ -238,4 +238,48 @@ describe("MfaSignInUseCase", () => {
       "user-1",
     );
   });
+
+  it("evicts expired and oldest accounts to bound the failures map", async () => {
+    repository.findByUser.mockImplementation(async (userId) => ({
+      ...ENABLED,
+      userId,
+    }));
+    const cipher = mock<ISecretCipher>();
+    cipher.isAvailable.mockReturnValue(true);
+    const bounded = new MfaSignInUseCase({
+      mfaRepository: repository,
+      mfaUseCase: { verifySecondFactor: verify },
+      cipher,
+      pending: new PendingMfaSignIns(() => now),
+      trustedDevices,
+      logger: mock<ILogger>(),
+      now: () => now,
+      maxTrackedAccounts: 2,
+    });
+
+    // Trigger 5 failures on account-1 (now blocked) and 1 failure on account-2
+    for (let i = 0; i < MFA_SIGN_IN_FAILURES_PER_ACCOUNT.limit; i++) {
+      const token = (await bounded.begin("account-1")) as string;
+      await bounded.complete("t", token, "000000");
+    }
+    const t2 = (await bounded.begin("account-2")) as string;
+    await bounded.complete("t", t2, "000000");
+
+    // A 3rd distinct account exceeds maxTrackedAccounts (2) and evicts the oldest (account-1)
+    const t3 = (await bounded.begin("account-3")) as string;
+    await bounded.complete("t", t3, "000000");
+
+    // account-1 was evicted when the map hit its cap, so a fresh attempt is allowed
+    const retryAccount1 = (await bounded.begin("account-1")) as string;
+    expect((await bounded.complete("t", retryAccount1, RIGHT_CODE)).data).toBe(
+      "account-1",
+    );
+
+    // Advance past the failure window so expired accounts are pruned on next failure
+    now += MFA_SIGN_IN_FAILURES_PER_ACCOUNT.windowMs + 1;
+    const t4 = (await bounded.begin("account-4")) as string;
+    expect((await bounded.complete("t", t4, "000000")).errorCode).toBe(
+      DomainErrorCodes.INVALID_INPUT,
+    );
+  });
 });

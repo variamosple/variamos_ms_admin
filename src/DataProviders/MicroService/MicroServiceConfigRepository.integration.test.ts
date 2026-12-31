@@ -152,10 +152,8 @@ describe.skipIf(!url)("MicroServiceConfigRepositoryImpl on PostgreSQL", () => {
     cipher = new SecretConfigurationValue(
       new AesGcmSecretCipher(randomBytes(32)),
     );
-    configs = new MicroServiceConfigRepositoryImpl({ secrets: cipher });
-    withoutKey = new MicroServiceConfigRepositoryImpl({
-      secrets: new SecretConfigurationValue(new AesGcmSecretCipher(null)),
-    });
+    configs = new MicroServiceConfigRepositoryImpl();
+    withoutKey = new MicroServiceConfigRepositoryImpl();
   });
 
   beforeEach(async () => {
@@ -205,7 +203,7 @@ describe.skipIf(!url)("MicroServiceConfigRepositoryImpl on PostgreSQL", () => {
       });
     });
 
-    it("show a secret in clear, or masked when it cannot be decrypted", async () => {
+    it("returns secret values masked without decrypting them", async () => {
       await store({
         key: "languages.api_key",
         type: "string",
@@ -213,14 +211,14 @@ describe.skipIf(!url)("MicroServiceConfigRepositoryImpl on PostgreSQL", () => {
         value: cipher.encrypt("languages.api_key", "k-123"),
       });
 
-      const [clear] =
+      const [listed] =
         (await configs.queryConfigurations(new RequestModel("tx", SERVICE)))
           .data ?? [];
       const [masked] =
         (await withoutKey.queryConfigurations(new RequestModel("tx", SERVICE)))
           .data ?? [];
 
-      expect(clear?.value).toBe("k-123");
+      expect(listed?.value).toBe(SECRET_MASK);
       expect(masked?.value).toBe(SECRET_MASK);
     });
 

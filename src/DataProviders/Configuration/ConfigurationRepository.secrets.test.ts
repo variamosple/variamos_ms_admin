@@ -90,27 +90,33 @@ describe("ConfigurationRepositoryImpl and secret values", () => {
     expect(write).not.toHaveBeenCalled();
   });
 
-  it("reads a secret back in clear, encrypted or not yet", async () => {
-    vi.spyOn(ConfigurationModel, "findAll").mockResolvedValue([
-      row({ value: secrets.encrypt(KEY, "smtp-password") }),
-      row({ id: 2, key: "notification.smtp.user", value: "smtp-user" }),
-    ] as never);
+  it("reads a secret back in clear via queryByKey, encrypted or not yet", async () => {
+    vi.spyOn(ConfigurationModel, "findOne")
+      .mockResolvedValueOnce(
+        row({ value: secrets.encrypt(KEY, "smtp-password") }) as never,
+      )
+      .mockResolvedValueOnce(
+        row({
+          id: 2,
+          key: "notification.smtp.user",
+          value: "smtp-user",
+        }) as never,
+      );
+    const repository = new ConfigurationRepositoryImpl(secrets);
 
-    const response = await new ConfigurationRepositoryImpl(
-      secrets,
-    ).queryConfigurations(new RequestModel("tx", {}));
+    const encrypted = await repository.queryByKey(new RequestModel("tx", KEY));
+    const plain = await repository.queryByKey(
+      new RequestModel("tx", "notification.smtp.user"),
+    );
 
-    expect(response.data?.map((config) => config.value)).toEqual([
-      "smtp-password",
-      "smtp-user",
-    ]);
-    expect(response.data?.map((config) => config.getDisplayValue())).toEqual([
-      "********",
-      "********",
-    ]);
+    expect(encrypted.data?.value).toBe("smtp-password");
+    expect(encrypted.data?.getDisplayValue()).toBe("********");
+    expect(plain.data?.value).toBe("smtp-user");
+    expect(plain.data?.getDisplayValue()).toBe("********");
   });
 
-  it("loads a secret it cannot decrypt as the mask, without failing the list", async () => {
+  it("never decrypts secrets on queryConfigurations and returns them masked", async () => {
+    const decryptSpy = vi.spyOn(secrets, "decrypt");
     vi.spyOn(ConfigurationModel, "findAll").mockResolvedValue([
       row({ value: secrets.encrypt(KEY, "smtp-password") }),
       row({
@@ -128,14 +134,52 @@ describe("ConfigurationRepositoryImpl and secret values", () => {
     ] as never);
 
     const response = await new ConfigurationRepositoryImpl(
-      noKey,
+      secrets,
     ).queryConfigurations(new RequestModel("tx", {}));
 
     expect(response.errorCode).toBeUndefined();
+    expect(decryptSpy).not.toHaveBeenCalled();
     expect(response.data?.map((config) => config.value)).toEqual([
       "********",
       "********",
       "VariaMos",
     ]);
+  });
+
+  it("fetches multiple keys in one query via queryByKeys and skips empty requests", async () => {
+    const findAll = vi.spyOn(ConfigurationModel, "findAll").mockResolvedValue([
+      row({
+        id: 3,
+        key: "general.app.name",
+        value: "VariaMos",
+        isSecret: false,
+      }),
+    ] as never);
+    const repository = new ConfigurationRepositoryImpl(secrets);
+
+    const empty = await repository.queryByKeys(new RequestModel("tx", []));
+    expect(empty.data).toEqual([]);
+    expect(findAll).not.toHaveBeenCalled();
+
+    const fetched = await repository.queryByKeys(
+      new RequestModel("tx", ["general.app.name", "general.app.name"]),
+    );
+    expect(findAll).toHaveBeenCalledTimes(1);
+    expect(fetched.data?.map((config) => config.key.getValue())).toEqual([
+      "general.app.name",
+    ]);
+  });
+
+  it("loads a secret it cannot decrypt as the mask via queryByKey", async () => {
+    vi.spyOn(ConfigurationModel, "findOne").mockResolvedValue(
+      row({ value: secrets.encrypt(KEY, "smtp-password") }) as never,
+    );
+
+    const response = await new ConfigurationRepositoryImpl(noKey).queryByKey(
+      new RequestModel("tx", KEY),
+    );
+
+    expect(response.errorCode).toBeUndefined();
+    expect(response.data?.value).toBe("********");
   });
 });

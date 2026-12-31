@@ -2,10 +2,16 @@
 
 import EnvVars from "#src/common/EnvVars.js";
 import { MailServiceInstance } from "./CompositionAdapters.js";
-import { ConfigurationRepositoryInstance } from "./CompositionRepositories.js";
+import {
+  ConfigEventPublisherInstance,
+  ConfigurationRepositoryInstance,
+} from "./CompositionRepositories.js";
 import { FileBackupStatusReader } from "./DataProviders/Backup/FileBackupStatusReader.js";
 import { BackupAlerts } from "./Domain/Backup/UseCase/BackupAlerts.js";
-import { ServiceAlertPolicyService } from "./Domain/MicroService/Service/ServiceAlertPolicyService.js";
+import {
+  isServiceAlertPolicyKey,
+  ServiceAlertPolicyService,
+} from "./Domain/MicroService/Service/ServiceAlertPolicyService.js";
 import { ServiceAlerts } from "./Domain/MicroService/UseCase/ServiceAlerts.js";
 import { BackgroundTaskAlerts } from "./Domain/Scheduling/UseCase/BackgroundTaskAlerts.js";
 import { JetLogger } from "./Infrastructure/Logging/JetLogger.js";
@@ -18,6 +24,11 @@ const alertPolicy = new ServiceAlertPolicyService(
   ConfigurationRepositoryInstance,
   JetLogger,
 );
+ConfigEventPublisherInstance.addListener((config) => {
+  if (isServiceAlertPolicyKey(config.key.getValue())) {
+    alertPolicy.invalidate();
+  }
+});
 const alertNotifier = new ServiceAlertNotifier(MailServiceInstance, JetLogger);
 // A mail when a service stops answering, then when it answers again
 export const ServiceAlertsInstance = new ServiceAlerts(

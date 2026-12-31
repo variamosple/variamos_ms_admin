@@ -12,7 +12,6 @@ import {
 } from "#src/Domain/MicroService/Service/ConfigurationUpdateRule.js";
 import VARIAMOS_ORM from "#src/Infrastructure/VariamosORM.js";
 import { ConfigurationModel } from "../Configuration/Configuration.js";
-import type { SecretConfigurationValue } from "../Configuration/SecretConfigurationValue.js";
 import { logRepositoryError } from "../logRepositoryError.js";
 import { MicroServiceAuditLogModel } from "./MicroServiceAuditLogModel.js";
 
@@ -27,18 +26,14 @@ interface ServiceConfigurationChange {
 export class MicroServiceConfigRepositoryImpl
   implements IMicroServiceConfigRepository
 {
-  private readonly secrets: SecretConfigurationValue;
-
-  public constructor(config: { secrets: SecretConfigurationValue }) {
-    this.secrets = config.secrets;
-  }
-
-  /** The value as text, in clear; the mask when a secret cannot be decrypted. */
+  /** The value as text; secrets are returned masked without decrypting them. */
   private displayedValueOf(config: ConfigurationModel): string {
-    const value = config.isSecret
-      ? (this.secrets.decrypt(config.key, config.value) ?? SECRET_MASK)
-      : config.value;
-    return typeof value === "string" ? value : JSON.stringify(value);
+    if (config.isSecret) {
+      return SECRET_MASK;
+    }
+    return typeof config.value === "string"
+      ? config.value
+      : JSON.stringify(config.value);
   }
 
   public async queryConfigurations(

@@ -9,6 +9,16 @@ export const ACCOUNT_LOCKOUT_KEYS = {
   durationMinutes: "security.lockout.duration_minutes",
 } as const;
 
+const ACCOUNT_LOCKOUT_KEY_LIST = Object.values(ACCOUNT_LOCKOUT_KEYS);
+const ACCOUNT_LOCKOUT_KEY_SET: ReadonlySet<string> = new Set(
+  ACCOUNT_LOCKOUT_KEY_LIST,
+);
+const POLICY_CACHE_MS = 60 * 1000;
+
+/** True when `key` affects the account lockout policy. */
+export const isAccountLockoutPolicyKey = (key: string): boolean =>
+  ACCOUNT_LOCKOUT_KEY_SET.has(key);
+
 export interface IAccountLockoutPolicyProvider {
   getPolicy(): Promise<AccountLockoutPolicy>;
 }
@@ -18,39 +28,62 @@ export const DEFAULT_ACCOUNT_LOCKOUT_POLICY_PROVIDER: IAccountLockoutPolicyProvi
   { getPolicy: async () => AccountLockoutPolicy.DEFAULT };
 
 /**
- * Reads the security.lockout.* keys at each sign-in, so that a change on the
- * configuration screen applies from the next attempt. A key that cannot be
- * read takes the default.
+ * Reads the `security.lockout.*` keys in one batched query and caches the
+ * policy in memory (invalidated immediately on configuration updates, with a
+ * 60 s fallback TTL). Missing or unreadable keys fall back to defaults.
  */
 export class AccountLockoutPolicyService
   implements IAccountLockoutPolicyProvider
 {
+  private cached: { policy: AccountLockoutPolicy; until: number } | null = null;
+
   public constructor(
-    private readonly configurationRepository: IConfigurationRepository,
+    private readonly configurationRepository: Pick<
+      IConfigurationRepository,
+      "queryByKeys"
+    >,
     private readonly logger: ILogger,
+    private readonly now: () => number = Date.now,
   ) {}
 
-  private async read(key: string): Promise<unknown> {
-    try {
-      const response = await this.configurationRepository.queryByKey(
-        new RequestModel<string>("readAccountLockoutPolicy", key),
-      );
-      return response.errorCode ? undefined : response.data?.value;
-    } catch (error) {
-      this.logger.warn(`Could not read ${key}: ${errorMessage(error)}`);
-      return undefined;
-    }
+  public invalidate(): void {
+    this.cached = null;
   }
 
   public async getPolicy(): Promise<AccountLockoutPolicy> {
-    const [maxAttempts, durationMinutes] = await Promise.all([
-      this.read(ACCOUNT_LOCKOUT_KEYS.maxAttempts),
-      this.read(ACCOUNT_LOCKOUT_KEYS.durationMinutes),
-    ]);
-    return AccountLockoutPolicy.fromConfiguration({
-      maxAttempts,
-      durationMinutes,
-    });
+    if (this.cached && this.now() < this.cached.until) {
+      return this.cached.policy;
+    }
+    try {
+      const response = await this.configurationRepository.queryByKeys(
+        new RequestModel<string[]>("readAccountLockoutPolicy", [
+          ...ACCOUNT_LOCKOUT_KEY_LIST,
+        ]),
+      );
+      if (response.errorCode) {
+        this.logger.warn(
+          `Could not read account lockout policy keys: ${response.message ?? response.errorCode}`,
+        );
+        return AccountLockoutPolicy.DEFAULT;
+      }
+      const values = new Map(
+        (response.data ?? []).map((config) => [
+          config.key.getValue(),
+          config.value,
+        ]),
+      );
+      const policy = AccountLockoutPolicy.fromConfiguration({
+        maxAttempts: values.get(ACCOUNT_LOCKOUT_KEYS.maxAttempts),
+        durationMinutes: values.get(ACCOUNT_LOCKOUT_KEYS.durationMinutes),
+      });
+      this.cached = { policy, until: this.now() + POLICY_CACHE_MS };
+      return policy;
+    } catch (error) {
+      this.logger.warn(
+        `Could not read account lockout policy keys: ${errorMessage(error)}`,
+      );
+      return AccountLockoutPolicy.DEFAULT;
+    }
   }
 }
 

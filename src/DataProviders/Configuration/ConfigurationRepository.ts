@@ -1,4 +1,4 @@
-import { UniqueConstraintError, type WhereOptions } from "sequelize";
+import { Op, UniqueConstraintError, type WhereOptions } from "sequelize";
 import logger from "#src/common/logger.js";
 import {
   Configuration,
@@ -58,9 +58,43 @@ export class ConfigurationRepositoryImpl
         order: [["key", "ASC"]],
       });
 
-      response.data = models.flatMap((model) => this.listedOf(model));
+      // Listing endpoints always mask secret values, so avoid decrypting them on GET
+      response.data = models.flatMap((model) =>
+        this.listedOf(model, { decryptSecrets: false }),
+      );
     } catch (error) {
       logRepositoryError("Error in queryConfigurations", error);
+      response.withError(
+        DomainErrorCodes.SYSTEM_ERROR,
+        "Internal server error",
+      );
+    }
+
+    return response;
+  }
+
+  async queryByKeys(
+    request: RequestModel<string[]>,
+  ): Promise<ResponseModel<Configuration[]>> {
+    const response = new ResponseModel<Configuration[]>(request.transactionId);
+
+    try {
+      const keys = [...new Set((request.data ?? []).filter(Boolean))];
+      if (keys.length === 0) {
+        response.data = [];
+        return response;
+      }
+
+      const models = await ConfigurationModel.findAll({
+        where: { key: { [Op.in]: keys } },
+        order: [["key", "ASC"]],
+      });
+
+      response.data = models.flatMap((model) =>
+        this.listedOf(model, { decryptSecrets: true }),
+      );
+    } catch (error) {
+      logRepositoryError("Error in queryByKeys", error);
       response.withError(
         DomainErrorCodes.SYSTEM_ERROR,
         "Internal server error",
@@ -240,9 +274,13 @@ export class ConfigurationRepositoryImpl
     return response;
   }
 
-  /** The value in clear; the mask when a secret cannot be decrypted. */
-  private clearValueOf(model: ConfigurationModel): ConfigurationValue {
+  /** The value in clear; the mask when a secret is skipped or cannot be decrypted. */
+  private clearValueOf(
+    model: ConfigurationModel,
+    decryptSecrets: boolean,
+  ): ConfigurationValue {
     if (!model.isSecret) return model.value;
+    if (!decryptSecrets) return SECRET_MASK;
     const value = this.secrets.decrypt(model.key, model.value);
     if (value === null) {
       logger.warn(
@@ -256,12 +294,15 @@ export class ConfigurationRepositoryImpl
   /**
    * The setting of a row of the list, or none when the row breaks a rule
    * of the entity (key format, category, type): it is logged and left out,
-   * so that one bad row does not fail the whole list (MET-07). The message
-   * names the key and the rule, never the value.
+   * so that one bad row does not fail the whole list. The message names the
+   * key and the rule, never the value.
    */
-  private listedOf(model: ConfigurationModel): Configuration[] {
+  private listedOf(
+    model: ConfigurationModel,
+    options: { decryptSecrets: boolean },
+  ): Configuration[] {
     try {
-      return [this.mapToDomain(model)];
+      return [this.mapToDomain(model, options)];
     } catch (error) {
       logger.warn(
         `[CONFIGURATION] Row ${model.id} left out of the list: ${errorMessage(error)}`,
@@ -270,7 +311,10 @@ export class ConfigurationRepositoryImpl
     }
   }
 
-  private mapToDomain(model: ConfigurationModel): Configuration {
+  private mapToDomain(
+    model: ConfigurationModel,
+    { decryptSecrets }: { decryptSecrets: boolean } = { decryptSecrets: true },
+  ): Configuration {
     const { category } = model;
     if (!isConfigurationCategory(category)) {
       throw new Error(`Unknown configuration category: '${category}'.`);
@@ -278,7 +322,7 @@ export class ConfigurationRepositoryImpl
     return Configuration.builder()
       .setId(model.id)
       .setKey(new ConfigurationKey(model.key))
-      .setValue(this.clearValueOf(model))
+      .setValue(this.clearValueOf(model, decryptSecrets))
       .setType(model.type)
       .setCategory(category)
       .setRequiresMfa(model.requiresMfa)
