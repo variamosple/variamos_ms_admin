@@ -1,6 +1,7 @@
 import axios from "axios";
 import { describeError } from "#src/common/describeError.js";
 import logger from "#src/common/logger.js";
+import { getRequestId, requestIdHeaders } from "#src/common/requestContext.js";
 import { errorMessage } from "#src/Domain/Core/Error/errorMessage.js";
 import type { MicroServiceHealthInfo } from "#src/Domain/MicroService/Entity/MicroServiceHealth.js";
 import type { ServiceDefinition } from "#src/Domain/MicroService/Entity/ServiceDefinition.js";
@@ -306,6 +307,9 @@ export class HealthCheckCollector {
       const successfulResult = await Promise.any(
         uniqueUrls.map(async (url) => {
           const reqStart = Date.now();
+          const correlationHeaders = getRequestId()
+            ? { headers: requestIdHeaders() }
+            : {};
           const response = await axios.get(url, {
             timeout: 5000,
             maxRedirects: 0,
@@ -313,6 +317,7 @@ export class HealthCheckCollector {
             maxBodyLength: MAX_HEALTH_RESPONSE_BYTES,
             validateStatus: () => true,
             signal: pendingRequests.signal,
+            ...correlationHeaders,
             // A name that does not resolve holds no thread of the libuv pool
             // that the rest of the admin needs (healthCheckLookup)
             lookup: healthCheckLookup,

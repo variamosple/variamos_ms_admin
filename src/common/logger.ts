@@ -1,17 +1,35 @@
-import jetLogger from "jet-logger";
+import { writeLogLine } from "./logOutput.js";
+import { getRequestId } from "./requestContext.js";
+
+type LogLevel = "info" | "warn" | "error";
+
+const SERVICE_NAME = "variamos_ms_admin";
+
+function writeLog(level: LogLevel, content: unknown): void {
+  const requestId = getRequestId();
+  const entry = {
+    time: new Date().toISOString(),
+    level,
+    service: SERVICE_NAME,
+    ...(requestId ? { requestId } : {}),
+    // Always coerce content to text before serializing so raw Error objects
+    // or plain objects never expose internal fields (headers, SQL params, secrets).
+    msg: String(content),
+  };
+  writeLogLine(
+    level === "info" ? "stdout" : "stderr",
+    `${JSON.stringify(entry)}\n`,
+  );
+}
 
 /**
- * The only door to jet-logger (dependency-cruiser rule). Since version 3,
- * jet-logger prints objects in full: an axios error would show its request
- * headers, a Sequelize error its query and parameters. Each entry is turned
- * into text first, as version 2 did: an error gives its name and message, an
- * object "[object Object]".
+ * Structured NDJSON logger for the service. Every line includes ISO timestamp,
+ * level, service name, optional AsyncLocalStorage `requestId`, and text message.
  */
 const logger = {
-  info: (content: unknown) => jetLogger.info(String(content)),
-  imp: (content: unknown) => jetLogger.imp(String(content)),
-  warn: (content: unknown) => jetLogger.warn(String(content)),
-  err: (content: unknown) => jetLogger.err(String(content)),
+  info: (content: unknown) => writeLog("info", content),
+  warn: (content: unknown) => writeLog("warn", content),
+  err: (content: unknown) => writeLog("error", content),
 };
 
 export default logger;

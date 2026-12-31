@@ -91,7 +91,7 @@ import { checkSessionSigning } from "./EntryPoints/sessionSigningCheck.js";
 import { GitHubIssuesServiceInstance } from "./Infrastructure/GitHub/GitHubIssuesService.js";
 import { GitHubTokenResolver } from "./Infrastructure/GitHub/GitHubTokenResolver.js";
 import { HealthCheckCollector } from "./Infrastructure/Health/HealthCheckCollector.js";
-import { JetLogger } from "./Infrastructure/Logging/JetLogger.js";
+import { JsonLogger } from "./Infrastructure/Logging/JsonLogger.js";
 import { BugAssignmentNotifier } from "./Infrastructure/Notification/BugAssignmentNotifier.js";
 import { NotificationAccessTokenIssuer } from "./Infrastructure/Notification/NotificationAccessTokenIssuer.js";
 import { ScheduledChangeNotifier } from "./Infrastructure/Notification/ScheduledChangeNotifier.js";
@@ -133,7 +133,7 @@ export const productionScheduledConfigurationChangeUseCase =
 // security.password.* keys, cached and invalidated on configuration updates
 const PasswordPolicyServiceInstance = new PasswordPolicyService(
   ConfigurationRepositoryInstance,
-  JetLogger,
+  JsonLogger,
 );
 ConfigEventPublisherInstance.addListener((config) => {
   if (isPasswordPolicyKey(config.key.getValue())) {
@@ -144,7 +144,7 @@ ConfigEventPublisherInstance.addListener((config) => {
 // security.lockout.* keys, cached and invalidated on configuration updates
 const AccountLockoutPolicyServiceInstance = new AccountLockoutPolicyService(
   ConfigurationRepositoryInstance,
-  JetLogger,
+  JsonLogger,
 );
 ConfigEventPublisherInstance.addListener((config) => {
   if (isAccountLockoutPolicyKey(config.key.getValue())) {
@@ -159,7 +159,7 @@ const productionUserAuthUseCase = new UserAuthUseCase({
   userRepository: UserRepositoriesInstance.signIn,
   roleRepository: RoleRepositoryInstance,
   guestSecrets: GuestSecretInstance,
-  logger: JetLogger,
+  logger: JsonLogger,
   mailService: MailServiceInstance,
   config: { adminHomeUri: EnvVars.Auth.APP.ADMIN_HOME_URI },
   accountPasswords: AccountPasswordServiceInstance,
@@ -174,7 +174,7 @@ const productionUserPasswordUseCase = new UserPasswordUseCase({
     adminHomeUri: EnvVars.Auth.APP.ADMIN_HOME_URI,
   },
   journal: WatchedActivityJournal,
-  logger: JetLogger,
+  logger: JsonLogger,
   passwordPolicy: PasswordPolicyServiceInstance,
   revokePendingMfa: revokePendingMfaForUser,
 });
@@ -186,7 +186,7 @@ const productionUserManagementUseCase = new UserManagementUseCase(
     revokePendingMfa: revokePendingMfaForUser,
   },
   WatchedActivityJournal,
-  JetLogger,
+  JsonLogger,
   PasswordPolicyServiceInstance,
 );
 
@@ -217,7 +217,7 @@ const productionBugSubmissionUseCase = new BugSubmissionUseCase({
   githubConfig: bugTrackerConfig,
   tokenResolver: productionGitHubTokenResolver,
   storageService: DiskStorageServiceInstance,
-  logger: JetLogger,
+  logger: JsonLogger,
 });
 
 // Bug tracker schedule, read from the configuration screen (EV-18)
@@ -232,7 +232,7 @@ export const productionBugLifecycleUseCase = new BugLifecycleUseCase({
   githubConfig: bugTrackerConfig,
   tokenResolver: productionGitHubTokenResolver,
   journal: WatchedActivityJournal,
-  logger: JetLogger,
+  logger: JsonLogger,
   schedule: BugScheduleServiceInstance,
 });
 
@@ -241,27 +241,27 @@ const productionBugSyncUseCase = new BugSyncUseCase({
   issueTrackerService: GitHubIssuesServiceInstance,
   githubConfig: bugTrackerConfig,
   tokenResolver: productionGitHubTokenResolver,
-  logger: JetLogger,
+  logger: JsonLogger,
   journal: WatchedActivityJournal,
 });
 
 const productionBugQueryUseCase = new BugQueryUseCase(
   BugRepositoriesInstance,
   bugTrackerConfig,
-  JetLogger,
+  JsonLogger,
 );
 
 const productionBugAssignmentUseCase = new BugAssignmentUseCase(
   BugRepositoriesInstance,
   new BugAssignmentNotifier(NotificationClientInstance),
   WatchedActivityJournal,
-  JetLogger,
+  JsonLogger,
 );
 
 const productionBugAttachmentUseCase = new BugAttachmentUseCase(
   BugRepositoriesInstance,
   DiskStorageServiceInstance,
-  JetLogger,
+  JsonLogger,
   WatchedActivityJournal,
 );
 
@@ -330,7 +330,7 @@ export const productionMicroServiceQueryUseCase = new MicroServiceQueryUseCase(
 const productionMicroServiceManagementUseCase =
   new MicroServiceManagementUseCase({
     repositories: MicroServiceRepositoriesInstance,
-    logger: JetLogger,
+    logger: JsonLogger,
     configurationRepository: ConfigurationRepositoryInstance,
     configEventPublisher: ConfigEventPublisherInstance,
     journal: WatchedActivityJournal,
@@ -338,7 +338,7 @@ const productionMicroServiceManagementUseCase =
 
 // Short-lived tokens for the notification service (ADR-0001, ADR-0126)
 const productionNotificationAccessTokenIssuer =
-  new NotificationAccessTokenIssuer(EnvVars.NOTIFICATION, JetLogger);
+  new NotificationAccessTokenIssuer(EnvVars.NOTIFICATION, JsonLogger);
 
 // Uploads are kept in memory, within the size limit, until the use case has
 // checked the request and the file type; only then is the file written, under

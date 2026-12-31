@@ -16,7 +16,7 @@ import { MfaSignInUseCase } from "./Domain/Mfa/UseCase/MfaSignInUseCase.js";
 import { TrustedDeviceUseCase } from "./Domain/Mfa/UseCase/TrustedDeviceUseCase.js";
 import { UserMfaUseCase } from "./Domain/Mfa/UseCase/UserMfaUseCase.js";
 import type { BaseRouterDependencies } from "./EntryPoints/index.js";
-import { JetLogger } from "./Infrastructure/Logging/JetLogger.js";
+import { JsonLogger } from "./Infrastructure/Logging/JsonLogger.js";
 import {
   AesGcmSecretCipher,
   parseEncryptionKey,
@@ -53,18 +53,18 @@ const productionUserMfaUseCase = new UserMfaUseCase({
     codes: mfaEmailCodes,
     mailService: MailServiceInstance,
     sessions: UserRepositoriesInstance.sessions,
-    logger: JetLogger,
+    logger: JsonLogger,
   }),
   cipher: mfaSecretCipher,
   sessions: UserRepositoriesInstance.sessions,
   revokePendingMfa: revokePendingMfaForUser,
-  logger: JetLogger,
+  logger: JsonLogger,
 });
 // Browsers where the user chose not to be asked the code
 const productionTrustedDeviceUseCase = new TrustedDeviceUseCase(
   new TrustedDeviceRepositoryImpl(VARIAMOS_ORM, DB_SCHEMA),
   ConfigurationRepositoryInstance,
-  JetLogger,
+  JsonLogger,
 );
 // The code asked after the password, for accounts with a second factor
 const productionMfaSignInUseCase = new MfaSignInUseCase({
@@ -74,7 +74,7 @@ const productionMfaSignInUseCase = new MfaSignInUseCase({
   pending: pendingMfaSignIns,
   trustedDevices: productionTrustedDeviceUseCase,
   sessions: UserRepositoriesInstance.sessions,
-  logger: JetLogger,
+  logger: JsonLogger,
 });
 // An administrator turns off the second factor of an account that lost it
 const productionMfaResetUseCase = new MfaResetUseCase({
@@ -84,7 +84,7 @@ const productionMfaResetUseCase = new MfaResetUseCase({
   sessions: UserRepositoriesInstance.sessions,
   revokePendingMfa: revokePendingMfaForUser,
   journal: WatchedActivityJournal,
-  logger: JetLogger,
+  logger: JsonLogger,
 });
 
 export const MfaUseCasesInstance: BaseRouterDependencies["mfa"] = {

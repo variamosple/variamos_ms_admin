@@ -1,4 +1,5 @@
 import axios, { AxiosError, type AxiosResponse } from "axios";
+import { runWithRequestId } from "#src/common/requestContext.js";
 import { NotificationRefusedError } from "#src/Domain/Notification/INotificationDispatcher.js";
 import { NotificationClient } from "./NotificationClient.js";
 
@@ -34,6 +35,28 @@ describe("NotificationClient", () => {
         headers: {
           "Content-Type": "application/json",
           "x-internal-token": "internal-token",
+        },
+        timeout: 5000,
+      },
+    );
+  });
+
+  it("propagates x-request-id when called inside a request context", async () => {
+    const post = vi.spyOn(axios, "post").mockResolvedValue({ data: {} });
+    const requestId = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
+    await runWithRequestId(requestId, () =>
+      client.dispatchNotification(payload),
+    );
+
+    expect(post).toHaveBeenCalledWith(
+      "http://notifications.test/notifications",
+      payload,
+      {
+        headers: {
+          "Content-Type": "application/json",
+          "x-internal-token": "internal-token",
+          "x-request-id": requestId,
         },
         timeout: 5000,
       },

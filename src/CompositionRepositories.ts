@@ -55,7 +55,7 @@ import type { MicroServiceRepositories } from "./Domain/MicroService/Repository/
 import { AccountPasswordService } from "./Domain/User/Service/AccountPasswordService.js";
 import { PasswordHashingCostService } from "./Domain/User/Service/PasswordHashingCostService.js";
 import type { UserRepositories } from "./Domain/User/UserRepositories.js";
-import { JetLogger } from "./Infrastructure/Logging/JetLogger.js";
+import { JsonLogger } from "./Infrastructure/Logging/JsonLogger.js";
 import { ConfigEventPublisherImpl } from "./Infrastructure/Messaging/ConfigEventPublisher.js";
 import { SecurityAlertNotifier } from "./Infrastructure/Notification/SecurityAlertNotifier.js";
 import {
@@ -156,7 +156,7 @@ export const UserRepositoriesInstance = {
 export const AccountPasswordServiceInstance = new AccountPasswordService(
   UserRepositoriesInstance.signIn,
   PasswordHasherInstance,
-  JetLogger,
+  JsonLogger,
 );
 export const ConfigEventPublisherInstance = new ConfigEventPublisherImpl();
 // Administration operations (T-24): table admin_activity_logs, append-only
@@ -193,7 +193,7 @@ const SecurityAlertRecipients = new SecurityAlertRecipientRepository(
 );
 const SecurityAlertPolicyServiceInstance = new SecurityAlertPolicyService(
   ConfigurationRepositoryInstance,
-  JetLogger,
+  JsonLogger,
 );
 ConfigEventPublisherInstance.addListener((config) => {
   if (isSecurityAlertPolicyKey(config.key.getValue())) {
@@ -209,10 +209,10 @@ const SecurityAlertDetectorInstance = new SecurityAlertDetector({
   notifier: new SecurityAlertNotifier(
     NotificationClientInstance,
     MailServiceInstance,
-    JetLogger,
+    JsonLogger,
   ),
   journal: ActivityJournalInstance,
-  logger: JetLogger,
+  logger: JsonLogger,
   protectedRoles: () => AccessHierarchyRepositoryInstance.getProtectedRoles(),
   newDevices: new NewDeviceAlerts({
     devices: KnownDeviceInstance,

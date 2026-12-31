@@ -33,6 +33,7 @@ import {
   GOOGLE_CALLBACK_PATH,
   nullOriginOnlyOnGoogleCallback,
 } from "#src/EntryPoints/formAndNullOrigin.js";
+import { requestIdMiddleware } from "#src/EntryPoints/requestId.js";
 import { requestLog } from "#src/EntryPoints/requestLog.js";
 
 export function createServer(baseRouter: Router) {
@@ -47,8 +48,12 @@ export function createServer(baseRouter: Router) {
 
   // **** Setup **** //
 
+  // Bind a validated or generated X-Request-Id to the async context and
+  // response header before any other middleware so every log line carries it.
+  app.use(requestIdMiddleware());
+
   // One line per answer, in development and production alike, mounted first
-  // so that a refusal by CORS is written too (ADM-N41)
+  // so that a refusal by CORS is written too
   if (EnvVars.NodeEnv !== NodeEnvs.Test.valueOf()) {
     app.use(requestLog(logger));
   }
