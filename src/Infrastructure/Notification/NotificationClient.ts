@@ -1,5 +1,6 @@
 import axios from "axios";
 import logger from "#src/common/logger.js";
+import { requestIdHeaders } from "#src/common/requestContext.js";
 import {
   type INotificationDispatcher,
   type NotificationPayload,
@@ -44,6 +45,7 @@ export class NotificationClient implements INotificationDispatcher {
         headers: {
           "Content-Type": "application/json",
           "x-internal-token": this.internalToken,
+          ...requestIdHeaders(),
         },
         timeout: this.timeoutMs,
       });

@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import axios from "axios";
 import logger from "#src/common/logger.js";
+import { runWithRequestId } from "#src/common/requestContext.js";
 import type { MicroServiceHealthInfo } from "#src/Domain/MicroService/Entity/MicroServiceHealth.js";
 import type { ServiceDefinition } from "#src/Domain/MicroService/Entity/ServiceDefinition.js";
 import type { IHealthLogArchive } from "#src/Domain/MicroService/Repository/IHealthLogArchive.js";
@@ -721,5 +722,25 @@ describe("HealthCheckCollector.checkService failure cause and UP to DOWN logging
     const secondDown = await collector.checkService(service);
     expect(secondDown.errorMessage).toContain("HTTP status 502");
     expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("propagates x-request-id on outbound probes when triggered inside a request", async () => {
+    const get = vi
+      .spyOn(axios, "get")
+      .mockResolvedValueOnce({ status: 200, data: { status: "UP" } });
+    const repo = {
+      recordHealthCheck: vi.fn().mockResolvedValue(undefined),
+    } as unknown as IMicroServiceRepository;
+    const collector = new HealthCheckCollector(repo, noArchive);
+    const requestId = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
+    await runWithRequestId(requestId, () => collector.checkService(service));
+
+    expect(get).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        headers: { "x-request-id": requestId },
+      }),
+    );
   });
 });
